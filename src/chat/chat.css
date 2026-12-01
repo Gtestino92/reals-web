@@ -262,3 +262,17 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
+
+.first-chat[data-visual-viewport] .chat-confirm-dialog {
+  position: fixed;
+  inset: auto 0;
+  top: calc(
+    var(--chat-viewport-top, 0px)
+    + var(--chat-viewport, 100dvh) / 2
+  );
+  margin: 0 auto;
+  transform: translateY(-50%);
+  max-height: calc(var(--chat-viewport, 100dvh) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
