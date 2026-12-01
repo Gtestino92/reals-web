@@ -174,7 +174,17 @@
 .chat-message-row .chat-message { max-width:100%; box-sizing:border-box; padding:4px 10px; }
 .chat-message-row .chat-message p { margin:0; }
 .chat-message-row.outgoing time, .chat-delivery { min-inline-size:10ch; font-size:.8rem; font-variant-numeric:tabular-nums; }
-.chat-audio-pending { min-height:68px; display:grid; align-content:center; }
+.chat-audio-pending {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.chat-audio-pending .chat-spinner {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
 .chat-message-row time, .chat-delivery { display:block; text-align:right; }
 .chat-reaction-lane { flex:0 0 48px; width:48px; display:flex; align-items:center; justify-content:center; }
 .first-chat .chat-heart { width:48px; height:48px; padding:0; border:0; background:transparent; font-size:24px; }

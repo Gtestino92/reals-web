@@ -57,7 +57,9 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
   const blocked = disabled || busy || deleteUncertain;
   if (notificationsOpen) return <section className="home-account account-notifications" aria-label="Notificaciones">
     <header className="notification-heading">
-      <div className="home-heading"><h2 ref={heading} tabIndex={-1}>Notificaciones</h2><button className="login-button login-outlined" disabled={busy} onClick={onBack}>Volver a Cuenta</button></div>
+      <div className="home-heading">
+        <h2 ref={heading} tabIndex={-1}>Notificaciones</h2>
+      </div>
       <p>Elegí qué novedades querés destacar mientras Reals Web esté abierto. Los ajustes se aplican a tu cuenta en este navegador.</p>
       <div className="brand-divider" aria-hidden="true"><span/></div>
     </header>
@@ -69,6 +71,12 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
       </label>;
     })}</div>}
     {web?.persistenceFailed && <p role="status">No pudimos guardar los ajustes en este navegador. Se mantienen durante esta sesión.</p>}
+    <button
+      className="login-button login-outlined notification-back"
+      disabled={busy}
+      onClick={onBack}>
+      Volver a Cuenta
+    </button>
   </section>;
   return <section className={setup ? 'home-card home-account' : 'home-account'} aria-label="Cuenta" aria-busy={busy}>
     {legalOnly ? null : setup ? <header className="home-heading"><h3>Cuenta</h3><button type="button" className="login-button login-outlined" aria-label="Cuenta" aria-expanded={expanded} aria-controls="account-options" disabled={blocked} onClick={() => setExpanded(v => !v)}>{expanded ? 'Ocultar' : 'Abrir'}</button></header> : <header className="home-heading"><h2>Cuenta</h2><button className="login-button login-outlined" disabled={busy || view === 'password'} onClick={onBack}>Volver a Inicio</button></header>}
