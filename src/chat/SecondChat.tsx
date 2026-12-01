@@ -100,9 +100,17 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   }, [state.audioAccess, state.outgoing, reply, session]);
   const draftRevision = useRef(0), submittedRevision = useRef(-1);
   const submittedReply = useRef(reply);
+  const jumpToLatest = () => {
+    atBottom.current = true;
+    const list = timeline.current;
+    if (list) list.scrollTop = list.scrollHeight;
+    setUnseen(false);
+  };
+
   const sendText = () => {
     const task = session.send(draft, reply ? { type: reply.type, targetId: reply.targetId } : null);
     if (task) {
+      jumpToLatest();
       submittedRevision.current = draftRevision.current;
       submittedReply.current = reply;
       setDraft('');
@@ -169,7 +177,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     {historyVisible && state.historyLimited && <p>El historial visible puede estar limitado por el servidor.</p>}
     </div>
     {historyVisible && <div className="chat-history"><ol className={`chat-timeline${presentation === 'terminal-readable' ? ' chat-timeline-retained' : ''}`} aria-label="Mensajes" ref={timeline} onScroll={() => { const l = timeline.current; if (l && (observedHeight.current === 0 || observedHeight.current === l.clientHeight)) { atBottom.current = l.scrollHeight-l.scrollTop-l.clientHeight < 100; if (atBottom.current) setUnseen(false); } }}>
-      {state.messages.map((m, index, messages) => <li key={m.id} className={`chat-message-row ${m.senderId === me ? 'outgoing' : 'incoming'}${messages[index - 1]?.senderId === m.senderId ? ' chat-message-continuation' : ''}`}><ReplySwipe enabled={textEnabled && m.senderId !== me} label={partner ? `Responder mensaje de ${partner}` : 'Responder mensaje'} onReply={() => { setReply({ type:'MESSAGE',targetId:m.id,previewText:m.messageType === 'AUDIO' ? 'Mensaje de audio' : m.content,senderId:m.senderId,messageType:m.messageType }); input.current?.focus({ preventScroll: true }); }}><article className={`chat-message ${m.senderId === me ? 'outgoing' : 'incoming'}`}>
+      {state.messages.map((m, index, messages) => <li key={m.id} className={`chat-message-row ${m.senderId === me ? 'outgoing' : 'incoming'}${messages[index - 1]?.senderId === m.senderId ? ' chat-message-continuation' : ''}`}><ReplySwipe enabled={textEnabled && m.senderId !== me} label={partner ? `Responder mensaje de ${partner}` : 'Responder mensaje'} onReply={() => { setReply({ type:'MESSAGE',targetId:m.id,previewText:m.messageType === 'AUDIO' ? 'Mensaje de audio' : m.content,senderId:m.senderId,messageType:m.messageType }); input.current?.focus({ preventScroll: true }); jumpToLatest(); }}><article className={`chat-message ${m.senderId === me ? 'outgoing' : 'incoming'}`}>
       {m.replyTo && <blockquote className="chat-quote"><ReplyQuote {...replyPreview(m.replyTo,me,state.partnerId,state.partnerName)}/></blockquote>}
       {m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)}/> : <p>{m.content ?? 'Mensaje no compatible.'}</p>}<time dateTime={m.sentAt}>{new Date(m.sentAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</time></article></ReplySwipe>
       {m.senderId === me ? m.reactionType && <span className="chat-received-heart" role="img" aria-label={(partner || 'La otra persona') + ' reaccionó con corazón'}><ChatIcon name="heart"/></span> : <ReactionLane pending={state.pendingReaction === m.id} confirmed={m.reactionType === 'HEART'} eligible={p.writable && eligible.has(m.id)} disabled={!ordinary} react={() => session.react(m.id)}/>}</li>)}
