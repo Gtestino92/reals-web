@@ -106,10 +106,41 @@ function PasswordForm({ busy, operationError, onCancel, onSubmit }: { busy: bool
     const node = dialog.current;
     if (!node) return;
 
+    const viewport = window.visualViewport;
+
+    const syncViewport = () => {
+      if (viewport && viewport.scale === 1 && viewport.height > 0) {
+        node.style.setProperty(
+          '--password-viewport-height',
+          `${Math.floor(viewport.height)}px`
+        );
+
+        node.style.setProperty(
+          '--password-viewport-top',
+          `${Math.max(0, viewport.offsetTop)}px`
+        );
+
+        node.setAttribute('data-visual-viewport', '');
+      } else {
+        node.removeAttribute('data-visual-viewport');
+      }
+    };
+
+    syncViewport();
+
     node.setAttribute('autofocus', '');
     node.showModal();
 
-    return () => node.close();
+    viewport?.addEventListener('resize', syncViewport);
+    viewport?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+
+    return () => {
+      viewport?.removeEventListener('resize', syncViewport);
+      viewport?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+      node.close();
+    };
   }, []);
   useEffect(() => { if (operationError === 'La contraseña actual no es correcta.') setCurrent(''); }, [operationError]);
   return <dialog ref={dialog} className="password-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={e => { e.preventDefault(); if (!busy) onCancel(); }}><form aria-label="Cambiar contraseña de Reals" aria-busy={busy} onSubmit={e => { e.preventDefault(); if (busy) return; const invalid = !current.trim() ? 'Ingresá tu contraseña actual.' : !next.trim() ? 'Ingresá una nueva contraseña.' : next !== confirm ? 'Las contraseñas nuevas no coinciden.' : next.length < 6 ? 'La nueva contraseña debe tener al menos 6 caracteres.' : current === next ? 'La nueva contraseña debe ser distinta de la actual.' : ''; setError(invalid); if (!invalid) onSubmit(current, next); }}>
