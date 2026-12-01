@@ -51,6 +51,8 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   const [notice, setNotice] = useState('');
   const [picker, setPicker] = useState<PickContacts | null>(null);
   const [google, setGoogle] = useState<PickContacts | null>(null);
+  const [googleFailed, setGoogleFailed] = useState(false);
+  const [googleRetry, setGoogleRetry] = useState(0);
   const [probeFailed, setProbeFailed] = useState(false);
   const [probing, setProbing] = useState(!!sources.picker);
   const root = useRef<HTMLElement>(null);
@@ -112,7 +114,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     const session = controller.sessionSignal;
     const signal = AbortSignal.any([owner.signal, session]);
     lifetime.current = signal;
-    const reset = () => { read.current?.abort(); release(); install(null); setNotice(''); setGoogle(null); };
+    const reset = () => { read.current?.abort(); release(); install(null); setNotice(''); setGoogle(null); setGoogleFailed(false); setGoogleRetry(value => value + 1); };
     const resume = () => { if (document.visibilityState === 'visible') void refresh(); };
     signal.addEventListener('abort', reset, { once: true });
     window.addEventListener('pagehide', reset); window.addEventListener('pageshow', resume);
@@ -124,6 +126,40 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     };
   }, [controller]);
   const available = !!status?.importAvailable;
+  const googleAllowed = !!status && available &&
+    status.acceptedConsentVersion === status.requiredConsentVersion;
+
+  useEffect(() => {
+    setGoogle(null);
+    setGoogleFailed(false);
+
+    if (!googleAllowed || !sources.google) return;
+
+    const signal = lifetime.current;
+    if (!signal || signal.aborted) return;
+
+    let live = true;
+    const prepare = sources.google;
+
+    Promise.resolve()
+      .then(() => {
+        signal.throwIfAborted();
+        return prepare();
+      })
+      .then(select => {
+        if (live && !signal.aborted) {
+          setGoogle(() => select);
+        }
+      })
+      .catch(() => {
+        if (live && !signal.aborted) {
+          setGoogleFailed(true);
+        }
+      });
+
+    return () => { live = false; };
+  }, [controller, googleAllowed, sources, googleRetry]);
+
   useEffect(() => {
     if (!available || !sources.picker) { setPicker(null); setProbing(!!sources.picker); return; }
     let live = true;
@@ -170,17 +206,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
       }
     } finally { if (!signal.aborted) { operation.current = null; setPhase('idle'); } }
   }
-  async function loadGoogle(choice: ImportChoice) {
-    if (!sources.google || !status) return;
-    const signal = begin('provider');
-    if (!signal) return;
-    activeChoice.current = choice;
-    try {
-      const select = await sources.google();
-      signal.throwIfAborted(); setGoogle(() => select);
-    } catch { if (!signal.aborted) setNotice('No se pudo cargar Google. Volvé a intentarlo.'); }
-    finally { if (!signal.aborted) { operation.current = null; setPhase('idle'); } }
-  }
+
   function choiceFor(mode: ImportMode, owner: ContactStatus): ImportChoice {
     return { mode, revision: owner.mutationRevision, state: owner.state, consentVersion: owner.requiredConsentVersion };
   }
@@ -190,7 +216,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     if (picker && !sources.google) { void pick(choice, picker, true); return; }
     activeChoice.current = choice;
     setChooser(choice);
-    if (!probing && !picker && sources.google && !google) void loadGoogle(choice);
+
   }
   async function mutate(path: 'selection' | 'selection/additions' | 'consent', method: 'PUT' | 'DELETE', body?: unknown, expected?: string, submitted?: number) {
     const signal = begin('writing');
@@ -261,10 +287,21 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
           <p>Elegí de dónde importar tus contactos. Después podés revisar los teléfonos.</p>
           {picker && <button disabled={busy} onClick={() => void pick(chooser ?? choiceFor('REPLACE', status), picker, true)}>{syntheticContacts ? 'Elegir contactos sintéticos' : 'Elegir del dispositivo'}</button>}
           {sources.google && <><p>Google muestra los contactos guardados en la cuenta que elijas. Tu dispositivo o iCloud pueden tener otros contactos.</p>
-          <button disabled={busy} onClick={() => {
-            const choice = chooser ?? choiceFor('REPLACE', status);
-            if (google) void pick(choice, google); else void loadGoogle(choice);
-          }}>{google ? 'Importar desde Google' : 'Preparar importación desde Google'}</button></>}
+          <button
+            disabled={busy || (!google && !googleFailed)}
+            aria-busy={(!google && !googleFailed) || phase === 'provider'}
+            onClick={() => {
+              if (googleFailed) {
+                setGoogleFailed(false);
+                setGoogleRetry(value => value + 1);
+                return;
+              }
+
+              if (google) {
+                void pick(chooser ?? choiceFor('REPLACE', status), google);
+              }
+            }}
+          >{googleFailed ? 'Reintentar conexión con Google' : 'Importar desde Google'}</button></>}
           {chooser && <button disabled={busy} onClick={release}>Cambiar operación</button>}
         </>}
       </>}

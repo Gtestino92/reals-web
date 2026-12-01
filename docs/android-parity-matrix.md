@@ -2274,6 +2274,8 @@ The native device picker controls its own labels and selection. Reals review sta
 
 The native picker keeps the existing management controls and notice in place until settlement. Volver a Cuenta retires the local intent. Chromium and WebKit measure control positions across delayed selection, empty results and ordinary cancellation with `node tools/shared-contacts-smoke.mjs --picker-transitions`. Successful selection replaces the management card with review. The Android system window transition still needs a physical-device check.
 
+Google Contacts prepares its SDK in the background after valid Reals consent. The provider button stays mounted during preparation and offers explicit recovery on failure. OAuth account selection and contact retrieval require a direct user action. Real Android and iOS browser validation remains required.
+
 Account privacy actions use an in-app confirmation dialog. Cancelling keeps the current selection. Confirmed selection deletion stays in Contacts, while successful consent withdrawal returns to Account.
 
 ## Chat confirmation, manual login and automatic entry (2026-11-27)
