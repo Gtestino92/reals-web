@@ -137,6 +137,27 @@ export function AudioComposer({ policy, disabled, onSend, onDirtyChange, payload
   const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button type="button" className="chat-icon-button" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || !compatible || incompatible?explanation:'Grabar audio'} disabled={!compatible || !policy.enabled || disabled || incompatible || locked || phase==='permission' || policy.remainingMessages === 0} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
   return <section aria-label="Audio y mensaje" className="chat-audio-composer" onKeyDown={event=>{if(event.key==='Escape' && phase==='permission'){event.preventDefault();cancel();}}}>
     {error && <p role="alert">{error}</p>}
+
+    {policy && unavailable &&
+      policy.unavailableReason !== 'FEATURE_DISABLED' &&
+      !dismissed.includes(unavailable) &&
+      <div className="chat-composer-support">
+        <p>{explanation}</p>
+        <button
+          type="button"
+          className="chat-icon-button"
+          aria-label="Ocultar aviso de audio"
+          onMouseDown={event =>
+            preserveTextDraftFocus(event, textDraft?.current)
+          }
+          onClick={() =>
+            setDismissed(current => [...current, unavailable])
+          }
+        >
+          <ChatIcon name="close"/>
+        </button>
+      </div>
+    }
     {phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
       : phase === 'checking' ? <div className="chat-composer-row"><p role="status">Comprobando formato…</p><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close"/></button></div>
         : draft && !(draft.directSend &&
@@ -145,30 +166,7 @@ export function AudioComposer({ policy, disabled, onSend, onDirtyChange, payload
       </div> : children ? children(microphone) : microphone}
     {phase==='permission' && <div className={`chat-permission-notice ${children?'chat-permission-inline':''}`}><span role="status">Esperando permiso de micrófono…</span><button type="button" className="chat-text-action" onClick={cancel}>Cancelar solicitud</button></div>}
     <span id={explanationId} className="chat-visually-hidden">
-  {explanation}
-</span>
-
-    <div className="chat-composer-support-slot">
-      {policy && unavailable &&
-        policy.unavailableReason !== 'FEATURE_DISABLED' &&
-        !dismissed.includes(unavailable) &&
-        <div className="chat-composer-support">
-          <p>{explanation}</p>
-          <button
-            type="button"
-            className="chat-icon-button"
-            aria-label="Ocultar aviso de audio"
-            onMouseDown={event =>
-              preserveTextDraftFocus(event, textDraft?.current)
-            }
-            onClick={() =>
-              setDismissed(current => [...current, unavailable])
-            }
-          >
-            <ChatIcon name="close"/>
-          </button>
-        </div>
-      }
-    </div>
+    {explanation}
+    </span>
   </section>;
 }
