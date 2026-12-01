@@ -144,6 +144,10 @@
 .first-chat .chat-text-action { border:0; background:transparent; border-radius:0; padding:0; min-height:24px; font-size:inherit; text-decoration:underline; white-space:nowrap; }
 .chat-composer-support { display:flex; align-items:center; gap:8px; padding:4px 8px; background:var(--color-surface-variant); border:1px solid var(--color-outline-variant); border-radius:var(--radius-card); }
 .chat-composer-support p { flex:1; }
+.chat-composer-support-slot {
+  block-size: 64px;
+  overflow-y: auto;
+}
 .chat-spinner { display:block; box-sizing:border-box; width:20px; height:20px; border:2px solid var(--color-outline); border-top-color:var(--color-primary); border-radius:50%; animation:chat-request-pending 1s linear infinite; }
 .chat-playback { width:240px; max-width:100%; min-width:0; }
 .chat-playback-row { display:flex; align-items:center; gap:8px; }
