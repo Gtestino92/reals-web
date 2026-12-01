@@ -126,7 +126,7 @@ it('swipes question and incoming audio with immutable direct target IDs',async()
   await waitFor(()=>expect(controller.request).toHaveBeenCalledWith('/chats/c/messages',expect.any(AbortSignal),'POST',expect.objectContaining({replyTo:{type:'GUIDANCE_QUESTION',targetId:'question-1'}})));
   await waitFor(()=>expect(screen.getByRole('textbox',{name:'Mensaje'})).toBeEnabled());
   swipe(screen.getByLabelText('Mensaje de audio').closest('.reply-swipe')!);
-  expect(screen.getByText('Mensaje de audio')).toBeVisible();
+  expect(screen.getByText('Mensaje de audio (0:01)')).toBeVisible();
   fireEvent.change(screen.getByRole('textbox',{name:'Mensaje'}),{target:{value:'Otra respuesta'}});fireEvent.click(screen.getByRole('button',{name:'Enviar mensaje'}));
   await waitFor(()=>expect(controller.request).toHaveBeenCalledWith('/chats/c/messages',expect.any(AbortSignal),'POST',expect.objectContaining({replyTo:{type:'MESSAGE',targetId:'1'}})));
 });

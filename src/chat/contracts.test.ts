@@ -11,6 +11,46 @@ it.each(['¡Sí, pingüino!\n¿Qué tal?','ñ'.repeat(1000)])('preserves valid S
 it.each(['\t','<img>','\u0000','\u0080',' '.repeat(3)])('rejects backend-invalid text',s=>expect(plainText(s)).toBe(false));
 it('rejects malformed decisions and dates',()=>{expect(()=>parseChat({...chatFixture(),myDecision:null},'m','c','them')).toThrow();expect(()=>parseChat({...chatFixture(),timeoutAt:'invalid'},'m','c','them')).toThrow();});
 it('legacy guidance is explicitly absent',()=>{expect(parseChat({...chatFixture(),guidance:null},'m','c','them').guidance).toBeNull();});
+it('parses quoted audio duration independently of the original message', () => {
+  const base = {
+    ...messageFixture(),
+    replyTo: {
+      type: 'MESSAGE',
+      targetId: 'audio-target',
+      messageType: 'AUDIO',
+      previewText: null,
+      audioDurationMillis: 24000,
+    },
+  };
+
+  const parsed = parseMessage(base, 'c', ['me', 'them']);
+  expect(parsed.replyTo?.audioDurationMillis).toBe(24000);
+
+  const legacy = parseMessage({
+    ...base,
+    replyTo: { ...base.replyTo, audioDurationMillis: undefined },
+  }, 'c', ['me', 'them']);
+
+  expect(legacy.replyTo?.audioDurationMillis).toBeNull();
+  expect(mergeMessages([parsed], [legacy])[0]?.replyTo?.audioDurationMillis).toBe(24000);
+
+  const different = parseMessage({
+    ...base,
+    replyTo: {
+      ...base.replyTo,
+      targetId: 'different-audio',
+      audioDurationMillis: undefined,
+    },
+  }, 'c', ['me', 'them']);
+
+  expect(mergeMessages([parsed], [different])[0]?.replyTo?.audioDurationMillis).toBeNull();
+
+  expect(() => parseMessage({
+    ...base,
+    replyTo: { ...base.replyTo, audioDurationMillis: -1 },
+  }, 'c', ['me', 'them'])).toThrow();
+});
+
 it('retains optional reply author and type metadata and accepts their absence',()=>{
   const base={...messageFixture(),replyTo:{type:'MESSAGE',targetId:'target',previewText:'Original'}};
   expect(parseMessage(base,'c',['me','them']).replyTo).toMatchObject({senderId:null,messageType:null,previewText:'Original'});
