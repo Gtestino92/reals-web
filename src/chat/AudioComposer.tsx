@@ -145,6 +145,31 @@ export function AudioComposer({ policy, disabled, onSend, onDirtyChange, payload
           ? <div className="chat-audio-draft"><span>Audio listo para enviar · {Math.ceil(draft.duration / 1000)} s</span><div className="chat-composer-row"><audio ref={preview} controls preload="metadata" src={draft.url} aria-label="Vista previa del audio" onError={event => { if (event.currentTarget === preview.current && owner.current.url === draft.url) setError('No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar.'); }} onPlay={event => document.querySelectorAll('audio').forEach(audio => { if (audio !== event.currentTarget) audio.pause(); })}/><button type="button" className="chat-icon-button" aria-label="Eliminar grabación" disabled={payloadLocked || sending} onClick={discard}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={disabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => void send(draft.file)}><ChatIcon name="send" /></button></div>
       </div> : children ? children(microphone) : microphone}
     {phase==='permission' && <div className={`chat-permission-notice ${children?'chat-permission-inline':''}`}><span role="status">Esperando permiso de micrófono…</span><button type="button" className="chat-text-action" onClick={cancel}>Cancelar solicitud</button></div>}
-    <span id={explanationId} className="chat-visually-hidden">{explanation}</span>
+    <span id={explanationId} className="chat-visually-hidden">
+  {explanation}
+</span>
+
+    <div className="chat-composer-support-slot">
+      {policy && unavailable &&
+        policy.unavailableReason !== 'FEATURE_DISABLED' &&
+        !dismissed.includes(unavailable) &&
+        <div className="chat-composer-support">
+          <p>{explanation}</p>
+          <button
+            type="button"
+            className="chat-icon-button"
+            aria-label="Ocultar aviso de audio"
+            onMouseDown={event =>
+              preserveTextDraftFocus(event, textDraft?.current)
+            }
+            onClick={() =>
+              setDismissed(current => [...current, unavailable])
+            }
+          >
+            <ChatIcon name="close"/>
+          </button>
+        </div>
+      }
+    </div>
   </section>;
 }
