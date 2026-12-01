@@ -136,3 +136,42 @@ it('hides quota information only after a subsequent text confirmation and preser
   view.rerender(<AudioComposer {...props} policy={{...policy,remainingMessages:1,unavailableReason:'GUIDANCE_REQUIRED'}} textConfirmationVersion={4}/>);
   expect(screen.getByRole('button',{name:'Ocultar aviso de audio'})).toBeVisible();expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();
 });
+
+it('hides direct-send preview while retaining the audio for recovery', async () => {
+  Recorder.output = admittedAudioFixture();
+
+  let finish!: () => void;
+
+  send.mockImplementation(() =>
+    new Promise<void>(resolve => {
+      finish = resolve;
+    })
+  );
+
+  mount();
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Grabar audio',
+  }));
+
+  await screen.findByRole('timer');
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Enviar audio',
+  }));
+
+  await waitFor(() =>
+    expect(send).toHaveBeenCalledTimes(1)
+  );
+
+  expect(screen.queryByLabelText('Vista previa del audio'))
+    .toBeNull();
+
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+
+  await act(async () => finish());
+
+  // Without authoritative confirmation, keep recovery available.
+  expect(screen.getByLabelText('Vista previa del audio'))
+    .toBeVisible();
+});

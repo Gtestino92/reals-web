@@ -6,7 +6,12 @@ import { ChatIcon } from './ChatIcon';
 import { preserveTextDraftFocus } from './ChatControls';
 
 type Phase = 'idle' | 'permission' | 'recording' | 'checking';
-type Draft = { file: Blob; url: string; duration: number };
+type Draft = {
+  file: Blob;
+  url: string;
+  duration: number;
+  directSend: boolean;
+};
 export function AudioComposer({ policy, disabled, onSend, onDirtyChange, payloadLocked = false, confirmedFile, children, textDraft, textConfirmationVersion = 0 }: {
   policy: AudioPolicy | null; disabled: boolean; onSend: (file: Blob) => Promise<void> | void;
   onDirtyChange: (dirty: boolean) => void; payloadLocked?: boolean; confirmedFile?: Blob | null;
@@ -102,7 +107,14 @@ export function AudioComposer({ policy, disabled, onSend, onDirtyChange, payload
           if (!owns()) return;
           // Normalize MIME only after binary admission; never transcode.
           const file = new Blob([prepared.bytes], { type: 'audio/mp4' });
-          r.url = URL.createObjectURL(file); setDraft({ file, url: r.url, duration }); changePhase('idle');
+          r.url = URL.createObjectURL(file);
+
+          setDraft({
+            file,
+            url: r.url,
+            duration,
+            directSend: !!sendAfter,
+          });
           if (sendAfter) void send(file,sendAfter);
         } catch { if (owns()) { setIncompatible(true); setError('Este navegador no produjo MP4/AAC compatible con Reals. Podés usar texto o Android.'); } }
         finally { if (owns()) { r.recorder = null; changePhase('idle'); } }
@@ -128,7 +140,9 @@ export function AudioComposer({ policy, disabled, onSend, onDirtyChange, payload
     {policy && unavailable && policy.unavailableReason!=='FEATURE_DISABLED' && !dismissed.includes(unavailable) && <div className="chat-composer-support"><p>{explanation}</p><button type="button" className="chat-icon-button" aria-label="Ocultar aviso de audio" onMouseDown={event => preserveTextDraftFocus(event, textDraft?.current)} onClick={()=>setDismissed(current=>[...current,unavailable])}><ChatIcon name="close"/></button></div>}
     {phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
       : phase === 'checking' ? <div className="chat-composer-row"><p role="status">Comprobando formato…</p><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close"/></button></div>
-      : draft ? <div className="chat-audio-draft"><span>Audio listo para enviar · {Math.ceil(draft.duration / 1000)} s</span><div className="chat-composer-row"><audio ref={preview} controls preload="metadata" src={draft.url} aria-label="Vista previa del audio" onError={event => { if (event.currentTarget === preview.current && owner.current.url === draft.url) setError('No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar.'); }} onPlay={event => document.querySelectorAll('audio').forEach(audio => { if (audio !== event.currentTarget) audio.pause(); })}/><button type="button" className="chat-icon-button" aria-label="Eliminar grabación" disabled={payloadLocked || sending} onClick={discard}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={disabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => void send(draft.file)}><ChatIcon name="send" /></button></div>
+        : draft && !(draft.directSend &&
+          (sending || confirmedFile === draft.file))
+          ? <div className="chat-audio-draft"><span>Audio listo para enviar · {Math.ceil(draft.duration / 1000)} s</span><div className="chat-composer-row"><audio ref={preview} controls preload="metadata" src={draft.url} aria-label="Vista previa del audio" onError={event => { if (event.currentTarget === preview.current && owner.current.url === draft.url) setError('No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar.'); }} onPlay={event => document.querySelectorAll('audio').forEach(audio => { if (audio !== event.currentTarget) audio.pause(); })}/><button type="button" className="chat-icon-button" aria-label="Eliminar grabación" disabled={payloadLocked || sending} onClick={discard}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={disabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => void send(draft.file)}><ChatIcon name="send" /></button></div>
       </div> : children ? children(microphone) : microphone}
     {phase==='permission' && <div className={`chat-permission-notice ${children?'chat-permission-inline':''}`}><span role="status">Esperando permiso de micrófono…</span><button type="button" className="chat-text-action" onClick={cancel}>Cancelar solicitud</button></div>}
     <span id={explanationId} className="chat-visually-hidden">{explanation}</span>
