@@ -624,3 +624,28 @@ it('preserves composer focus when requesting the next question', async () => {
 
   expect(input).toHaveFocus();
 });
+
+it('renders invalid text feedback before the composer row', async () => {
+  mount();
+  await ready();
+
+  const input = screen.getByRole('textbox', { name: 'Mensaje' });
+
+  fireEvent.change(input, {
+    target: { value: '<invalid>' }
+  });
+
+  const warning = screen.getByText(/Usá texto sin/);
+
+  expect(
+    warning.compareDocumentPosition(input) &
+    Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
+
+  fireEvent.change(input, {
+    target: { value: 'Texto válido' }
+  });
+
+  expect(screen.queryByText(/Usá texto sin/)).toBeNull();
+  expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input);
+});
