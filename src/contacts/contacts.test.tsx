@@ -203,11 +203,80 @@ it('preserves review on compatible resume and discards it on an external revisio
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(request.mock.calls.every(call => call[2] === undefined)).toBe(true);
 });
+it('preloads Google without opening OAuth or blocking mode selection', async () => {
+  const controller = controllerFixture();
+  vi.spyOn(controller, 'request').mockResolvedValue(synced);
+
+  const select = vi.fn(async () => rows);
+  let finish!: (value: typeof select) => void;
+  const prepare = vi.fn(() => new Promise<typeof select>(resolve => {
+    finish = resolve;
+  }));
+
+  render(<Contacts controller={controller} onBack={vi.fn()}
+    sources={{ google: prepare }}/>);
+
+  await waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
+  expect(select).not.toHaveBeenCalled();
+
+  await click('Agregar contactos');
+
+  const button = screen.getByRole('button', {
+    name: 'Importar desde Google',
+  });
+
+  expect(button).toBeDisabled();
+  expect(screen.getByRole('button', {
+    name: 'Cambiar operación',
+  })).toBeEnabled();
+
+  await act(async () => finish(select));
+
+  expect(button).toBeEnabled();
+  expect(select).not.toHaveBeenCalled();
+
+  fireEvent.click(button);
+  await screen.findAllByRole('checkbox');
+
+  expect(select).toHaveBeenCalledTimes(1);
+});
+
+it('recovers failed Google preparation without opening OAuth automatically', async () => {
+  const controller = controllerFixture();
+  vi.spyOn(controller, 'request').mockResolvedValue(synced);
+
+  const select = vi.fn(async () => rows);
+  const prepare = vi.fn<() => Promise<typeof select>>()
+    .mockRejectedValueOnce(new Error('Unavailable'))
+    .mockResolvedValueOnce(select);
+
+  render(<Contacts controller={controller} onBack={vi.fn()}
+    sources={{ google: prepare }}/>);
+
+  await click('Agregar contactos');
+  await click('Reintentar conexión con Google');
+
+  await waitFor(() => expect(screen.getByRole('button', {
+    name: 'Importar desde Google',
+  })).toBeEnabled());
+
+  expect(prepare).toHaveBeenCalledTimes(2);
+  expect(select).not.toHaveBeenCalled();
+
+  await click('Importar desde Google');
+  await screen.findAllByRole('checkbox');
+  expect(select).toHaveBeenCalledTimes(1);
+});
+
 it('preselects Google numbers and prevents an empty update', async () => {
   const controller = controllerFixture();
   const request = vi.spyOn(controller, 'request').mockResolvedValue(synced);
   render(<Contacts controller={controller} onBack={vi.fn()} sources={{ google: async () => async () => rows }}/>);
-  await click('Agregar contactos'); await click('Importar desde Google');
+  await click('Agregar contactos');
+  await waitFor(() => expect(screen.getByRole('button', {
+    name: 'Importar desde Google',
+  })).toBeEnabled());
+  await click('Importar desde Google');
   expect((await screen.findAllByRole('checkbox'))[0]).toBeChecked();
   fireEvent.click(screen.getByRole('checkbox', { name: /Deseleccionar todos/ }));
   expect(screen.getByRole('button', { name: 'Agregar contactos' })).toBeDisabled();
