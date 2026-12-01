@@ -561,3 +561,46 @@ it('dismisses completed guidance without changing chat state', async () => {
     name: 'Conversación guiada',
   })).toBeNull();
 });
+
+it('hides the composer quote during delivery but preserves it on the outgoing message', async () => {
+  const original =
+    vi.mocked(controller.request).getMockImplementation()!;
+
+  vi.mocked(controller.request).mockImplementation(
+    (path, signal, method, body) =>
+      path === '/chats/c/messages' && method === 'POST'
+        ? new Promise(() => {})
+        : original(path, signal, method, body)
+  );
+
+  mount();
+  await ready();
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Responder pregunta',
+  }));
+
+  const input = screen.getByRole('textbox', {
+    name: 'Mensaje',
+  });
+
+  fireEvent.change(input, {
+    target: { value: 'Mi respuesta' },
+  });
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Enviar mensaje',
+  }));
+
+  expect(input).toHaveValue('');
+
+  expect(screen.queryByRole('complementary', {
+    name: 'Respuesta seleccionada',
+  })).toBeNull();
+
+  const outgoing = screen.getByText('Mi respuesta')
+    .closest('article');
+
+  expect(outgoing?.querySelector('blockquote'))
+    .toHaveTextContent('¿Qué te inspira?');
+});

@@ -206,3 +206,54 @@ it.each(['deadline','denied'] as const)('withdraws retained protected history im
   expect(screen.queryByRole('list',{name:'Mensajes'})).toBeNull();
   expect(screen.queryByText('Cargando el segundo chat…')).toBeNull();
 });
+
+it('hides the selected reply while sending a quoted message', async () => {
+  const h = secondHarness();
+  h.messages.push(messageFixture());
+
+  const original = h.request.getMockImplementation()!;
+
+  h.request.mockImplementation((...args) =>
+    args[0].endsWith('/messages') && args[2] === 'POST'
+      ? new Promise(() => {})
+      : original(...args)
+  );
+
+  render(
+    <SecondChat
+      controller={h.controller}
+      connectionId="connection"
+      matchId="m"
+      partnerName="María"
+      onHome={vi.fn()}
+    />
+  );
+
+  const input = await screen.findByRole('textbox', {
+    name: 'Mensaje',
+  });
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Responder mensaje de María',
+  }));
+
+  fireEvent.change(input, {
+    target: { value: 'Mi respuesta' },
+  });
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Enviar mensaje',
+  }));
+
+  expect(input).toHaveValue('');
+
+  expect(screen.queryByRole('complementary', {
+    name: 'Respuesta seleccionada',
+  })).toBeNull();
+
+  const outgoing = screen.getByText('Mi respuesta')
+    .closest('article');
+
+  expect(outgoing?.querySelector('blockquote'))
+    .toHaveTextContent('Hola, ¿cómo estás?');
+});
