@@ -207,7 +207,7 @@ it('preselects Google numbers and prevents an empty update', async () => {
   const controller = controllerFixture();
   const request = vi.spyOn(controller, 'request').mockResolvedValue(synced);
   render(<Contacts controller={controller} onBack={vi.fn()} sources={{ google: async () => async () => rows }}/>);
-  await click('Agregar contactos'); await click('Elegir cuenta de Google');
+  await click('Agregar contactos'); await click('Importar desde Google');
   expect((await screen.findAllByRole('checkbox'))[0]).toBeChecked();
   fireEvent.click(screen.getByRole('checkbox', { name: /Deseleccionar todos/ }));
   expect(screen.getByRole('button', { name: 'Agregar contactos' })).toBeDisabled();

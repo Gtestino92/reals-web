@@ -10,6 +10,10 @@
 .account-notifications .notification-switch[type=checkbox] { appearance: none; position: relative; box-sizing: border-box; width: 52px; height: 32px; margin: 0; padding: 0; border: 2px solid var(--color-on-surface-variant); border-radius: 999px; background: var(--color-surface-variant); cursor: inherit; transition: background-color 140ms; }
 .notification-switch::before { content: ''; position: absolute; width: 24px; height: 24px; top: 2px; left: 2px; border-radius: 50%; background: var(--color-on-surface-variant); transition: transform 140ms; }
 .account-notifications .notification-switch:checked { border-color: var(--color-primary); background: var(--color-primary); }
+.account-notifications .notification-back {
+  width: 100%;
+  margin: 0;
+}
 .notification-switch:checked::before { background: var(--color-on-primary); transform: translateX(20px); }
 .notification-switch:focus-visible { outline: 3px solid var(--color-secondary); outline-offset: 4px; }
 .notification-row:focus-within { border-color: var(--color-secondary); }

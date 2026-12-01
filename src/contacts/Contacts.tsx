@@ -264,7 +264,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
           <button disabled={busy} onClick={() => {
             const choice = chooser ?? choiceFor('REPLACE', status);
             if (google) void pick(choice, google); else void loadGoogle(choice);
-          }}>{google ? 'Elegir cuenta de Google' : 'Preparar Google Contacts'}</button></>}
+          }}>{google ? 'Importar desde Google' : 'Preparar importación desde Google'}</button></>}
           {chooser && <button disabled={busy} onClick={release}>Cambiar operación</button>}
         </>}
       </>}

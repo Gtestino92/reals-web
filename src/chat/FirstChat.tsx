@@ -14,7 +14,13 @@ import { ReactionLane } from './ReactionLane';
 import { ChatIcon } from './ChatIcon';
 import { replyPreview, ReplyQuote } from './ReplyQuote';
 
-import { ConfirmDialog, ChatMenu, submitChatOnEnter, TextSendButton } from './ChatControls';
+import {
+  ConfirmDialog,
+  ChatMenu,
+  submitChatOnEnter,
+  TextSendButton,
+  preserveTextDraftFocus,
+} from './ChatControls';
 import { activityId } from '../notifications/activityPolicy';
 import { usePresentedActivity } from '../notifications/usePresentedActivity';
 import { SharedContactIndicator } from './SharedContactIndicator';
@@ -39,6 +45,10 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     } : null);
   }, [preparing, session, state.error, state.busy, onPreparationFailure]);
   const [draft,setDraft] = useState(''), [reply,setReply] = useState<NonNullable<Message['replyTo']> | null>(null), [dialog,setDialog] = useState<DialogAction | null>(null), [now,setNow] = useState(Date.now()), [unseen,setUnseen] = useState(false);
+  const [dismissedGuidanceChat, setDismissedGuidanceChat] =
+    useState<string | null>(null);
+
+  const guidanceInfoDialog = useRef<HTMLDialogElement>(null);
   const root = useRef<HTMLElement>(null), timeline = useRef<HTMLOListElement>(null), nearBottom = useRef(true), text = useRef<HTMLTextAreaElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const composing = useRef(false), observedHeight = useRef(0);
   const { attach: setText, resize: resizeInput } = useChatDraftHeight(text, draft);
@@ -93,6 +103,13 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
   }, [state.messages.length + Number(!!state.outgoing), preparing]);
   useEffect(() => { const warn = (e: BeforeUnloadEvent) => { if (dirty.current) { e.preventDefault(); } }; window.addEventListener('beforeunload',warn); return () => window.removeEventListener('beforeunload',warn); }, [draft,state.outgoing]);
   const chat = state.chat, p = policy(chat,state.exits,now+state.offset), me = session.me, eligible = session.eligible, g = chat?.guidance;
+  const guidanceDismissed =
+    !!g?.completed && dismissedGuidanceChat === chatId;
+  const showGuidanceInfo =
+    !!g &&
+    !g.completed &&
+    g.progressionAction === 'COMPLETE' &&
+    p.ordinary;
   usePresentedActivity(root, !preparing && !starting && chat?.status === 'ACTIVE' ? activityId('FIRST_CHAT', matchId, chatId) : null);
   const partner = chat?.partner.displayName.trim();
   const disabled = state.busy || state.blocked, ordinary = p.ordinary && !disabled && !state.outgoing;
@@ -138,10 +155,99 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     </aside>}
     {p.decisionOnly && audioDirty && <p role="status">Conservamos tu borrador de audio. <button disabled={!!state.outgoing?.file} onClick={()=>{setAudioEpoch(value=>value+1);setAudioDirty(false);}}>Descartar borrador de audio</button></p>}
     {p.decisionOnly && !p.pending && state.messageError && state.error && <p className="chat-composer-error" role="alert">{state.error} <button disabled={state.busy} onClick={()=>void session.recover()}>Reintentar conexión</button></p>}
-    {g && !p.pending && !p.decisionOnly && <div className="chat-guidance-viewport"><ReplySwipe mouseDoubleClick key={g.question.instanceId ?? g.question.text} enabled={textEnabled && !!g.question.instanceId} label="Responder pregunta" onReply={() => g.question.instanceId && beginReply({ type: 'GUIDANCE_QUESTION', targetId: g.question.instanceId }, g.question.text)}><aside className="chat-panel chat-guidance" aria-label="Conversación guiada"><div className="chat-guidance-copy"><p className="chat-guidance-ordinal">Pregunta {g.questionOrdinal} de {g.maxQuestions}</p><p>{g.question.text}</p>
-      {g.completed ? <p className="chat-guidance-state">Etapa guiada completada.</p> : g.myNextRequested && <p className="chat-guidance-state">Esperando a {partner || 'la otra persona'} para continuar.</p>}</div>
-      {canProgressGuidance && <button className={`${g.progressionAction === 'COMPLETE' ? 'chat-guidance-complete' : 'chat-guidance-next'} ${!state.blocked && !audioDirty ? 'chat-stable-control' : ''}`} aria-busy={state.guidancePending} aria-label={g.progressionAction === 'COMPLETE' ? 'Completar etapa' : 'Otra pregunta'} disabled={!ordinary || audioDirty} onClick={() => void session.action('guidance')}>{g.progressionAction === 'COMPLETE' ? 'Completar' : <ChatIcon name="next"/>}{state.guidancePending && <span className="chat-visually-hidden" role="status">Solicitando avance…</span>}</button>}
-    </aside></ReplySwipe></div>}
+      {g && !p.pending && !p.decisionOnly && !guidanceDismissed && (
+        <div className="chat-guidance-viewport">
+          <ReplySwipe
+            mouseDoubleClick
+            key={g.question.instanceId ?? g.question.text}
+            enabled={textEnabled && !!g.question.instanceId}
+            label="Responder pregunta"
+            onReply={() => g.question.instanceId && beginReply(
+              {
+                type: 'GUIDANCE_QUESTION',
+                targetId: g.question.instanceId,
+              },
+              g.question.text
+            )}
+          >
+            <aside
+              className="chat-panel chat-guidance"
+              aria-label="Conversación guiada"
+            >
+              <div className="chat-guidance-copy">
+                <p className="chat-guidance-ordinal">
+                  Pregunta {g.questionOrdinal} de {g.maxQuestions}
+                  {showGuidanceInfo && (
+                    <button
+                      type="button"
+                      className="chat-guidance-info-button"
+                      aria-label="Información sobre finalizar las preguntas"
+                      aria-haspopup="dialog"
+                      onClick={() => guidanceInfoDialog.current?.showModal()}
+                    >
+                      ⓘ
+                    </button>
+                  )}
+                </p>
+
+                <p>{g.question.text}</p>
+
+                {g.completed ? (
+                  <p className="chat-guidance-state">
+                    Etapa guiada completada.
+                  </p>
+                ) : g.myNextRequested && (
+                  <p className="chat-guidance-state">
+                    Esperando a {partner || 'la otra persona'} para continuar.
+                  </p>
+                )}
+              </div>
+
+              {canProgressGuidance && (
+                <button
+                  type="button"
+                  className={`${g.progressionAction === 'COMPLETE'
+                    ? 'chat-guidance-complete'
+                    : 'chat-guidance-next'} ${!state.blocked && !audioDirty
+                    ? 'chat-stable-control'
+                    : ''}`}
+                  aria-busy={state.guidancePending}
+                  aria-label={g.progressionAction === 'COMPLETE'
+                    ? 'Finalizar preguntas'
+                    : 'Otra pregunta'}
+                  disabled={!ordinary || audioDirty}
+                  onMouseDown={event => preserveTextDraftFocus(event, text.current)}
+                  onClick={() => void session.action('guidance')}
+                >
+                  {g.progressionAction === 'COMPLETE'
+                    ? 'Finalizar preguntas'
+                    : <ChatIcon name="next"/>}
+
+                  {state.guidancePending && (
+                    <span className="chat-visually-hidden" role="status">
+                Solicitando avance…
+              </span>
+                  )}
+                </button>
+              )}
+
+              {g.completed && (
+                <button
+                  type="button"
+                  className="chat-icon-button"
+                  aria-label="Ocultar preguntas disparadoras"
+                  onClick={() => {
+                    heading.current?.focus({ preventScroll: true });
+                    setDismissedGuidanceChat(chatId);
+                  }}
+                >
+                  <ChatIcon name="close"/>
+                </button>
+              )}
+            </aside>
+          </ReplySwipe>
+        </div>
+      )}
     {p.pending && <aside className="chat-panel chat-paused" aria-labelledby="paused-title">
       <h3 ref={pausedTitle} id="paused-title" tabIndex={-1}><ChatIcon name="pause"/>Conversación pausada</h3>
       <p>{p.pending.requesterUserId === me ? 'Esperando respuesta a tu solicitud de salida.' : `${partner || 'La otra persona'} propuso cerrar el chat de común acuerdo.`}</p>
@@ -172,16 +278,47 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     </div>
     {/* Hide ordinary composition while retaining draft ownership and delivery reconciliation. */}
     <form hidden={p.decisionOnly || !!p.pending} className="chat-composer" aria-busy={state.messagePending} onSubmit={e => { e.preventDefault(); if (textEnabled && !composing.current && plainText(draft)) sendText(); }}>
-      {reply && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,chat?.partner.userId,chat?.partner.displayName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" disabled={!!state.outgoing} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
+      {reply && state.outgoing?.phase !== 'pending' && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,chat?.partner.userId,chat?.partner.displayName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" disabled={!!state.outgoing} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
       <AudioComposer key={audioEpoch} textDraft={text} textConfirmationVersion={state.confirmed !== null && state.confirmedFile === null ? state.confirmationVersion : 0} policy={chat?.audioPolicy ?? null} disabled={!ordinary || dialog !== null} payloadLocked={!!state.outgoing} confirmedFile={state.confirmedFile} onDirtyChange={setAudioDirty} onSend={file => { submittedRevision.current = -1; submittedReply.current = reply; return session.send('',reply ? { type:reply.type,targetId:reply.targetId } : null,file); }}>{microphone => <>
-      <div className="chat-composer-row">
+        {!!draft && !plainText(draft) && <p>Usá texto sin &lt;, &gt; ni caracteres de control. Máximo 1000 caracteres.</p>}
+        <div className="chat-composer-row">
       <label className="chat-visually-hidden" htmlFor="chat-draft">Mensaje</label><textarea placeholder="Mensaje" id="chat-draft" ref={setText} maxLength={1000} value={draft} onChange={e => { draftRevision.current++; setDraft(e.target.value); }} disabled={!p.ordinary || state.blocked || audioDirty} rows={1}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onBlur={() => { composing.current = false; }}
-        onKeyDown={event => submitChatOnEnter(event, composing.current, textEnabled && plainText(draft))}/>{microphone}<TextSendButton draft={text} className="chat-icon-button chat-send" disabled={!textEnabled || !plainText(draft)}><ChatIcon name="send"/></TextSendButton></div><span className="chat-character-count">{draft.length}/1000</span>
-      {!!draft && !plainText(draft) && <p>Usá texto sin &lt;, &gt; ni caracteres de control. Máximo 1000 caracteres.</p>}
-      </>}</AudioComposer>
-      {state.error && state.messageError && !dialog && <p className="chat-composer-error" role="alert">{state.error} <button type="button" disabled={state.busy} onClick={() => void session.recover()}>Reintentar conexión</button></p>}
+        onKeyDown={event => submitChatOnEnter(event, composing.current, textEnabled && plainText(draft))}/>{microphone}<TextSendButton draft={text} className="chat-icon-button chat-send" disabled={!textEnabled || !plainText(draft)}><ChatIcon name="send"/></TextSendButton></div><span className="chat-character-count">{draft.length}/1000</span></>}</AudioComposer>
     </form>
+    {state.error && state.messageError && !dialog && <p className="chat-composer-error" role="alert">{state.error} <button type="button" disabled={state.busy} onClick={() => void session.recover()}>Reintentar conexión</button></p>}
     {dialog && ((!p.decisionOnly && !p.pending) || dialog==='safety' || dialog==='block') && <ConfirmDialog kind={dialog} busy={state.busy} pending={dialog === 'mutual' ? state.exitAction === 'mutual' : state.busy} disabled={state.blocked} feedback={state.error && <p role="alert">{state.error} <button type="button" disabled={state.busy} onClick={() => void session.recover()}>Reintentar conexión</button></p>} close={() => setDialog(null)} confirm={body => { void (async () => { await session.action(dialog,body); if (!session.getSnapshot().error) setDialog(current => current === dialog ? null : current); })(); }}/> }
+    {showGuidanceInfo && (
+      <dialog
+        ref={guidanceInfoDialog}
+        className="chat-confirm-dialog"
+        aria-labelledby="guidance-info-title"
+      >
+        <h3 id="guidance-info-title">
+          ¿Por qué finalizar las preguntas?
+        </h3>
+
+        <p>
+          Las preguntas disparadoras están pensadas para
+          ayudarlos a conocerse. Cuando ambos finalicen esta
+          etapa, podrán ocultar las preguntas y seguir
+          conversando libremente.
+        </p>
+
+        <p>
+          Esto no finaliza el chat ni implica aprobarlo.
+        </p>
+
+        <div className="chat-confirm-actions">
+          <button
+            type="button"
+            className="chat-confirm-primary"
+            onClick={() => guidanceInfoDialog.current?.close()}
+          >
+            Entendido
+          </button>
+        </div>
+      </dialog>
+    )}
   </section>;
 }

@@ -206,14 +206,14 @@ it.each(['ineligible','waiting','completed','unknown','final-null'] as const)('d
   if(mode==='completed')chat.guidance.completed=true;
   if(mode==='unknown')chat.guidance.progressionAction='FUTURE_ACTION';
   if(mode==='final-null')Object.assign(chat.guidance,{questionOrdinal:3,progressionAction:null});
-  mount();await ready();expect(screen.queryByRole('button',{name:'Otra pregunta'})).toBeNull();expect(screen.queryByRole('button',{name:'Completar etapa'})).toBeNull();
+  mount();await ready();expect(screen.queryByRole('button',{name:'Otra pregunta'})).toBeNull();expect(screen.queryByRole('button',{name:'Finalizar preguntas'})).toBeNull();
   expect(screen.getByText('¿Qué te inspira?')).toBeVisible();
 });
 it('distinguishes completion from next and disables it while submitting',async()=>{
   Object.assign(chat.guidance,{questionOrdinal:3,progressionAction:'COMPLETE'});
   const original=vi.mocked(controller.request).getMockImplementation()!;
   vi.mocked(controller.request).mockImplementation((path,signal,method,body)=>path.endsWith('/guidance/next-request')?new Promise(()=>{}):original(path,signal,method,body));
-  mount();await ready();const complete=screen.getByRole('button',{name:'Completar etapa'});expect(complete).toHaveTextContent('Completar');expect(complete).not.toHaveTextContent('›');
+  mount();await ready();const complete=screen.getByRole('button',{name:'Finalizar preguntas'});expect(complete).toHaveTextContent('Finalizar preguntas');expect(complete).not.toHaveTextContent('›');
   fireEvent.click(complete);expect(complete).toBeDisabled();fireEvent.click(complete);expect(vi.mocked(controller.request).mock.calls.filter(c=>c[0].endsWith('/guidance/next-request'))).toHaveLength(1);
 });
 const enter=(input:HTMLElement,options:KeyboardEventInit={})=>fireEvent.keyDown(input,{key:'Enter',code:'Enter',...options});
@@ -502,4 +502,125 @@ it.each([['Aceptar salida','Aceptando…'],['Rechazar salida','Rechazando…']])
     expect(screen.getByRole('button',{name:label})).toHaveAttribute('aria-busy','true');
     expect(screen.queryByText('Actualizando…')).toBeNull();
   } finally {clock.mockRestore();}
+});
+
+it('explains guidance completion without submitting an action', async () => {
+  Object.assign(chat.guidance, {
+    questionOrdinal: 3,
+    progressionAction: 'COMPLETE',
+    canRequestNext: false,
+  });
+
+  mount();
+  await ready();
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Información sobre finalizar las preguntas',
+  }));
+
+  const dialog = screen.getByRole('dialog', {
+    name: '¿Por qué finalizar las preguntas?',
+  });
+
+  expect(dialog).toHaveAttribute('open');
+
+  fireEvent.click(within(dialog).getByRole('button', {
+    name: 'Entendido',
+  }));
+
+  expect(dialog).not.toHaveAttribute('open');
+
+  expect(vi.mocked(controller.request).mock.calls.some(
+    c => c[0].endsWith('/guidance/next-request')
+  )).toBe(false);
+});
+
+it('dismisses completed guidance without changing chat state', async () => {
+  chat.guidance.completed = true;
+
+  mount();
+  await ready();
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Ocultar preguntas disparadoras',
+  }));
+
+  expect(screen.queryByRole('complementary', {
+    name: 'Conversación guiada',
+  })).toBeNull();
+
+  expect(screen.getByRole('textbox', {
+    name: 'Mensaje',
+  })).toBeEnabled();
+
+  await act(async () => {
+    fireEvent(window, new Event('online'));
+  });
+
+  expect(screen.queryByRole('complementary', {
+    name: 'Conversación guiada',
+  })).toBeNull();
+});
+
+it('hides the composer quote during delivery but preserves it on the outgoing message', async () => {
+  const original =
+    vi.mocked(controller.request).getMockImplementation()!;
+
+  vi.mocked(controller.request).mockImplementation(
+    (path, signal, method, body) =>
+      path === '/chats/c/messages' && method === 'POST'
+        ? new Promise(() => {})
+        : original(path, signal, method, body)
+  );
+
+  mount();
+  await ready();
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Responder pregunta',
+  }));
+
+  const input = screen.getByRole('textbox', {
+    name: 'Mensaje',
+  });
+
+  fireEvent.change(input, {
+    target: { value: 'Mi respuesta' },
+  });
+
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Enviar mensaje',
+  }));
+
+  expect(input).toHaveValue('');
+
+  expect(screen.queryByRole('complementary', {
+    name: 'Respuesta seleccionada',
+  })).toBeNull();
+
+  const outgoing = screen.getByText('Mi respuesta')
+    .closest('article');
+
+  expect(outgoing?.querySelector('blockquote'))
+    .toHaveTextContent('¿Qué te inspira?');
+});
+
+it('preserves composer focus when requesting the next question', async () => {
+  mount();
+  await ready();
+
+  const input = screen.getByRole('textbox', {
+    name: 'Mensaje',
+  });
+
+  input.focus();
+
+  const next = screen.getByRole('button', {
+    name: 'Otra pregunta',
+  });
+
+  expect(fireEvent.mouseDown(next, { button: 0 }))
+    .toBe(false);
+
+  expect(input).toHaveFocus();
 });
