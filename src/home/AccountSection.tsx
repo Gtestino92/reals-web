@@ -102,7 +102,15 @@ function PasswordForm({ busy, operationError, onCancel, onSubmit }: { busy: bool
   const [current, setCurrent] = useState(''), [next, setNext] = useState(''), [confirm, setConfirm] = useState(''), [error, setError] = useState('');
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { const node = dialog.current; node?.showModal(); return () => node?.close(); }, []);
+  useEffect(() => {
+    const node = dialog.current;
+    if (!node) return;
+
+    node.setAttribute('autofocus', '');
+    node.showModal();
+
+    return () => node.close();
+  }, []);
   useEffect(() => { if (operationError === 'La contraseña actual no es correcta.') setCurrent(''); }, [operationError]);
   return <dialog ref={dialog} className="password-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`} onCancel={e => { e.preventDefault(); if (!busy) onCancel(); }}><form aria-label="Cambiar contraseña de Reals" aria-busy={busy} onSubmit={e => { e.preventDefault(); if (busy) return; const invalid = !current.trim() ? 'Ingresá tu contraseña actual.' : !next.trim() ? 'Ingresá una nueva contraseña.' : next !== confirm ? 'Las contraseñas nuevas no coinciden.' : next.length < 6 ? 'La nueva contraseña debe tener al menos 6 caracteres.' : current === next ? 'La nueva contraseña debe ser distinta de la actual.' : ''; setError(invalid); if (!invalid) onSubmit(current, next); }}>
     <header><h2 id={`${id}-title`}>Cambiar contraseña de Reals</h2><p id={`${id}-description`}>Actualizá la contraseña que usás para iniciar sesión en Reals con tu email. Tu contraseña de Google no cambia.</p><div className="brand-divider" aria-hidden="true"><span/></div></header>
