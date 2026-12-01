@@ -24,7 +24,7 @@
 }
 .second-chat .chat-timeline {
   background: color-mix(in srgb, var(--color-surface) 16%, transparent);
-  border-color: transparent;
+  border-color: color-mix(in srgb, var(--color-outline) 48%, transparent);
 }
 .first-chat .chat-new-messages { position:absolute; z-index:2; bottom:8px; left:50%; transform:translateX(-50%); width:max-content; max-width:calc(100% - 24px); }
 .chat-message { max-width:85%; padding:12px; border:1px solid var(--color-outline-variant); border-radius:var(--radius-card); overflow-wrap:anywhere; flex-shrink:0; }
@@ -46,7 +46,7 @@
   }
   .second-chat .chat-timeline {
     background: color-mix(in srgb, var(--color-surface) 26%, transparent);
-    border-color: color-mix(in srgb, var(--color-outline-variant) 30%, transparent);
+    border-color: color-mix(in srgb, var(--color-outline-variant) 68%, transparent);
   }
   .chat-message.outgoing {
     background: color-mix(in srgb, var(--color-surface-container-high) 98%, transparent);
