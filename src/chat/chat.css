@@ -133,7 +133,18 @@
 .chat-visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .chat-character-count { display:block; text-align:right; font-size:.7rem; line-height:1; color:var(--color-on-surface-variant); }
 .chat-reply-preview { display:flex; gap:8px; align-items:center; padding:6px 4px; min-width:0; }
-.chat-quote-content { min-width:0; flex:1; border-inline-start:3px solid var(--color-primary); padding-inline-start:8px; }
+.chat-quote-content {
+  min-width: 0;
+  flex: 1;
+  border-inline-start: 3px solid var(--color-primary);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: color-mix(
+    in srgb,
+    var(--color-on-surface) 8%,
+    transparent
+  );
+}
 .chat-quote-content strong { display:block; font-size:.75rem; font-weight:500; color:var(--color-primary); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .chat-quote-content > span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; font-size:.875rem; white-space:pre-wrap; overflow-wrap:anywhere; }
 .chat-message blockquote.chat-quote { border:0; margin:0 0 4px; padding:0; }
@@ -262,9 +273,10 @@
 }
 
 .first-chat .chat-guidance-complete {
-  max-width: 9rem;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  max-width: 7rem;
+  padding-inline: 8px;
+  font-size: .8rem;
+  white-space: nowrap;
 }
 
 .first-chat[data-visual-viewport] .chat-confirm-dialog {

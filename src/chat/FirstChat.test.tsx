@@ -213,7 +213,7 @@ it('distinguishes completion from next and disables it while submitting',async()
   Object.assign(chat.guidance,{questionOrdinal:3,progressionAction:'COMPLETE'});
   const original=vi.mocked(controller.request).getMockImplementation()!;
   vi.mocked(controller.request).mockImplementation((path,signal,method,body)=>path.endsWith('/guidance/next-request')?new Promise(()=>{}):original(path,signal,method,body));
-  mount();await ready();const complete=screen.getByRole('button',{name:'Finalizar preguntas'});expect(complete).toHaveTextContent('Finalizar preguntas');expect(complete).not.toHaveTextContent('›');
+  mount();await ready();const complete=screen.getByRole('button',{name:'Finalizar preguntas'});expect(complete.textContent?.trim()).toBe('Finalizar');expect(complete).not.toHaveTextContent('›');
   fireEvent.click(complete);expect(complete).toBeDisabled();fireEvent.click(complete);expect(vi.mocked(controller.request).mock.calls.filter(c=>c[0].endsWith('/guidance/next-request'))).toHaveLength(1);
 });
 const enter=(input:HTMLElement,options:KeyboardEventInit={})=>fireEvent.keyDown(input,{key:'Enter',code:'Enter',...options});

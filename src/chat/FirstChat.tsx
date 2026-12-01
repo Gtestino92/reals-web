@@ -173,6 +173,16 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
             <aside
               className="chat-panel chat-guidance"
               aria-label="Conversación guiada"
+              onPointerDown={event => {
+                if (
+                  event.pointerType === 'touch' &&
+                  text.current === document.activeElement &&
+                  event.target instanceof Element &&
+                  !event.target.closest('button')
+                ) {
+                  event.preventDefault();
+                }
+              }}
             >
               <div className="chat-guidance-copy">
                 <p className="chat-guidance-ordinal">
@@ -185,7 +195,21 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
                       aria-haspopup="dialog"
                       onClick={() => guidanceInfoDialog.current?.showModal()}
                     >
-                      ⓘ
+                      <svg
+                        aria-hidden="true"
+                        focusable="false"
+                        viewBox="0 0 24 24"
+                        width="18"
+                        height="18"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                      >
+                        <circle cx="12" cy="12" r="9"/>
+                        <path d="M12 11v5"/>
+                        <circle cx="12" cy="7.5" r=".8" fill="currentColor" stroke="none"/>
+                      </svg>
                     </button>
                   )}
                 </p>
@@ -220,7 +244,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
                   onClick={() => void session.action('guidance')}
                 >
                   {g.progressionAction === 'COMPLETE'
-                    ? 'Finalizar preguntas'
+                    ? 'Finalizar'
                     : <ChatIcon name="next"/>}
 
                   {state.guidancePending && (
@@ -279,7 +303,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     {/* Hide ordinary composition while retaining draft ownership and delivery reconciliation. */}
     <form hidden={p.decisionOnly || !!p.pending} className="chat-composer" aria-busy={state.messagePending} onSubmit={e => { e.preventDefault(); if (textEnabled && !composing.current && plainText(draft)) sendText(); }}>
       {state.error && state.messageError && !dialog && <p className="chat-composer-error" role="alert">{state.error} <button type="button" disabled={state.busy} onClick={() => void session.recover()}>Reintentar conexión</button></p>}
-      {reply && state.outgoing?.phase !== 'pending' && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,chat?.partner.userId,chat?.partner.displayName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" disabled={!!state.outgoing} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
+      {reply && state.outgoing?.phase !== 'pending' && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,chat?.partner.userId,chat?.partner.displayName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" disabled={!!state.outgoing} onMouseDown={event => preserveTextDraftFocus(event, text.current)} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
       <AudioComposer key={audioEpoch} textDraft={text} textConfirmationVersion={state.confirmed !== null && state.confirmedFile === null ? state.confirmationVersion : 0} policy={chat?.audioPolicy ?? null} disabled={!ordinary || dialog !== null} payloadLocked={!!state.outgoing} confirmedFile={state.confirmedFile} onDirtyChange={setAudioDirty} onSend={file => { submittedRevision.current = -1; submittedReply.current = reply; return session.send('',reply ? { type:reply.type,targetId:reply.targetId } : null,file); }}>{microphone => <>
         {!!draft && !plainText(draft) && <p>Usá texto sin &lt;, &gt; ni caracteres de control. Máximo 1000 caracteres.</p>}
         <div className="chat-composer-row">
