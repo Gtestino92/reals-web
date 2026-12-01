@@ -126,3 +126,33 @@ it('leaves a double-click on an ordinary message native', () => {
   fireEvent.doubleClick(target);
   expect(reply).not.toHaveBeenCalled();
 });
+
+it('keeps the guidance reply button mounted when temporarily disabled', () => {
+  const reply = vi.fn();
+
+  const { rerender } = render(
+    <ReplySwipe enabled mouseDoubleClick
+                label="Responder pregunta" onReply={reply}>
+      <p>Pregunta de prueba</p>
+    </ReplySwipe>
+  );
+
+  const button = screen.getByRole('button', {
+    name: 'Responder pregunta',
+  });
+
+  rerender(
+    <ReplySwipe enabled={false} mouseDoubleClick
+                label="Responder pregunta" onReply={reply}>
+      <p>Pregunta de prueba</p>
+    </ReplySwipe>
+  );
+
+  expect(screen.getByRole('button', {
+    name: 'Responder pregunta',
+  })).toBe(button);
+
+  expect(button).toBeDisabled();
+  fireEvent.click(button);
+  expect(reply).not.toHaveBeenCalled();
+});

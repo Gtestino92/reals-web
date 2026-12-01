@@ -89,6 +89,16 @@ export function ReplySwipe({ enabled, label, onReply, children, className = '', 
       if (event.target === event.currentTarget && gesture.current?.id === event.pointerId) reset();
     }} onDragStart={event => { if (gesture.current) event.preventDefault(); }} onPointerLeave={() => { if (!gesture.current?.horizontal) reset(); }}>
     {children}
-    {enabled && <button type="button" className="reply-keyboard-action" aria-label={label} onClick={onReply}>{mouseDoubleClick ? <span aria-hidden="true">↩</span> : 'Responder'}</button>}
+    {(enabled || mouseDoubleClick) && (
+      <button
+        type="button"
+        className="reply-keyboard-action"
+        aria-label={label}
+        disabled={!enabled}
+        onClick={onReply}
+      >
+        {mouseDoubleClick ? <span aria-hidden="true">↩</span> : 'Responder'}
+      </button>
+    )}
   </div>;
 }

@@ -227,7 +227,7 @@
 .first-chat[data-compact-viewport] .chat-composer:has(> .chat-reply-preview) textarea { max-height:44px; }
 
 @media (any-hover: hover) and (any-pointer: fine) {
-  .reply-swipe-mouse-quote.reply-swipe-enabled { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+  .reply-swipe-mouse-quote { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
   .first-chat .reply-swipe-mouse-quote .reply-keyboard-action {
     position: static;
     width: 44px;
@@ -241,5 +241,5 @@
     font-size: 1.25rem;
     cursor: pointer;
   }
-  .first-chat .reply-swipe-mouse-quote .reply-keyboard-action:hover { background: var(--color-secondary-container); }
+  .first-chat .reply-swipe-mouse-quote .reply-keyboard-action:hover:enabled { background: var(--color-secondary-container); }
 }
