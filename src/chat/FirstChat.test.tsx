@@ -604,3 +604,23 @@ it('hides the composer quote during delivery but preserves it on the outgoing me
   expect(outgoing?.querySelector('blockquote'))
     .toHaveTextContent('¿Qué te inspira?');
 });
+
+it('preserves composer focus when requesting the next question', async () => {
+  mount();
+  await ready();
+
+  const input = screen.getByRole('textbox', {
+    name: 'Mensaje',
+  });
+
+  input.focus();
+
+  const next = screen.getByRole('button', {
+    name: 'Otra pregunta',
+  });
+
+  expect(fireEvent.mouseDown(next, { button: 0 }))
+    .toBe(false);
+
+  expect(input).toHaveFocus();
+});

@@ -14,7 +14,13 @@ import { ReactionLane } from './ReactionLane';
 import { ChatIcon } from './ChatIcon';
 import { replyPreview, ReplyQuote } from './ReplyQuote';
 
-import { ConfirmDialog, ChatMenu, submitChatOnEnter, TextSendButton } from './ChatControls';
+import {
+  ConfirmDialog,
+  ChatMenu,
+  submitChatOnEnter,
+  TextSendButton,
+  preserveTextDraftFocus,
+} from './ChatControls';
 import { activityId } from '../notifications/activityPolicy';
 import { usePresentedActivity } from '../notifications/usePresentedActivity';
 import { SharedContactIndicator } from './SharedContactIndicator';
@@ -210,6 +216,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
                     ? 'Finalizar preguntas'
                     : 'Otra pregunta'}
                   disabled={!ordinary || audioDirty}
+                  onMouseDown={event => preserveTextDraftFocus(event, text.current)}
                   onClick={() => void session.action('guidance')}
                 >
                   {g.progressionAction === 'COMPLETE'
