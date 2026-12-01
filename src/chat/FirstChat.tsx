@@ -136,7 +136,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     (g.progressionAction === 'COMPLETE' || g.progressionAction === 'NEXT_QUESTION' || (g.progressionAction === null && g.questionOrdinal < g.maxQuestions));
   const deadline = chat ? Math.min(Date.parse(chat.timeoutAt), !p.decisionOnly && chat.inactivityExpiresAt ? Date.parse(chat.inactivityExpiresAt) : Infinity) : Infinity;
   const remaining = Math.max(0,Math.ceil((deadline-now-state.offset)/1000));
-  const beginReply = (target: Omit<NonNullable<Message['replyTo']>, 'previewText'>, previewText: string) => { setReply({ ...target,previewText }); text.current?.focus({ preventScroll: true }); jumpToLatest(); };
+  const beginReply = (target: Omit<NonNullable<Message['replyTo']>, 'previewText'>, previewText: string) => { setReply({ ...target,previewText }); text.current?.focus({ preventScroll: true }); };
   dirty.current = !!draft || !!state.outgoing || audioDirty;
   const exitSeconds = p.pending ? Math.max(0, Math.ceil((mutualExitDeadline(p.pending) - Math.max(now, Date.now()) - state.offset) / 1000)) : 0;
   if (preparing) return null;
