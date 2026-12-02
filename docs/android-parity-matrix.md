@@ -295,6 +295,13 @@ Correction validation results:
 Changed scope: ReplySwipe ownership/endpoint handling; presentation-only reaction feedback in ChatSession; FirstChat status/error/scroll presentation; narrowly scoped CSS; focused tests, browser script and evidence; relevant entries in this matrix. No request ordering, API, message sorting, approval/safety/exit policy, Home suppression or ADB behavior changed. No commit, push or deployment.
 
 
+## Shared chat interaction polish
+
+- Disabled send retains native disabled semantics and intercepts pointer focus transfer without permitting a duplicate send.
+- Second Chat uses the same invalid-text feedback as First Chat.
+- Internal Second Chat diagnostics are retained in session state but not rendered.
+- Audio playback retains bounded automatic signed-URL recovery per attempt; the separate manual URL-renewal control is removed.
+
 ## Cohesive composer, citation and compact-guidance migration
 
 Task base `c943255`; its swipe/reaction corrections were explicitly pushed before these additional edits. These composer edits remain uncommitted. Re-read Android `ChatAudioComposer` (text/recording/draft/supporting states), `ChatReplyPresentation`, `ComposerReplyPreview`, `InlineReplyQuote`, `ChatAudioSession` (permission, stop disposition, background, ownership), recorder/player controllers, coordinator reply/upload paths and their tests. `ic_send`, `ic_mic`, `ic_close` and `ic_stop` vector paths are reused as SVG. Backend optional reply metadata and multipart contracts were read; no API change.

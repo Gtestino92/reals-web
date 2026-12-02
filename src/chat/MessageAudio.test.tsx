@@ -33,11 +33,11 @@ it('does not restart working playback when polling changes signed URLs',async()=
 it('renews once after an unsupported/network media response and reports persistent failure',async()=>{
   const refresh=vi.fn(async()=> 'https://media.test/new'),view=mount(refresh);const a=await start();Object.defineProperty(a,'error',{value:{code:4}});fireEvent.error(a);
   await waitFor(()=>expect(audio()).not.toBe(a));expect(refresh).toHaveBeenCalledTimes(1);const b=audio();Object.defineProperty(b,'error',{value:{code:4}});fireEvent.error(b);
-  await screen.findByRole('alert');expect(refresh).toHaveBeenCalledTimes(1);expect(screen.getByRole('button',{name:'Renovar enlace'})).toBeVisible();view.unmount();expect(b.getAttribute('src')).toBeNull();
+  await screen.findByRole('alert');expect(refresh).toHaveBeenCalledTimes(1);expect(screen.queryByRole('button',{name:'Renovar enlace'})).toBeNull();expect(screen.getByRole('button',{name:'Reproducir audio'})).toBeVisible();view.unmount();expect(b.getAttribute('src')).toBeNull();
 });
-it('reports decode failure separately and allows an explicit URL recovery',async()=>{
+it('reports decode failure separately and allows playback retry',async()=>{
   const refresh=vi.fn(async()=> 'https://media.test/new');mount(refresh);const a=await start();Object.defineProperty(a,'error',{value:{code:3}});fireEvent.error(a);
-  expect(screen.getByRole('alert')).toHaveTextContent('decodificar');expect(refresh).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Renovar enlace'}));
+  expect(screen.getByRole('alert')).toHaveTextContent('decodificar');expect(refresh).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Reproducir audio'}));
   await waitFor(()=>expect(audio()).not.toBe(a));metadata(audio());fireEvent.playing(audio());expect(screen.queryByRole('alert')).toBeNull();
 });
 it('does not claim successful playback or renew a URL for an autoplay rejection',async()=>{
@@ -67,7 +67,7 @@ it('a cancelled pending play promise cannot restart media and a refresh failure 
   const refresh=vi.fn(async()=>{throw Error('Synthetic network failure');});mount(refresh);await start();
   fireEvent.click(screen.getByRole('button',{name:'Cancelar carga de audio'}));await act(async()=>reject?.(new DOMException('cancelled','AbortError')));
   expect(screen.queryByRole('alert')).toBeNull();play.mockResolvedValue();await start();const a=audio();Object.defineProperty(a,'error',{value:{code:4}});fireEvent.error(a);
-  await screen.findByRole('alert');fireEvent.click(screen.getByRole('button',{name:'Renovar enlace'}));expect(await screen.findByRole('alert')).toHaveTextContent('renovar');
+  expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos cargar este audio');expect(screen.queryByRole('button',{name:'Renovar enlace'})).toBeNull();
 });
 
 it('preserves renewal intent when Chrome pauses loading media before reporting an expired URL',async()=>{
@@ -130,7 +130,7 @@ it('recognizes natural completion if hiding precedes the queued ended event',asy
  } finally {visibility.mockRestore();}
 });
 
-it.each(['playing','paused','loading','automatic renewal','manual renewal'])('retiring a player during %s releases its element and ignores late work', async phase => {
+it.each(['playing','paused','loading','automatic renewal'])('retiring a player during %s releases its element and ignores late work', async phase => {
   let renew: ((url: string) => void) | undefined;
   let rejectPlay: ((error: Error) => void) | undefined;
   play.mockImplementation(() => new Promise<void>((_, reject) => { rejectPlay = reject; }));
@@ -139,9 +139,9 @@ it.each(['playing','paused','loading','automatic renewal','manual renewal'])('re
   if (phase === 'playing' || phase === 'paused') fireEvent.playing(element);
   if (phase === 'paused') fireEvent.click(screen.getByRole('button',{name:'Pausar audio'}));
   if (phase.endsWith('renewal')) {
-    Object.defineProperty(element,'error',{value:{code:phase === 'automatic renewal' ? 2 : 3}});
+    Object.defineProperty(element,'error',{value:{code:2}});
     fireEvent.error(element);
-    if (phase === 'manual renewal') fireEvent.click(screen.getByRole('button',{name:'Renovar enlace'}));
+
     expect(renew).toBeDefined();
   }
   view.unmount();
