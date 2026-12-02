@@ -59,7 +59,7 @@ export function MessageAudio({ source, durationMillis, refresh }: {
           if(renewed){begin(renewed,r.position,true,serial);return;}
         } catch { /* Show actionable failure; never expose a signed URL or raw error. */ }
       }
-      if(owns()) { r.intent=false;update({phase:'failed',error:permission?'El navegador bloqueó la reproducción. Volvé a presionar reproducir.':code===3?'No pudimos decodificar este audio. El archivo puede estar dañado.':'No pudimos cargar este audio. Revisá la conexión o renová el enlace; el formato también puede ser incompatible.'}); }
+      if(owns()) { r.intent=false;update({phase:'failed',error:permission?'El navegador bloqueó la reproducción. Volvé a presionar reproducir.':code===3?'No pudimos decodificar este audio. El archivo puede estar dañado.':'No pudimos cargar este audio. Revisá tu conexión y volvé a intentar.'}); }
     };
     const metadata=()=>{if(owns() && Number.isFinite(audio.duration) && audio.duration>0){update({duration:audio.duration,...(r.phase==='ended'?{position:audio.duration}:{})});if(r.intent && !positioned){positioned=true;audio.currentTime=position<audio.duration?position:0;update({position:audio.currentTime});}}};
     const playing=()=>{if(owns() && r.intent && !handled)update({phase:'playing',error:''});else audio.pause();};
@@ -83,18 +83,13 @@ export function MessageAudio({ source, durationMillis, refresh }: {
     update({phase:'loading',error:'',position});
     begin(latest.current.source,position,false,serial);
   };
-  const renew=async () => {
-    const r=owner.current;if(r.phase==='loading')return;
-    r.intent=true;const serial=++r.serial;release();update({phase:'loading',error:''});
-    try {const url=await latest.current.refresh();if(!r.alive || r.serial!==serial || !r.intent)return;if(!url)throw Error('unavailable');begin(url,r.position,true,serial);}
-    catch {if(r.alive && r.serial===serial){r.intent=false;update({phase:'failed',error:'No pudimos renovar el enlace. Revisá la conexión y volvé a intentar.'});}}
-  };
+
   return <div className="chat-playback" role="group" aria-label="Mensaje de audio" data-phase={state.phase}>
     <div ref={slot} hidden />
     <div className="chat-playback-row"><button type="button" className="chat-icon-button" aria-label={state.phase==='loading'?'Cancelar carga de audio':state.phase==='playing'?'Pausar audio':state.phase==='ended'?'Reproducir audio de nuevo':'Reproducir audio'} onClick={play}>
       {state.phase==='loading'?<span className="chat-spinner" role="status" aria-label="Cargando audio"/>:<ChatIcon name={state.phase==='playing'?'pause':'play'}/>}</button>
       <output aria-live="off" aria-label="Tiempo de audio">{clock(Math.min(state.position,state.duration))} / {clock(state.duration)}</output></div>
     <input type="range" aria-label="Posición del audio" aria-valuetext={`${clock(Math.min(state.position,state.duration))} de ${clock(state.duration)}`} min={0} max={Math.max(state.duration,.01)} step={.01} value={Math.min(state.position,state.duration)} disabled={!owner.current.audio || state.phase==='loading' || state.phase==='failed'} onChange={event=>{const audio=owner.current.audio;if(!audio)return;try{audio.currentTime=Number(event.target.value);update({position:audio.currentTime,...(state.phase==='ended'?{phase:'paused'}:{})});}catch{update({error:'No pudimos cambiar la posición del audio.'});}}}/>
-    {state.error && <div className="chat-playback-error" role="alert">{state.error}<button type="button" onClick={()=>void renew()}>Renovar enlace</button></div>}
+    {state.error && <div className="chat-playback-error" role="alert">{state.error}</div>}
   </div>;
 }

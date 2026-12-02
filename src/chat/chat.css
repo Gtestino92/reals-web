@@ -129,6 +129,8 @@
 .first-chat .chat-composer textarea { flex:1; min-width:0; width:100%; min-height:44px; max-height:calc(6em + 18px); overflow-y:auto; resize:none; box-sizing:border-box; border:1px solid var(--color-outline); background:transparent; padding:8px; font-size:1rem; line-height:1.5; }
 .first-chat .chat-icon-button { flex:0 0 44px; display:grid; place-items:center; width:44px; height:44px; min-height:44px; padding:8px; border:0; background:transparent; }
 .first-chat .chat-icon-button.chat-send { background:var(--color-primary); color:var(--color-on-primary); }
+.chat-send-target { flex:0 0 44px; display:grid; width:44px; height:44px; }
+.chat-send-target > button:disabled { pointer-events:none; }
 .chat-icon-button svg { display:block; }
 .chat-visually-hidden { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 .chat-character-count { display:block; text-align:right; font-size:.7rem; line-height:1; color:var(--color-on-surface-variant); }

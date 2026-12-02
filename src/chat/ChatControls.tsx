@@ -22,7 +22,15 @@ export function preserveTextDraftFocus(event: MouseEvent<HTMLButtonElement>, dra
 export function TextSendButton({ draft, disabled, className, children }: {
   draft: RefObject<HTMLTextAreaElement | null>; disabled: boolean; className?: string; children: ReactNode;
 }) {
-  return <button type="submit" className={className} aria-label="Enviar mensaje" disabled={disabled} onMouseDown={event => preserveTextDraftFocus(event, draft.current)}>{children}</button>;
+  return <span className="chat-send-target"
+    onPointerDown={event => {
+      if (disabled && draft.current && draft.current.ownerDocument.activeElement === draft.current) event.preventDefault();
+    }}
+    onMouseDown={event => {
+      if (disabled && event.button === 0 && draft.current && draft.current.ownerDocument.activeElement === draft.current) event.preventDefault();
+    }}>
+    <button type="submit" className={className} aria-label="Enviar mensaje" disabled={disabled} onMouseDown={event => preserveTextDraftFocus(event, draft.current)}>{children}</button>
+  </span>;
 }
 
 export function ConfirmDialog({ kind, busy, pending = busy, disabled = false, feedback, close, confirm }: {

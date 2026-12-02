@@ -39,6 +39,22 @@ it('survives StrictMode effect replay with exactly one explicit entry and no joi
  await waitFor(()=>expect(h.request.mock.calls.filter(c=>c[0].endsWith('/status')).length).toBeGreaterThan(0));expect(h.request.mock.calls.some(c=>c[0].endsWith('/join'))).toBe(false);
 });
 
+it('shows invalid text feedback and preserves the focused draft when tapping disabled send', async () => {
+  const h = secondHarness();
+  render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
+  const input = await screen.findByRole('textbox', {name:'Mensaje'});
+  input.focus();
+  fireEvent.change(input, {target:{value:'<texto>'}});
+  expect(screen.getByText(/Usá texto sin/)).toBeVisible();
+  const send = screen.getByRole('button', {name:'Enviar mensaje'});
+  expect(send).toBeDisabled();
+  expect(fireEvent.mouseDown(send.parentElement!)).toBe(false);
+  expect(input).toHaveFocus();
+  fireEvent.change(input, {target:{value:'Texto válido'}});
+  expect(screen.queryByText(/Usá texto sin/)).toBeNull();
+  expect(send).toBeEnabled();
+});
+
 function delay() {
   let release!: () => void;
   const until = new Promise<void>(resolve => { release = resolve; });
