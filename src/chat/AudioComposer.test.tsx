@@ -175,3 +175,36 @@ it('hides direct-send preview while retaining the audio for recovery', async () 
   expect(screen.getByLabelText('Vista previa del audio'))
     .toBeVisible();
 });
+
+it('keeps recording through connection loss and submits the preview only on explicit send after recovery', async () => {
+  Recorder.output = admittedAudioFixture();
+  const props = {policy:chatFixture().audioPolicy, disabled:false, onSend:send, onDirtyChange:()=>{}};
+  const view = render(<AudioComposer {...props}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));
+  await screen.findByRole('timer');
+  view.rerender(<AudioComposer {...props} writeUnverified/>);
+  expect(stop).not.toHaveBeenCalled();
+  expect(screen.getByRole('button',{name:'Enviar audio'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Detener'}));
+  const preview = await screen.findByLabelText('Vista previa del audio');
+  expect(screen.getByRole('button',{name:'Enviar audio'})).toBeDisabled();
+  view.rerender(<AudioComposer {...props}/>);
+  expect(screen.getByLabelText('Vista previa del audio')).toBe(preview);
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the limit-stop result as a draft while offline', async () => {
+  vi.useFakeTimers();
+  Recorder.output = admittedAudioFixture();
+  const props = {policy:{...chatFixture().audioPolicy,maxDurationMillis:2000}, disabled:false, onSend:send, onDirtyChange:()=>{}};
+  const view = render(<AudioComposer {...props}/>);
+  await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Grabar audio'})));
+  view.rerender(<AudioComposer {...props} writeUnverified/>);
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(1600); });
+  vi.useRealTimers();
+  expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();
+  view.rerender(<AudioComposer {...props}/>);
+  expect(send).not.toHaveBeenCalled();
+});

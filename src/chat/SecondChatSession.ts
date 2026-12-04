@@ -24,7 +24,7 @@ type ChatAction = ResolutionAction | 'safety' | 'block';
 interface State { textReady: boolean; pendingReaction: string | null;
   audioAccess: CounterpartAudioAccess;
   returnHome: string | null; status: SecondStatus | null; receivedAt: number; messages: Message[]; partnerId: string; partnerName: string;
-  retryBlocked: boolean; busy: boolean; blocked: boolean; error: string; outgoing: Outgoing | null; confirmed: Outgoing | null; confirmationVersion: number; historyLimited: boolean;
+  retryBlocked: boolean; recovering: boolean; transientReadFailure: boolean; connectionError: string; busy: boolean; blocked: boolean; error: string; outgoing: Outgoing | null; confirmed: Outgoing | null; confirmationVersion: number; historyLimited: boolean;
   diagnostic: ReadDiagnostic | null;
   notice: string;
   historyReady: boolean;
@@ -46,7 +46,8 @@ const terminal = (status: SecondStatus | null) => !!status && ['FINISHED','ABAND
 const audioConflictCodes = new Set(['CHAT_AUDIO_FEATURE_DISABLED','CHAT_AUDIO_GUIDANCE_REQUIRED','CHAT_AUDIO_GUIDANCE_NOT_AVAILABLE','CHAT_AUDIO_LIMIT_REACHED','CHAT_AUDIO_WAITING_FOR_BOTH','CHAT_AUDIO_NOT_AVAILABLE_YET','CHAT_NOT_AVAILABLE','SECOND_CHAT_EXPIRED','SECOND_CHAT_ALREADY_RESOLVED','SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED','SECOND_CHAT_JOIN_REQUIRED','CHAT_MUTUAL_CANCELLATION_PENDING']);
 /** Owns one connection and one authenticated lifetime. Only a confirmed text send may yield its complementary history read. */
 export class SecondChatSession {
-  private state: State = { textReady: false, pendingReaction: null, audioAccess: 'UNKNOWN', returnHome: null, status: null, receivedAt: 0, messages: [], partnerId: '', partnerName: '', retryBlocked: false, busy: false, blocked: true, error: '', diagnostic: null, notice: '', outgoing: null, confirmed: null, confirmationVersion: 0, historyLimited: false, historyReady: false, entryPending: false, pendingAction: null };
+  private mutationError = '';
+  private state: State = { recovering: false, transientReadFailure: false, connectionError: '', textReady: false, pendingReaction: null, audioAccess: 'UNKNOWN', returnHome: null, status: null, receivedAt: 0, messages: [], partnerId: '', partnerName: '', retryBlocked: false, busy: false, blocked: true, error: '', diagnostic: null, notice: '', outgoing: null, confirmed: null, confirmationVersion: 0, historyLimited: false, historyReady: false, entryPending: false, pendingAction: null };
   private readonly history: ParticipantHistory;
   get eligible() { return this.history.eligible; }
   private observeAccess = (access: CounterpartAudioAccess) =>
@@ -77,7 +78,13 @@ export class SecondChatSession {
   constructor(private controller: Pick<SessionController,'request'> & Partial<Pick<SessionController,'getSnapshot'>>, readonly connectionId: string, readonly matchId: string, readonly me: string, partnerName?: string | null) { this.history = new ParticipantHistory(me); this.homePartnerName = partnerName?.trim() ?? ''; this.state = { ...this.state, partnerName: this.homePartnerName }; }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   getSnapshot = () => this.state;
-  private install(p: Partial<State>) { if (!this.lifetime.signal.aborted) { this.state = { ...this.state, ...p }; this.listeners.forEach(f => f()); } }
+  private install(patch: Partial<State>) {
+    if (this.lifetime.signal.aborted) return;
+    if (patch.error !== undefined) this.mutationError = patch.error;
+    const connectionError = patch.connectionError ?? this.state.connectionError;
+    this.state = { ...this.state, ...patch, error: connectionError || this.mutationError };
+    this.listeners.forEach(notify => notify());
+  }
   start() { if (this.retired || !this.identityCurrent()) return; if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.generation++; this.read = null; this.writing = false; this.entering = false; this.install({ partnerName: this.homePartnerName }); } }
   dispose() { this.postWriteRead?.abort(); this.postWriteRead = null; this.interruptedCursor = null; this.lastTextRefresh = 0; this.history.clear(); this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, textReady: false, pendingReaction: null, returnHome: null, status: null, partnerId: '', partnerName: '', outgoing: null, confirmed: null, messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
   get now() { return this.state.status ? Date.parse(this.state.status.serverTime) + Math.max(0, Date.now() - this.state.receivedAt) : Date.now(); }
@@ -163,7 +170,7 @@ export class SecondChatSession {
       throw new ReadFailure(stage,error);
     }
   }
-  refresh = async (full = false, silent = false): Promise<void> => {
+  refresh = async (full = false, silent = false, recovering = false): Promise<void> => {
     if (this.retired || !this.identityCurrent() || this.writing || this.lifetime.signal.aborted) return;
     if (this.read) {
       // Playback renewal needs a full snapshot, not the result of an incremental poll.
@@ -176,10 +183,22 @@ export class SecondChatSession {
     }
     const read = new AbortController(); this.read = read;
     const signal = AbortSignal.any([read.signal,this.lifetime.signal]), g = ++this.generation;
+    this.install({ recovering });
     const task = this.load(signal,g,full || this.state.blocked); this.readTask = task;
-    try { await task; if (this.current(g,signal) && !silent) this.install({ error: '', diagnostic: null }); }
-    catch (error) { if (this.current(g,signal) && !this.withdrawDeniedHistory(error)) this.install({ blocked: true, diagnostic: diagnostic(error), error: 'No pudimos actualizar el chat. Revisá tu conexión y reintentá.' }); }
-    finally { if (g === this.generation) { this.read = null; this.readTask = null; } }
+    try { await task; if (this.current(g,signal)) this.install({ transientReadFailure: false, connectionError: '', diagnostic: null, ...(!silent && !this.state.outgoing ? { error: '' } : {}) }); }
+    catch (error) {
+      if (this.current(g,signal) && !this.withdrawDeniedHistory(error)) {
+        const failure = diagnostic(error);
+        const transientReadFailure = failure.kind === 'network' || failure.httpStatus >= 500 || failure.httpStatus === 429 || failure.httpStatus === 408;
+        this.install({ blocked: true, transientReadFailure, diagnostic: failure, connectionError: 'No pudimos actualizar el chat. Revisá tu conexión y reintentá.' });
+      }
+    }
+    finally { if (g === this.generation) { this.read = null; this.readTask = null; this.install({ recovering: false }); } }
+  };
+  recover = () => {
+    if (this.writing || this.entering || this.state.recovering) return;
+    this.read?.abort(); this.read = null;
+    return this.refresh(true, true, true);
   };
   renewAudio = async (id: string) => {
     const lifetime = this.lifetime;
@@ -207,7 +226,7 @@ export class SecondChatSession {
     this.writing = true; this.read?.abort(); this.read = null;
     if (path.endsWith('/join')) this.attendanceUncertain = true;
     const g = ++this.generation, signal = this.lifetime.signal;
-    this.install({ textReady: false, pendingReaction: reactionId, busy: true, pendingAction, error: '', diagnostic: null, notice: '', ...(outgoing ? { confirmed: null, outgoing: { ...outgoing, phase: 'pending' } } : {}) });
+    this.install({ textReady: false, pendingReaction: reactionId, recovering: false, transientReadFailure: false, connectionError: '', busy: true, pendingAction, error: '', diagnostic: null, notice: '', ...(outgoing ? { confirmed: null, outgoing: { ...outgoing, phase: 'pending' } } : {}) });
     const chatId = this.state.status?.chatId;
     const sent = outgoing && !outgoing.file && this.state.historyReady && chatId
       ? { allowOverlap: !interrupted, foregroundEpoch: this.foregroundEpoch, chatId, cursor: interrupted ? interrupted.cursor : this.history.cursor(!this.alternate) } : undefined;
@@ -252,7 +271,7 @@ export class SecondChatSession {
       if (sent && !errorText && this.current(g,signal)) this.lastTextRefresh = Date.now();
       if (safety && this.current(g,signal) && ['CANCELLED','CLOSED'].includes(this.state.status?.chatStatus ?? '')) this.returnToHome('La interacci\u00f3n ya no est\u00e1 disponible. Actualizamos Inicio.');
     }
-    catch (error) { if (this.current(g,signal) && !this.withdrawDeniedHistory(error,safety)) this.install({ blocked: true, diagnostic: diagnostic(error) }); errorText = 'No pudimos reconciliar la acción. Reintentá la conexión antes de continuar.'; }
+    catch (error) { if (this.current(g,signal) && !this.withdrawDeniedHistory(error,safety)) this.install({ blocked: true, diagnostic: diagnostic(error), connectionError: 'No pudimos reconciliar la acción. Reintentá la conexión antes de continuar.' }); }
     finally { if (this.current(g,signal)) { this.postWriteRead = null; this.interruptedCursor = null; this.writing = false; this.install({ textReady: false, busy: false, pendingAction: null, error: terminal(this.state.status) && this.state.notice ? '' : errorText }); } }
   }
   private withdrawDeniedHistory(error: unknown, safety = false) {
