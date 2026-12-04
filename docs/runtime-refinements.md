@@ -122,6 +122,11 @@ The affinity owner retains previously loaded answers and catalog while the summa
 
 Local Chrome issued OPTIONS for each critical request with both browser cache settings despite a 3600-second max age. Authorization and deployed App Check headers require cross-origin permission, and DELETE independently requires preflight. Chromium keys permissions by origin, URL and network partition and considers method and headers. Its cache-bypass flags can also bypass preflight reuse, consistent with the private no-store requests in this fixture. The trace cannot isolate every hosted browser or network factor. [Chromium preflight controller](https://chromium.googlesource.com/chromium/src/+/main/services/network/cors/preflight_controller.cc)
 
+A later controlled Chrome experiment on deployed DEV correlated three identical authenticated GETs with Railway logs. Request-side `no-store` produced three OPTIONS and three GETs, with warm latency around 486 ms. Request-side `default` produced one OPTIONS and three GETs, with warm latency around 259 ms. The Backend's response-side `no-store` protects private bodies in both configurations.
+
+Run `node tools/api-preflight-browser.mjs` for the two-origin Chromium fixture (set `CHROME_PATH` when Chrome is outside the default Windows location). After rollout, repeat the same-URL sequence from the deployed Web build with normal browser caching enabled, then switch accounts and withdraw access. Correlate OPTIONS and GET counts with Railway and verify fresh account-specific responses, denial and response cache directives. Record aggregate timings and counts only.
+
+
 ## Consecutive chat text sends
 
 Measured against development 497dd26 in synthetic Chromium and WebKit, four sends per engine per chat. The first send starts after initialization. The following three start as soon as the next valid draft can be submitted. All values below are median milliseconds with observed range. Each request incurs a combined 520 ms of simulated application/preflight latency. See [timing methodology](testing.md#measuring-post-send-responsiveness).

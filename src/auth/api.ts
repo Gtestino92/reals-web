@@ -28,6 +28,16 @@ function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
     if (signal.aborted) { signal.removeEventListener('abort', abort); abort(); }
   });
 }
+// These private reads depend on the API's Cache-Control: no-store response contract.
+const protectedReads = new Set([
+  '/me', '/me/profile', '/me/profile/photos', '/me/profile/affinity-answers', '/me/profile/question-answers',
+  '/me/home', '/me/home/status', '/me/home/pending', '/matchmaking/queue', '/me/legal-status', '/me/shared-contacts',
+]);
+const participantReads = [
+  /^\/matches\/[\w-]+(?:\/(?:chat|visual-profile|personal-messages\/partner))?$/,
+  /^\/connections\/[\w-]+(?:\/(?:chat|second-chat\/status|scheduling-snapshot|negotiation|proposals|scheduling-availability))?$/,
+  /^\/chats\/[\w-]+(?:\/(?:exit-requests|messages(?:\/[\w-]+\/audio-url)?))?$/,
+];
 export class ApiClient {
   constructor(
     private readonly fetcher: typeof fetch = globalThis.fetch.bind(globalThis),
@@ -40,13 +50,15 @@ export class ApiClient {
   async request(path: string, signal: AbortSignal, user?: Identity, method = 'GET', body?: unknown, expectedStatus?: number, refreshInvalidToken = true, adminGrant?: string, onHistoryAccess?: HistoryAccessListener, contactRevision?: string): Promise<unknown> {
     this.ownership?.assert();
     if (this.ownership) signal = AbortSignal.any([signal, this.ownership.signal]);
-    const route = path.split('?', 1)[0];
+    const route = path.split('?', 1)[0] ?? '';
     const history = method === 'GET' && /^\/chats\/[^/]+\/messages(?:\/[^/]+\/audio-url)?$/.test(route ?? '');
     const sharedContacts = route === '/me/shared-contacts' || route?.startsWith('/me/shared-contacts/');
     const administrative = route === '/admin' || route === '/admin-auth' || path.startsWith('/admin/') || path.startsWith('/admin-auth/');
     const privateRead = method === 'GET' && (history ||
       /^\/connections\/[^/]+\/scheduling-snapshot$/.test(path) ||
       /^\/matches\/[^/]+(?:\/visual-profile|\/personal-messages\/partner)?$/.test(path));
+    const ordinaryRead = user && method === 'GET' && !adminGrant &&
+      (protectedReads.has(route) || participantReads.some(pattern => pattern.test(route)));
     for (let attempt = 0; attempt < 2; attempt++) {
       signal.throwIfAborted();
       const headers: Record<string, string> = {};
@@ -72,8 +84,7 @@ export class ApiClient {
         response = await this.fetcher(`${this.environment.apiOrigin}/api${path}`, {
           method, signal, headers, credentials: 'omit',
           ...(body === undefined ? {} : { body: multipart ? body : JSON.stringify(body) }),
-          // Private responses can carry account data and signed media URLs.
-          ...(user || administrative || privateRead ? { cache: 'no-store' } : {}),
+          ...(user || administrative || privateRead ? { cache: ordinaryRead ? 'default' : 'no-store' } : {}),
           ...(administrative || sharedContacts ? { redirect: 'error' } : {}),
         });
       }
