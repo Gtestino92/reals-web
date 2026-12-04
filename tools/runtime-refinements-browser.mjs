@@ -29,6 +29,7 @@ const server = createServer(async (req, res) => {
   requests.push({ path: req.url, method: req.method, receivedAt: Date.now() });
   await new Promise(r => setTimeout(r, delay + (req.url === '/me/home/status' ? homeStatusDelay : 0)));
   let value;
+  if (req.url === '/me/bootstrap') value = { account: { id: 'me', status: 'ACTIVE' }, profile: { id: 'p', userId: 'me', status: 'ACTIVE', countryCode: 'AR' }, legalStatus: { requirementsSatisfied: true, documents: [] }, currentDocuments: { documents: [] } };
   if (req.url === '/me/legal-status') value = { requirementsSatisfied: true, documents: [] };
   if (req.url === '/legal/documents/current') value = { documents: [] };
   if (req.url === '/me') value = { id: 'me', status: 'ACTIVE' };
@@ -59,7 +60,9 @@ const server = createServer(async (req, res) => {
     }
     value = { userId: 'me', inQueue };
   }
-  if (req.url === '/me/home') value = { profileStatus: 'ACTIVE', matchmaking: { inQueue, canSearch: !inQueue, blockedReason: null }, activeInteractionsSummary: { activeInitialCount: 0, activeConnectionCount: 0, actionableConnectionCount: 0, hasPendingSchedulingConnection: false }, pendingActions: [], nextSteps: [], passiveNotices: [] };
+  if (['/me/home', '/me/home/snapshot'].includes(req.url)) value = { profileStatus: 'ACTIVE', matchmaking: { inQueue, canSearch: !inQueue, blockedReason: null }, activeInteractionsSummary: { activeInitialCount: 0, activeConnectionCount: 0, actionableConnectionCount: 0, hasPendingSchedulingConnection: false }, pendingActions: [], nextSteps: [], passiveNotices: [] };
+  if (req.url === '/me/home/snapshot') value = { home: value, profile: { id: 'p', userId: 'me', status: 'ACTIVE', displayName },
+    statusBefore: { version, dirty: false, nextRefreshAt: null, serverTime: new Date().toISOString() }, nextRefreshAt: null, reconciled: true };
   res.writeHead(value ? 200 : 404, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(value ?? { code: 'FIXTURE_NOT_FOUND' }));
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));

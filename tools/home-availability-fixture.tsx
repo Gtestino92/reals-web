@@ -18,14 +18,15 @@ const api = new ApiClient(async path => {
   requests.push(diagnostic);
   if (p === '/me/home/status') return json({ version: 1, dirty: false, nextRefreshAt: marker, serverTime: new Date(now).toISOString() });
   if (p === '/me/profile') return json({ id: 'p', userId: 'me', status: 'ACTIVE', displayName: 'Synthetic' });
-  if (p === '/me/home') {
+  if (p === '/me/home' || p === '/me/home/snapshot') {
+    const statusBefore = {version:1,dirty:false,nextRefreshAt:marker,serverTime:new Date(now).toISOString()};
     const home = emptyHome();
     home.nextSteps = [{ type: 'SCHEDULING', connectionId: 'existing', matchId: 'existing', requiresAction: false }];
     home.activeInteractionsSummary.activeConnectionCount = 1;
     if (now >= availableAt) { home.pendingActions = [{ type: 'VISUAL_REVIEW', matchId: 'synthetic', visualStartedAt: new Date(availableAt).toISOString(), visualExpiresAt: new Date(availableAt + 3600000).toISOString() }]; marker = null; }
     home.activeInteractionsSummary.activeInitialCount = home.pendingActions.length;
     Object.assign(diagnostic, { pending: home.pendingActions.length });
-    return json(home);
+    return json(p === '/me/home' ? home : {home,statusBefore,nextRefreshAt:marker,reconciled:true,profile:{id:'p',userId:'me',status:'ACTIVE',displayName:'Synthetic'}});
   }
   if (p === '/reference/affinity-questions') return json({ catalogVersion: 'synthetic', categories: [], questions: [] });
   if (p === '/me/profile/affinity-answers') return json({ answers: [] });

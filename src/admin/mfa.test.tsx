@@ -1,3 +1,4 @@
+import { bootstrapSample } from '../test/startupSamples';
 import { withEmptyLegalCatalog } from '../test/emptyLegalCatalog';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -19,6 +20,7 @@ function setup(provider = 'google.com') {
     expect(headers.get('X-Firebase-AppCheck')).toBe('synthetic-app-check');
     if (path.startsWith('/api/admin/')) expect(headers.get('X-Reals-Admin-Grant')).toBe(grant);
     const json = (data: unknown) => new Response(JSON.stringify(data));
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, { id: 'p', userId: 'u', status: 'DRAFT' }));
     if (path === '/api/me') return json({ id: 'u', status: 'ACTIVE' });
     if (path === '/api/me/profile') return json({ id: 'p', userId: 'u', status: 'DRAFT' });
     if (path === '/api/admin-auth/status') return json({ configured: true, grantValid: issued && headers.get('X-Reals-Admin-Grant') === grant });
@@ -73,7 +75,7 @@ it('keeps the same backoffice mounted across a minute in an unrelated tab and re
   await act(async () => finish(new Response(JSON.stringify([photo]))));
   expect(screen.getByRole('main')).toBe(panel);
   expect(h.events.filter(p => p === '/api/admin-auth/verify')).toHaveLength(1);
-  expect(h.events.filter(p => p === '/api/me')).toHaveLength(1);
+  expect(h.events.filter(p => p === '/api/me/bootstrap')).toHaveLength(1);
   expect(h.auth.reauthenticateGoogle).not.toHaveBeenCalled(); expect(h.auth.signOut).not.toHaveBeenCalled();
 });
 it.each([false, true])('real pagehide retires access, pageshow persisted=%s requires new MFA', async persisted => {

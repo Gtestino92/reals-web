@@ -1,7 +1,7 @@
 import type { AppCheckTokenProvider } from './appCheck';
 import { resolveEnvironment } from '../config/environment';
 import type { TabOwnershipManager } from '../tabs/TabOwnershipManager';
-import { maxRetryAfterSeconds, terminalCodes } from './errors';
+import { maxRetryAfterSeconds } from './errors';
 import type { Identity } from './firebase';
 export type CounterpartAudioAccess = 'UNKNOWN' | 'ALLOWED' | 'RESTRICTED';
 export type HistoryAccessListener = (access: CounterpartAudioAccess) => void;
@@ -30,7 +30,7 @@ function abortable<T>(pending: Promise<T>, signal: AbortSignal): Promise<T> {
 }
 // These private reads depend on the API's Cache-Control: no-store response contract.
 const protectedReads = new Set([
-  '/me', '/me/profile', '/me/profile/photos', '/me/profile/affinity-answers', '/me/profile/question-answers',
+  '/me/bootstrap', '/me/home/snapshot', '/me', '/me/profile', '/me/profile/photos', '/me/profile/affinity-answers', '/me/profile/question-answers',
   '/me/home', '/me/home/status', '/me/home/pending', '/matchmaking/queue', '/me/legal-status', '/me/shared-contacts',
 ]);
 const participantReads = [
@@ -129,29 +129,4 @@ export function parseProfile(raw: unknown, userId: string): Profile {
 }
 export class DeletedAccountError extends ApiError {
   constructor(public readonly account: BackendUser) { super('backend', 403, 'ACCOUNT_PENDING_DELETION'); }
-}
-export async function bootstrap(api: ApiClient, user: Identity, signal: AbortSignal, localVerification: boolean) {
-  let raw: unknown;
-  try { raw = await api.request('/me', signal, user); }
-  catch (error) {
-    if (!(error instanceof ApiError) || error.kind === 'invalid' || terminalCodes.has(error.code) || error.code.startsWith('ACCOUNT_') || !(error.status === 404 || (error.status === 403 && error.code === 'ACCESS_DENIED'))) throw error;
-    signal.throwIfAborted();
-    raw = await api.request('/me/provision', signal, user, 'POST');
-  }
-  const account = parseUser(raw);
-  if (account.status === 'DELETED') throw new DeletedAccountError(account);
-  let profile: Profile | null;
-  try { profile = parseProfile(await api.request('/me/profile', signal, user), account.id); }
-  catch (error) { if (error instanceof ApiError && error.status === 404 && error.kind !== 'invalid' && !terminalCodes.has(error.code) && !error.code.startsWith('ACCOUNT_')) profile = null; else throw error; }
-  signal.throwIfAborted();
-  if (localVerification && !user.emailVerified) {
-    await api.request('/me/local-dev/email-verification', signal, user, 'POST', undefined, 204);
-    signal.throwIfAborted();
-    await user.reload();
-    signal.throwIfAborted();
-    await user.getIdToken(true);
-    signal.throwIfAborted();
-    if (!user.emailVerified) throw new ApiError('backend', 0, 'LOCAL_VERIFICATION_FAILED');
-  }
-  return { account, profile };
 }

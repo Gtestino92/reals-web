@@ -1,4 +1,4 @@
-import { ApiError, object } from '../auth/api';
+import { ApiError, object, parseProfile } from '../auth/api';
 
 const invalid = (): never => { throw new ApiError('invalid'); };
 const text = (v: unknown): string => typeof v === 'string' && v.trim() ? v : invalid();
@@ -68,4 +68,13 @@ export function parseStatus(raw: unknown) {
 export function parseQueue(raw: unknown, userId: string) {
   if (!object(raw) || raw.userId !== userId) return invalid();
   return bool(raw.inQueue);
+}
+
+export function parseHomeSnapshot(raw: unknown, accountId: string, profileId: string | undefined) {
+  if (!object(raw) || raw.nextRefreshAt === undefined) return invalid();
+  const home = parseHome(raw.home);
+  const profile = raw.profile === null ? null : parseProfile(raw.profile, accountId);
+  if (profile?.id !== profileId || (profile?.status ?? null) !== home.profileStatus) return invalid();
+  const name = raw.profile === null ? '' : object(raw.profile) ? text(raw.profile.displayName) : invalid();
+  return { home, name, status: parseStatus(raw.statusBefore), projectedBoundary: date(raw.nextRefreshAt), reconciled: bool(raw.reconciled) };
 }

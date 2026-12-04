@@ -1,3 +1,4 @@
+import { bootstrapSample } from '../../test/startupSamples';
 import { TabOwnershipManager } from '../../tabs/TabOwnershipManager';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
@@ -197,6 +198,7 @@ it('rejects a mutation from a revoked tab through SessionController and ApiClien
   const json = (raw: unknown) => new Response(JSON.stringify(raw));
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (path, options) => {
     if (options?.method === 'PATCH') return write.promise;
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, { id: 'p', userId: 'u', status: 'ACTIVE' }));
     if (path === '/api/me') return json({ id: 'u', status: 'ACTIVE' });
     if (path === '/api/me/profile') return json({ id: 'p', userId: 'u', status: 'ACTIVE' });
     return json(path === '/api/reference/affinity-questions' ? fixture() : { answers: [] });

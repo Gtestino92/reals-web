@@ -40,6 +40,7 @@ try {
       if(path.endsWith('/acceptance')){n={...n,status:'CONFIRMED',confirmedDateTime:proposals[0].proposedDateTime};connection.state='SECOND_CHAT_SCHEDULED';rev++;return n;}
       proposals=body.proposedDateTimes.map((v,i)=>({id:'own'+i,connectionId:'c',userId:'me',roundNumber:n.roundNumber,preferenceOrder:i+1,proposedDateTime:v,status:'PENDING',createdAt:stamp}));if(uncertain){uncertain=false;throw new ApiError('network');}return proposals;}
       if(fail&&path.startsWith('/connections/'))throw new ApiError('network');
+      if(path==='/me/home/snapshot')return {home:home(),profile:snapshot.profile,statusBefore:{version:rev,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()},nextRefreshAt:null,reconciled:true};
       if(path==='/me/home/status')return {version:rev,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()};if(path==='/me/profile')return snapshot.profile;if(path==='/me/home')return home();
       if(path.endsWith('/visual-profile'))return {profileId:'partner',displayName:'Maria',age:29,city:'Buenos Aires',countryCode:'AR',bio:'Synthetic profile',photos:[],affinityIndicators:[],profileQuestions:[],myPersonalMessageSubmitted:false,partnerPersonalMessageSubmitted:false,partnerPersonalMessageRead:false,decisionRequiresPartnerPersonalMessageRead:false};
       if(path.endsWith('/scheduling-snapshot'))return schedulingSnapshot();if(path==='/connections/c')return {...connection};throw new ApiError('backend',404);

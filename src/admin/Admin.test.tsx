@@ -1,3 +1,4 @@
+import { bootstrapSample } from '../test/startupSamples';
 import { withEmptyLegalCatalog } from '../test/emptyLegalCatalog';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -25,6 +26,7 @@ beforeEach(() => {
   window.history.replaceState(null,'','/admin'); allowed=true; photos=[photo]; writes=[];
   fetcher=vi.fn(async (input,options) => {
     const path=String(input);
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({id: 'u',status:'ACTIVE'}, {id:'p',userId:'u',status:'DRAFT'}));
     if(path==='/api/me')return json({id: 'u',status:'ACTIVE'});
     if(path==='/api/me/profile')return json({id:'p',userId:'u',status:'DRAFT'});
     if(path==='/api/admin-auth/revoke')return new Response(null,{status:204});

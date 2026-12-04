@@ -1,3 +1,4 @@
+import { bootstrapSample, snapshotSample } from '../test/startupSamples';
 import { confirmSignOut } from '../test/signOut';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -32,6 +33,7 @@ beforeEach(() => {
   fetcher = vi.fn<typeof fetch>().mockImplementation(async (input,options) => {
     const path = String(input), method = options?.method ?? 'GET';
     if (path === '/api/matchmaking/queue') return json({ userId:'u', inQueue:false });
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id:'u',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }));
     if (path === '/api/me') return json({ id:'u',status:'ACTIVE' });
     if (path === '/api/reference/countries') return json([{ code:'AR',displayName:'Argentina' },{ code:'ES',displayName:'España' }]);
     if (path === '/api/me/legal-status') return json({ requirementsSatisfied:satisfied,documents:[document()] });
@@ -41,6 +43,7 @@ beforeEach(() => {
     if (path === '/api/me/profile') return profile ? json(profile) : json({ code:'PROFILE_NOT_FOUND' },404);
     if (path === '/api/me/profile/photos' && method === 'GET') return json(list);
     if (path === '/api/me/home/status') return json(homeStatus());
+    if (path === '/api/me/home/snapshot') return json(snapshotSample({ ...emptyHome(), profileStatus:profile?.status ?? null }, profile, homeStatus()));
     if (path === '/api/me/home') return json({ ...emptyHome(), profileStatus:profile?.status ?? null, pendingActions:[],nextSteps:[],passiveNotices:[],activeInteractionsSummary:{ hasPendingSchedulingConnection:false,activeInitialCount:0,activeConnectionCount:0,actionableConnectionCount:0 } });
     if (path === '/api/me/profile/match-filters') { profile = { ...initialProfile,...profile,...JSON.parse(String(options?.body)) }; return json(profile); }
     if (path === '/api/me/profile/activation') { profile = { ...initialProfile,status:'ACTIVE' }; return json(profile); }
@@ -439,8 +442,11 @@ it('does not enter questions during profile writes or a photo crop', async () =>
 });
 it('shares one history owner with the existing DRAFT interaction Home', async () => {
   installQuestions(); profile = { ...initialProfile }; const base = fetcher.getMockImplementation()!;
+  const home = { ...emptyHome(), profileStatus: profile.status,
+    activeInteractionsSummary: { ...emptyHome().activeInteractionsSummary, activeInitialCount: 1 } };
   fetcher.mockImplementation(async (path, options) => {
-    if (path === '/api/me/home') return json({ ...emptyHome(), profileStatus: 'DRAFT', activeInteractionsSummary: { activeInitialCount: 1, activeConnectionCount: 0, actionableConnectionCount: 0, hasPendingSchedulingConnection: false } });
+    if (path === '/api/me/home/snapshot') return json(snapshotSample(home, profile, homeStatus()));
+    if (path === '/api/me/home') return json(home);
     return base(path, options);
   });
   mount(); await screen.findByRole('heading', { name: 'Inicio: interacciones vigentes' }); await waitFor(() => expect(screen.getByRole('button', { name: 'Responder o editar' })).toBeEnabled());
@@ -707,7 +713,7 @@ it('retains failed activation recovery through resume and drops it on account re
   act(() => observer(null));
   await screen.findByRole('button', { name: 'Ingresar' });
   profile = { ...initialProfile, id: 'other-profile', userId: 'other' };
-  fetcher.mockImplementation((path, options) => path === '/api/me' ? Promise.resolve(json({ id: 'other', status: 'ACTIVE' })) : base(path, options));
+  fetcher.mockImplementation((path, options) => path === '/api/me/bootstrap' ? Promise.resolve(json(bootstrapSample({ id:'other',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }))) : base(path, options));
   act(() => observer({ ...user, uid: 'other-firebase-user' }));
   const replacement = await screen.findByRole('region', { name: 'Activación del perfil' });
   await act(async () => finish(json({ ...initialProfile, status: 'ACTIVE' })));
@@ -827,7 +833,7 @@ it('does not refresh a stale identity token or publish a late check result', asy
   expect(screen.queryByText('Email verificado.')).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
 });
-it('rejects stale domain results after external sign-out during startup', async () => { let finish: ((value: Response) => void) | undefined; const original = fetcher.getMockImplementation()!; fetcher.mockImplementation((input,options) => String(input).endsWith('/legal-status') ? new Promise(resolve => { finish = resolve; }) : original(input,options)); mount(); await waitFor(() => expect(finish).toBeDefined()); act(() => observer(null)); await screen.findByRole('button',{ name:'Ingresar' }); await act(async () => { finish?.(json({ requirementsSatisfied:true,documents:[document()] })); }); expect(screen.queryByRole('heading',{ name:'Crear perfil' })).not.toBeInTheDocument(); });
+it('rejects stale domain results after external sign-out during startup', async () => { let finish: ((value: Response) => void) | undefined; const original = fetcher.getMockImplementation()!; fetcher.mockImplementation((input,options) => String(input).endsWith('/bootstrap') ? new Promise(resolve => { finish = resolve; }) : original(input,options)); mount(); await waitFor(() => expect(finish).toBeDefined()); act(() => observer(null)); await screen.findByRole('button',{ name:'Ingresar' }); await act(async () => { finish?.(json(bootstrapSample({id:'u',status:'ACTIVE'}, profile, {requirementsSatisfied:satisfied,documents:[document()]}, {documents:[document()]}))); }); expect(screen.queryByRole('heading',{ name:'Crear perfil' })).not.toBeInTheDocument(); });
 it('shows a definitive backend rejection once by the creation submit and allows correction', async () => {
   const base = fetcher.getMockImplementation()!;
   let finish!: (response: Response) => void;
@@ -974,7 +980,7 @@ it('drops an obsolete creation recovery and draft when the account changes', asy
   act(() => observer(null));
   await screen.findByRole('button', { name: 'Ingresar' });
 
-  fetcher.mockImplementation((path, options) => path === '/api/me' ? Promise.resolve(json({ id: 'other', status: 'ACTIVE' })) : base(path, options));
+  fetcher.mockImplementation((path, options) => path === '/api/me/bootstrap' ? Promise.resolve(json(bootstrapSample({ id:'other',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }))) : base(path, options));
   act(() => observer({ ...user, uid: 'other-firebase-user' }));
   const replacement = await screen.findByRole('form', { name: 'Crear perfil' });
   await act(async () => finish(json(initialProfile)));
@@ -1053,13 +1059,23 @@ it('blocks malformed backend responses and permits retry without losing Firebase
 });
 it('routes an empty legal catalog directly to creation', async () => {
   const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input,options) => String(input).endsWith('/legal-status') ? Promise.resolve(json({ requirementsSatisfied:true,documents:[] })) : String(input).endsWith('/documents/current') ? Promise.resolve(json({ documents:[] })) : original(input,options));
+  fetcher.mockImplementation((input, options) => input === '/api/me/bootstrap'
+    ? Promise.resolve(json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, null, { requirementsSatisfied: true, documents: [] }, { documents: [] })))
+    : original(input, options));
   mount(); await screen.findByRole('heading',{ name:'Crear perfil' }); expect(screen.queryByRole('heading',{ name:'Antes de continuar' })).not.toBeInTheDocument();
+  const paths = fetcher.mock.calls.map(([path]) => path);
+  expect(paths.filter(path => path === '/api/me/bootstrap')).toHaveLength(1);
+  expect(paths).not.toContain('/api/me/legal-status');
+  expect(paths).not.toContain('/api/legal/documents/current');
 });
-it('reloads stale catalog metadata before offering a legal action', async () => {
-  satisfied = false; const original = fetcher.getMockImplementation()!; let catalogs = 0;
-  fetcher.mockImplementation((input,options) => String(input).endsWith('/documents/current') && ++catalogs === 1 ? Promise.resolve(json({ documents:[{ ...document(),version:'old' }] })) : original(input,options));
-  mount(); await screen.findByRole('heading',{ name:'Antes de continuar' }); expect(catalogs).toBe(2); expect(writes('POST')).toHaveLength(0);
+it('rejects stale catalog metadata in bootstrap and recovers on explicit retry', async () => {
+  satisfied = false;
+  fetcher.mockResolvedValueOnce(json(bootstrapSample({id:'u',status:'ACTIVE'}, profile,
+    { requirementsSatisfied:false, documents:[document()] }, { documents:[{ ...document(), version:'old' }] })));
+  mount(); await screen.findByRole('alert');
+  expect(writes('POST')).toHaveLength(0);
+  fireEvent.click(screen.getByRole('button',{ name:'Reintentar' }));
+  await screen.findByRole('heading',{ name:'Antes de continuar' });
 });
 it('offers country retry and recovers catalog loading failure', async () => {
   const original = fetcher.getMockImplementation()!; let failing = true;
@@ -1083,10 +1099,10 @@ it('serializes competing photo writes and rejects the response after sign-out', 
 it('fails closed on inconsistent legal status and recovers only after authoritative refresh', async () => {
   let inconsistent = true;
   const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input,options) => inconsistent && String(input).endsWith('/legal-status') ? Promise.resolve(json({ requirementsSatisfied:false,documents:[] })) : original(input,options));
+  fetcher.mockImplementation((input,options) => inconsistent && String(input).endsWith('/bootstrap') ? Promise.resolve(json(bootstrapSample({id:'u',status:'ACTIVE'},profile,{ requirementsSatisfied:false,documents:[] },{documents:[]}))) : original(input,options));
   mount();
-  expect(await screen.findByRole('alert')).toHaveTextContent('La respuesta del servidor no es válida');
-  expect(fetcher.mock.calls.filter(x => String(x[0]).endsWith('/legal-status'))).toHaveLength(2);
+  expect(await screen.findByRole('alert')).toHaveTextContent('La respuesta del backend no es válida');
+  expect(fetcher.mock.calls.filter(x => String(x[0]).endsWith('/bootstrap'))).toHaveLength(1);
   expect(screen.queryByRole('form',{ name:'Crear perfil' })).not.toBeInTheDocument();
   expect(writes('POST')).toHaveLength(0);
   expect(auth.signOut).not.toHaveBeenCalled();
@@ -1158,7 +1174,7 @@ it.each(['ACCOUNT_TEMPORARILY_BANNED','INVALID_TOKEN'])('does not mask session/a
   fetcher.mockImplementation((input,options) => {
     const path = String(input);
     if (path.endsWith('/home')) restricted = true;
-    if (restricted && (path.endsWith('/home') || path === '/api/me')) return Promise.resolve(json({ code },code === 'INVALID_TOKEN' ? 401 : 403));
+    if (restricted && (path.endsWith('/home') || path === '/api/me/bootstrap')) return Promise.resolve(json({ code },code === 'INVALID_TOKEN' ? 401 : 403));
     return original(input,options);
   });
   mount(); if (code === 'ACCOUNT_TEMPORARILY_BANNED') await screen.findByRole('heading', { name: 'Cuenta suspendida temporalmente' }); else await screen.findByRole('alert');
@@ -1242,10 +1258,9 @@ it.each([
   satisfied = legalSatisfied;
   let restore: ((identity: Identity | null) => void) | undefined;
   let finishBootstrap: ((response: Response) => void) | undefined;
-  let finishOnboarding: ((response: Response) => void) | undefined;
   auth.observe = vi.fn(next => { restore = next; return vi.fn(); });
   const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input,options) => String(input) === '/api/me' ? new Promise(resolve => { finishBootstrap = resolve; }) : String(input).endsWith('/legal-status') ? new Promise(resolve => { finishOnboarding = resolve; }) : original(input,options));
+  fetcher.mockImplementation((input,options) => String(input) === '/api/me/bootstrap' ? new Promise(resolve => { finishBootstrap = resolve; }) : original(input,options));
   const visibleFrames: string[] = [];
   const observed = new MutationObserver(() => visibleFrames.push(window.document.body.textContent ?? ''));
   observed.observe(window.document.body,{ childList:true,subtree:true,characterData:true });
@@ -1255,10 +1270,7 @@ it.each([
     act(() => restore?.(user));
     await waitFor(() => expect(finishBootstrap).toBeDefined()); expectPreparing();
     expect(screen.getByRole('status')).toBe(statusElement);
-    await act(async () => finishBootstrap?.(json({ id:'u',status:'ACTIVE' })));
-    await waitFor(() => expect(finishOnboarding).toBeDefined()); expectPreparing();
-    expect(screen.queryByRole('button',{ name:'Cerrar sesión' })).toBeNull();
-    await act(async () => finishOnboarding?.(json({ requirementsSatisfied:satisfied,documents:[document()] })));
+    await act(async () => finishBootstrap?.(json(bootstrapSample({ id:'u',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }))));
     await screen.findByRole('heading',{ name:heading });
     expect(screen.queryByText('Preparando Reals…')).not.toBeInTheDocument();
     expect(screen.queryByRole('button',{ name:'Ingresar' })).not.toBeInTheDocument();
@@ -1272,7 +1284,7 @@ it.each(['signIn','signUp','google'] as const)('navigates from %s without exposi
   auth.signIn = vi.fn().mockResolvedValue(user); auth.signUp = vi.fn().mockResolvedValue(user); auth.google = vi.fn().mockResolvedValue(user);
   let finish: ((response: Response) => void) | undefined;
   const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input,options) => String(input).endsWith('/legal-status') ? new Promise(resolve => { finish = resolve; }) : original(input,options));
+  fetcher.mockImplementation((input,options) => String(input).endsWith('/bootstrap') ? new Promise(resolve => { finish = resolve; }) : original(input,options));
   mount(); await screen.findByRole('button',{ name:'Ingresar' });
   if (operation === 'google') fireEvent.click(screen.getByRole('button',{ name:'Continuar con Google' }));
   else {
@@ -1282,20 +1294,20 @@ it.each(['signIn','signUp','google'] as const)('navigates from %s without exposi
     fireEvent.click(screen.getByRole('button',{ name:operation === 'signUp' ? 'Crear cuenta' : 'Ingresar' }));
   }
   await waitFor(() => expect(finish).toBeDefined()); expectPreparing();
-  await act(async () => finish?.(json({ requirementsSatisfied:true,documents:[document()] })));
+  await act(async () => finish?.(json(bootstrapSample({id:'u',status:'ACTIVE'}, profile, {requirementsSatisfied:satisfied,documents:[document()]}, {documents:[document()]}))));
   await screen.findByRole('heading',{ name:'Crear perfil' });
   expect(screen.getByRole('main').textContent).not.toMatch(technicalStatus);
 });
 it('replaces initial onboarding loading with a recoverable error and restores loading during retry', async () => {
   let offline = true; let finish: ((response: Response) => void) | undefined;
   const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input,options) => String(input).endsWith('/legal-status') ? offline ? Promise.reject(new TypeError('offline')) : new Promise(resolve => { finish = resolve; }) : original(input,options));
+  fetcher.mockImplementation((input,options) => String(input).endsWith('/bootstrap') ? offline ? Promise.reject(new TypeError('offline')) : new Promise(resolve => { finish = resolve; }) : original(input,options));
   mount(); await screen.findByRole('alert');
   expect(screen.queryByText('Preparando Reals…')).not.toBeInTheDocument();
   expect(screen.getByRole('button',{ name:'Cerrar sesión' })).toBeEnabled();
   offline = false; refreshView();
   await waitFor(() => expect(finish).toBeDefined()); expectPreparing();
-  await act(async () => finish?.(json({ requirementsSatisfied:true,documents:[document()] })));
+  await act(async () => finish?.(json(bootstrapSample({id:'u',status:'ACTIVE'}, profile, {requirementsSatisfied:satisfied,documents:[document()]}, {documents:[document()]}))));
   await screen.findByRole('heading',{ name:'Crear perfil' });
 });
 it('allows sign-out during onboarding recovery and rejects the late retry response', async () => {
@@ -1303,7 +1315,7 @@ it('allows sign-out during onboarding recovery and rejects the late retry respon
   const original = fetcher.getMockImplementation()!;
   let offline = true;
   fetcher.mockImplementation((input,options) => {
-    if (!String(input).endsWith('/legal-status')) return original(input,options);
+    if (!String(input).endsWith('/me/profile')) return original(input,options);
     if (offline) return Promise.reject(new TypeError('offline'));
     return new Promise(resolve => { finish = resolve; });
   });
@@ -1315,7 +1327,7 @@ it('allows sign-out during onboarding recovery and rejects the late retry respon
   expectPreparing();
   confirmSignOut();
   await screen.findByRole('button',{ name:'Ingresar' });
-  await act(async () => finish?.(json({ requirementsSatisfied:true,documents:[document()] })));
+  await act(async () => finish?.(json(initialProfile)));
   expect(screen.queryByRole('heading',{ name:'Crear perfil' })).not.toBeInTheDocument();
   expect(screen.queryByText('Preparando Reals…')).not.toBeInTheDocument();
 });
@@ -1963,7 +1975,7 @@ it('retires the whole Tu perfil admission batch on account replacement', async (
   const oldProfile = profile;
   profile = { ...profile, id: 'other-profile', userId: 'other', city: 'Mendoza' };
   fetcher.mockImplementation(async (path, options) => {
-    if (path === '/api/me') return json({ id: 'other', status: 'ACTIVE' });
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id:'other',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }));
     if (path === '/api/matchmaking/queue') return json({ userId: 'other', inQueue: false });
     return base(path, options);
   });
@@ -2033,6 +2045,7 @@ it.each(['session entry', 'Cuenta after deferral'])('refreshes after each legal 
   const docs = [terms, privacy];
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (path, options) => {
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({id:'u',status:'ACTIVE'}, profile, {requirementsSatisfied:docs.every(d => d.satisfied),documents:docs}, {documents:docs}));
     if (path === '/api/me/legal-status') return json({ requirementsSatisfied: docs.every(d => d.satisfied), documents: docs });
     if (path === '/api/legal/documents/current') return json({ documents: docs });
     if (path === '/api/me/legal-document-actions') {
@@ -2129,7 +2142,7 @@ it('aborts a submitted legal action on account switch and ignores its late compl
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation((path, options) => {
     if (path === '/api/me/legal-document-actions') return new Promise(resolve => { finish = resolve; });
-    if (replacement && path === '/api/me') return Promise.resolve(json({ id: 'second-user', status: 'ACTIVE' }));
+    if (replacement && path === '/api/me/bootstrap') return Promise.resolve(json(bootstrapSample({ id:'second-user',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] })));
     return base(path, options);
   });
   mount();
@@ -2151,6 +2164,7 @@ it('keeps unknown actions readable without offering a mutation', async () => {
   const doc = { ...document(), requiredAction: 'FUTURE_ACTION' };
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation((path, options) => {
+    if (path === '/api/me/bootstrap') return Promise.resolve(json(bootstrapSample({id:'u',status:'ACTIVE'}, profile, { requirementsSatisfied:false,documents:[doc] }, { documents:[doc] })));
     if (path === '/api/me/legal-status') return Promise.resolve(json({ requirementsSatisfied: false, documents: [doc] }));
     if (path === '/api/legal/documents/current') return Promise.resolve(json({ documents: [doc] }));
     return base(path, options);
@@ -2213,8 +2227,8 @@ it.each(['version', 'account'])('discards late public document content after %s 
   version = 'v2';
   if (replacement === 'account') {
     const base = fetcher.getMockImplementation()!;
-    fetcher.mockImplementation((path, options) => path === '/api/me'
-      ? Promise.resolve(json({ id: 'second-account', status: 'ACTIVE' })) : base(path, options));
+    fetcher.mockImplementation((path, options) => path === '/api/me/bootstrap'
+      ? Promise.resolve(json(bootstrapSample({ id:'second-account',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }))) : base(path, options));
     act(() => observer({ ...user, uid: 'second-identity' }));
     await screen.findByText('Versión v2');
     fireEvent.click(await screen.findByRole('button', { name: 'Leer documento' }));
@@ -2238,12 +2252,10 @@ it.each(['DRAFT', 'INACTIVE', 'ACTIVE', null])('keeps one manual-auth loader thr
   vi.mocked(auth.google).mockImplementation(() => new Promise(resolve => { authenticate = resolve; }));
   const base = fetcher.getMockImplementation()!;
   const holds = new Map<string, () => void>();
-  let legalRead = false;
+  const destinationRead = status === 'ACTIVE' ? '/api/me/home/snapshot' : status ? '/api/me/home' : '/api/me/profile';
   fetcher.mockImplementation(async (url, options) => {
     const path = String(url);
-    if (path === '/api/me/legal-status') legalRead = true;
-    if (path === '/api/me' || path === '/api/me/legal-status' ||
-        (legalRead && path === (status ? '/api/me/home' : '/api/me/profile'))) {
+    if (path === '/api/me/bootstrap' || path === destinationRead) {
       await new Promise<void>(resolve => holds.set(path, resolve));
     }
     return base(url, options);
@@ -2253,7 +2265,7 @@ it.each(['DRAFT', 'INACTIVE', 'ACTIVE', null])('keeps one manual-auth loader thr
   const loader = screen.getByRole('status');
   expect(loader).toHaveTextContent('Preparando Reals…');
   await act(async () => authenticate(user));
-  for (const path of ['/api/me', '/api/me/legal-status', status ? '/api/me/home' : '/api/me/profile']) {
+  for (const path of ['/api/me/bootstrap', destinationRead]) {
     await waitFor(() => expect(holds.has(path)).toBe(true));
     expect(screen.getByRole('status')).toBe(loader);
     expect(screen.queryByRole('button', { name: 'Cerrar sesión' })).toBeNull();

@@ -1,3 +1,4 @@
+import { bootstrapSample } from '../test/startupSamples';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -17,6 +18,7 @@ async function setup(owner?: TabOwnershipManager) {
   const auth: AuthService = { observe: vi.fn(next => { observer = next; queueMicrotask(() => next(user)); return () => {}; }), googleContext: async () => ({ provider: 'google.com', authTime: Date.now() }), reauthenticateGoogle: vi.fn().mockResolvedValue(undefined), google: async () => user, signIn: async () => user, signUp: async () => user, signOut: vi.fn().mockResolvedValue(undefined), verify: async () => {} };
   const fetcher = vi.fn<typeof fetch>(async (input, options) => {
     const path = String(input), json = (body: unknown) => new Response(JSON.stringify(body));
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, { id: 'p', userId: 'u', status: 'DRAFT' }));
     if (path === '/api/me') return json({ id: 'u', status: 'ACTIVE' });
     if (path === '/api/me/profile') return json({ id: 'p', userId: 'u', status: 'DRAFT' });
     if (path === '/api/admin-auth/status') return json({ configured: true, grantValid: new Headers(options?.headers).get('X-Reals-Admin-Grant') === token });

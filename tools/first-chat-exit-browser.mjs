@@ -77,6 +77,8 @@ async function checkHomeReturn(browser) {
       '/matches/m/chat':{id:'c',matchId:'m',chatType:'FIRST_CHAT',status:'ACTIVE',partner:{userId:'them',displayName:'María'},myDecision:'PENDING',partnerDecision:'PENDING',timeoutAt:absolute,serverTime:now},
       '/chats/c/exit-requests':[], '/chats/c/messages':[],
     };
+    data['/me/bootstrap'] = { account:data['/me'], profile:{countryCode:'AR', ...profile}, legalStatus:data['/me/legal-status'], currentDocuments:data['/legal/documents/current'] };
+    data['/me/home/snapshot'] = { home:data['/me/home'], profile, statusBefore:data['/me/home/status'], nextRefreshAt:null, reconciled:true };
     const value = data[path];
     await route.fulfill({status:value?200:404,json:value??{},headers:{'X-Reals-Counterpart-Audio-Access':'ALLOWED'}});
   });

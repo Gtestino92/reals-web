@@ -122,7 +122,7 @@ The affinity owner retains previously loaded answers and catalog while the summa
 
 Local Chrome issued OPTIONS for each critical request with both browser cache settings despite a 3600-second max age. Authorization and deployed App Check headers require cross-origin permission, and DELETE independently requires preflight. Chromium keys permissions by origin, URL and network partition and considers method and headers. Its cache-bypass flags can also bypass preflight reuse, consistent with the private no-store requests in this fixture. The trace cannot isolate every hosted browser or network factor. [Chromium preflight controller](https://chromium.googlesource.com/chromium/src/+/main/services/network/cors/preflight_controller.cc)
 
-A later controlled Chrome experiment on deployed DEV correlated three identical authenticated GETs with Railway logs. Request-side `no-store` produced three OPTIONS and three GETs, with warm latency around 486 ms. Request-side `default` produced one OPTIONS and three GETs, with warm latency around 259 ms. The Backend's response-side `no-store` protects private bodies in both configurations.
+A later controlled Chrome experiment on deployed DEV correlated three identical GETs to the public `/api/ping` endpoint with Railway logs. Request-side `no-store` produced three OPTIONS and three GETs, with warm latency around 486 ms. Request-side `default` produced one OPTIONS and three GETs, with warm latency around 259 ms. Authenticated cache isolation was subsequently validated in the Chromium fixture. The Backend's response-side `no-store` protects private bodies in both configurations.
 
 Run `node tools/api-preflight-browser.mjs` for the two-origin Chromium fixture (set `CHROME_PATH` when Chrome is outside the default Windows location). After rollout, repeat the same-URL sequence from the deployed Web build with normal browser caching enabled, then switch accounts and withdraw access. Correlate OPTIONS and GET counts with Railway and verify fresh account-specific responses, denial and response cache directives. Record aggregate timings and counts only.
 
@@ -150,3 +150,18 @@ Each send initiated one targeted reconciliation. All normal samples required one
 ### First Chat exit recovery
 
 Creation formerly used only general write reconciliation. The validated creation DTO now installs the paused state immediately. A due timeout can supersede that acknowledgement's complementary reads. The original write has already returned. The previous once-per-ID marker suppressed recovery after failure. The session now admits one reconciled retry with a two-second delay, then explicit connection recovery. Absolute expiry aborts the owner even during a pending POST or history body. The existing visible poll can verify inactivity while those operations are outstanding. For a POST still pending after five seconds it can also read exit requests, guarded by the original outgoing identity. Neither path replays the message. See [First Chat review](first-chat-review.md#mutual-exit-and-terminal-return).
+
+## Consolidated startup reads
+
+Deploy Backend 903c90b before this Web revision. Ordinary startup reads `/me/bootstrap` and then `/me/home/snapshot`. The expected critical path falls from seven GETs in five stages to two GETs in two stages, excluding accessory reads. The legal sample belongs to the bootstrap generation. Home uses its pre-projection version and tracks the original and projected boundaries. A concurrent invalidation or a deadline crossed in flight requires another snapshot before installation. Queue mutation reconciliation retains its ordered reads.
+
+Measure cold and warm DEV navigation through Home response completion, recording time before the first API request separately. The previous deployed baseline was approximately 4.5 seconds including 1.6 seconds before the first request.
+
+The controlled Windows Chromium fixture at 390×844 and 1440×900 observed exactly one bootstrap and one Home snapshot, in sequence, with zero intermediate Home frames. With 160 ms synthetic HTTP latency the loading boundary lasted 751 ms and 701 ms respectively. Admin eligibility and affinity reads were accessory requests.
+
+Resource Timing in the final fixture run (milliseconds since navigation, rounded) shows the two stages directly.
+
+| Viewport | Bootstrap start | Bootstrap end | Snapshot start | Snapshot end |
+|---|---:|---:|---:|---:|
+| 390 x 844 | 1553 | 1761 | 1819 | 1989 |
+| 1440 x 900 | 606 | 777 | 839 | 1012 |

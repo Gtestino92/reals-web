@@ -51,7 +51,7 @@ function SessionDestination({ controller, state }: { controller: SessionControll
     // An explicit login always starts in ordinary Reals, even after a direct /admin URL.
     if (state.phase === 'login' || state.phase === 'authenticating') window.history.replaceState(null, '', '/');
   }, [state.phase]);
-  if (state.phase === 'ready') return <LegalSession key={state.account?.id} controller={controller}><ReadySession key={`${state.account?.id}/${state.profile?.id}`} controller={controller} /></LegalSession>;
+  if (state.phase === 'ready') return <LegalSession key={JSON.stringify([state.account?.id, controller.sessionGeneration])} controller={controller}><ReadySession key={`${state.account?.id}/${state.profile?.id}`} controller={controller} /></LegalSession>;
   // Keep the manual login form mounted across a failed provider attempt.
   // Recovery screens take focus on mount, after the boundary becomes visible.
   const loginScreen = ['loading', 'login', 'authenticating'].includes(state.phase);

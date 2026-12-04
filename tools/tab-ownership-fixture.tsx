@@ -13,6 +13,10 @@ const requestLog: string[] = [];
 const api = new ApiClient(async (path, options) => {
   requestLog.push(`${options?.method ?? 'GET'} ${String(path)}`);
   const response = await fetch(origin + String(path).slice(4), options);
+  if (params.get('kind') === 'onboarding' && path === '/api/me/bootstrap' && response.ok) {
+    const sample = await response.json();
+    return Response.json({ ...sample, profile: { ...sample.profile, status: 'DRAFT' } });
+  }
   if (params.get('kind') === 'onboarding' && path === '/api/me/profile') {
     const profile: unknown = await response.json();
     if (typeof profile === 'object' && profile) return new Response(JSON.stringify({ ...profile, status: 'DRAFT' }));

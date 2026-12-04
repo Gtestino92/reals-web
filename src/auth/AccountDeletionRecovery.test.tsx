@@ -1,3 +1,4 @@
+import { bootstrapSample } from '../test/startupSamples';
 import { withEmptyLegalCatalog } from '../test/emptyLegalCatalog';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -18,7 +19,7 @@ beforeEach(() => {
   fetcher = vi.fn<typeof fetch>();
 });
 async function mount(value: unknown = deleted) {
-  fetcher.mockResolvedValueOnce(json(value));
+  fetcher.mockResolvedValueOnce(json(bootstrapSample(value, null, null, null)));
   render(<StrictMode><OperationalApp firebase={{ service: auth, localVerification: false }} api={new ApiClient(withEmptyLegalCatalog(fetcher))}/></StrictMode>);
   act(() => observer(user));
   await screen.findByRole('heading', { name: 'Cuenta pendiente de eliminación' });
@@ -30,10 +31,10 @@ it('preserves valid dates, focuses recovery, never loads normal screens or profi
   expect(fetcher).toHaveBeenCalledOnce(); expect(screen.queryByText(/Perfil confirmado/)).toBeNull();
 });
 it('reactivates once and performs a fresh GET bootstrap with server DRAFT', async () => {
-  await mount(); fetcher.mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json({ id: 'p', userId: 'u', status: 'DRAFT' }));
+  await mount(); fetcher.mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json(bootstrapSample(active, { id: 'p', userId: 'u', status: 'DRAFT' })));
   click('Reactivar cuenta'); click('Reactivar cuenta');
   await screen.findByText('Perfil confirmado: DRAFT');
-  expect(fetcher.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([['/api/me','GET'],['/api/me/reactivation','POST'],['/api/me','GET'],['/api/me/profile','GET']]);
+  expect(fetcher.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([['/api/me/bootstrap','GET'],['/api/me/reactivation','POST'],['/api/me/bootstrap','GET']]);
 });
 it('keep deletion only signs out', async () => {
   await mount(); click('Mantener eliminación'); await screen.findByRole('button', { name: 'Ingresar' });
@@ -70,7 +71,7 @@ it.each(['reactivate','finalize'])('reconciles uncertain %s using GET only, incl
   fetcher.mockRejectedValueOnce(new TypeError('offline')); click('Consultar estado de la cuenta');
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('No pudimos conectar'));
   expect(screen.getByRole('button', { name: 'Reactivar cuenta' })).toBeDisabled();
-  fetcher.mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json({ id:'p',userId:'u',status:'DRAFT' }));
+  fetcher.mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json(bootstrapSample(active, { id:'p',userId:'u',status:'DRAFT' })));
   click('Consultar estado de la cuenta'); await screen.findByText('Perfil confirmado: DRAFT');
   expect(fetcher.mock.calls.filter(([,options]) => options?.method === 'POST')).toHaveLength(1);
 });
@@ -86,7 +87,7 @@ it.each([['signout','reactivate'],['replace','reactivate'],['signout','finalize'
 it('restricts arbitrary requests and rejects pending results after tab lease revocation', async () => {
   const ownership = new TabOwnershipManager(); vi.spyOn(ownership,'getSnapshot').mockReturnValue('active'); vi.spyOn(ownership,'assert').mockImplementation(() => {});
   const controller = new SessionController(auth, new ApiClient(withEmptyLegalCatalog(fetcher)).withOwnership(ownership), false, ownership);
-  const unsubscribe = controller.subscribe(() => {}); fetcher.mockResolvedValueOnce(json(deleted)); observer(user);
+  const unsubscribe = controller.subscribe(() => {}); fetcher.mockResolvedValueOnce(json(bootstrapSample(deleted, null, null, null))); observer(user);
   await waitFor(() => expect(controller.snapshot.phase).toBe('deletionRecovery'));
   await expect(controller.request('/me/profile', new AbortController().signal)).rejects.toMatchObject({ name:'AbortError' });
   let done!: (value: Response) => void; fetcher.mockImplementationOnce(() => new Promise(resolve => { done = resolve; }));

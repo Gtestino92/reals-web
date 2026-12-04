@@ -43,3 +43,5 @@ uses lightweight status polling and reconciles queue mutations. See the
 [Home flow, invariant matrix and integration limitations](home-review.md).
 
 Confirmed queue cancellation overlaps the guarded leave with the conservative Home status baseline. The mutation owner installs the subsequent authoritative Home and compatible profile before releasing actions. Admission, ambiguous writes and concurrent re-entry have separate reconciliation requirements. [Request ordering and consistency](runtime-refinements.md#confirmed-queue-cancellation)
+
+Authenticated startup installs account, owner profile and legal requirements from one generation-owned bootstrap. Home loads a conditionally reconciled projection and retains its pre-projection version for cheap status polling. For deadline handling, request counts and rollout order see [runtime refinements](runtime-refinements.md#consolidated-startup-reads).

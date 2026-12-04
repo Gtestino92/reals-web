@@ -1,3 +1,4 @@
+import { bootstrapSample, snapshotSample } from '../test/startupSamples';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -25,9 +26,11 @@ function setup(provider = 'google.com', login = false, draft = false) {
     const path = String(input); events.push(path);
     if (path.startsWith('/api/admin/')) expect(new Headers(options?.headers).get('X-Reals-Admin-Grant')).toBe(grant);
     switch (path) {
+      case '/api/me/bootstrap': return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, profile));
+      case '/api/me/home/snapshot': return json(snapshotSample({ ...emptyHome(), profileStatus: profile.status }, profile, homeStatus()));
       case '/api/me': return json({ id: 'u', status: 'ACTIVE' });
       case '/api/me/profile': return json(profile);
-      case '/api/me/home': return json(emptyHome());
+      case '/api/me/home': return json({ ...emptyHome(), profileStatus: profile.status });
       case '/api/me/home/status': return json(homeStatus());
       case '/api/matchmaking/queue': return json({ userId: 'u', inQueue: false });
       case '/api/reference/affinity-questions': return json({ catalogVersion: 'empty', categories: [], questions: [] });
@@ -53,7 +56,7 @@ function setup(provider = 'google.com', login = false, draft = false) {
   };
   const app = <OperationalApp firebase={{ service: auth, localVerification: false }} api={new ApiClient(fetcher)} />;
   const view = render(<StrictMode>{app}</StrictMode>);
-  return { view, status, events, fetcher, auth, state, replace: (uid: string) => { state.uid = uid; observer({ ...user, uid }); }, app };
+  return { profile, view, status, events, fetcher, auth, state, replace: (uid: string) => { state.uid = uid; observer({ ...user, uid }); }, app };
 }
 async function account(draft = false) { fireEvent.click(await screen.findByRole('button', { name: 'Cuenta' })); if (!draft) await screen.findByRole('heading', { name: 'Cuenta' }); }
 async function enter() { const entry = await screen.findByRole('button', { name: 'Admin' }); await waitFor(() => expect(entry).toBeEnabled()); entry.focus(); fireEvent.click(entry); }
@@ -80,7 +83,7 @@ it('explicit Google login from an admin URL always enters ordinary Reals', async
 });
 it.each(['suspended', 'deleted'])('never checks admin eligibility for a %s ordinary session', async kind => {
   const h = setup();
-  h.fetcher.mockResolvedValueOnce(kind === 'suspended' ? json({ code: 'ACCOUNT_TEMPORARILY_BANNED' }, 403) : json({ id: 'u', status: 'DELETED', deletedAt: '2026-11-01T00:00:00Z', deletionFinalizesAt: '2026-12-01T00:00:00Z' }));
+  h.fetcher.mockResolvedValueOnce(kind === 'suspended' ? json({ code: 'ACCOUNT_TEMPORARILY_BANNED' }, 403) : json(bootstrapSample({ id: 'u', status: 'DELETED', deletedAt: '2026-11-01T00:00:00Z', deletionFinalizesAt: '2026-12-01T00:00:00Z' }, null, null, null)));
   await screen.findByRole('heading', { name: kind === 'suspended' ? 'Cuenta suspendida temporalmente' : 'Cuenta pendiente de eliminación' });
   expect(h.status).not.toHaveBeenCalled(); expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();
 });
@@ -189,13 +192,13 @@ it('Account never duplicates the administrative header control', async () => {
 it('verifies eligibility immediately after bootstrap, independently of a delayed Home projection', async () => {
   const h = setup(), base = h.fetcher.getMockImplementation()!;
   let finish!: (response: Response) => void;
-  h.fetcher.mockImplementation((path, options) => path === '/api/me/home' ? new Promise(resolve => { finish = resolve; }) : base(path, options));
+  h.fetcher.mockImplementation((path, options) => path === '/api/me/home/snapshot' ? new Promise(resolve => { finish = resolve; }) : base(path, options));
   await waitFor(() => expect(h.status).toHaveBeenCalledOnce());
   expect(screen.getByRole('status')).toHaveTextContent('Preparando Reals…');
   expect(screen.queryByRole('button', { name: 'Admin' })).toBeNull();
   expect(h.status).toHaveBeenCalledOnce();
   await waitFor(() => expect(finish).toBeDefined());
-  await act(async () => finish(json(emptyHome())));
+  await act(async () => finish(json(snapshotSample(emptyHome(), h.profile, homeStatus()))));
   const entry = await screen.findByRole('button', { name: 'Admin' });
   expect(entry.closest('header')).toHaveClass('home-heading');
   expect(entry).toBeEnabled();
@@ -267,6 +270,7 @@ it.each(['queue', 'first chat', 'second chat', 'changed version', 'failed read']
       projection.nextSteps = [chat];
     }
     h.fetcher.mockImplementation(async (path, options) => {
+      if (path === '/api/me/home/snapshot') return json(snapshotSample(projection, h.profile, homeStatus()));
       if (path === '/api/me/home') return json(projection);
       if (outcome === 'first chat') {
         if (path === '/api/matches/m') return json({ id: 'm', userAId: 'u', userBId: 'them', state: 'CHAT_ACTIVE' });

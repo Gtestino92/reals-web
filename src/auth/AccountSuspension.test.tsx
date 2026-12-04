@@ -1,3 +1,4 @@
+import { bootstrapSample } from '../test/startupSamples';
 import { withEmptyLegalCatalog } from '../test/emptyLegalCatalog';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -38,11 +39,11 @@ it.each([undefined,'bad','2026-02-31T00:00:00Z','2020-01-01T00:00:00Z','2030-01-
   fetcher.mockResolvedValueOnce(banned('ACCOUNT_TEMPORARILY_BANNED',expiresAt));click('Consultar estado');
   await waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));
   await waitFor(()=>expect(screen.getByRole('button',{name:'Consultar estado'})).toBeEnabled());
-  fetcher.mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json({id:'p',userId:'u',status:'DRAFT'}));click('Consultar estado');
+  fetcher.mockResolvedValueOnce(json(bootstrapSample(active, {id:'p',userId:'u',status:'DRAFT'})));click('Consultar estado');
   await screen.findByText('Perfil confirmado: DRAFT');
 });
 it.each(['AVAILABLE','PENDING','REJECTED'])('loads %s without normal endpoints or writes; Back stays restricted',async status=>{
-  await mount(status);expect(fetcher.mock.calls.map(([p])=>p)).toEqual(['/api/me','/api/me/ban/appeal']);
+  await mount(status);expect(fetcher.mock.calls.map(([p])=>p)).toEqual(['/api/me/bootstrap','/api/me/ban/appeal']);
   expect(screen.queryByRole('textbox')!==null).toBe(status==='AVAILABLE');fireEvent.popState(window);
   expect(screen.queryByText(/Perfil confirmado/)).toBeNull();expect(auth.signOut).not.toHaveBeenCalled();
 });
@@ -81,15 +82,15 @@ it.each([{status:'FUTURE',banActive:true},{status:'AVAILABLE',banActive:false},{
 });
 it.each(['success','transient','temporary','permanent','deleted'])('approved appeal bootstrap %s honors authoritative result',async mode=>{
   fetcher.mockResolvedValueOnce(banned()).mockResolvedValueOnce(appeal('APPROVED'));
-  if(mode==='success')fetcher.mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json({id:'p',userId:'u',status:'DRAFT'}));
+  if(mode==='success')fetcher.mockResolvedValueOnce(json(bootstrapSample(active, {id:'p',userId:'u',status:'DRAFT'})));
   else if(mode==='transient')fetcher.mockRejectedValueOnce(new TypeError());
-  else if(mode==='deleted')fetcher.mockResolvedValueOnce(json(deleted));
+  else if(mode==='deleted')fetcher.mockResolvedValueOnce(json(bootstrapSample(deleted, null, null, null)));
   else {fetcher.mockResolvedValueOnce(banned(mode==='temporary'?'ACCOUNT_TEMPORARILY_BANNED':'ACCOUNT_PERMANENTLY_BANNED'));if(mode==='permanent')fetcher.mockResolvedValueOnce(appeal('REJECTED'));}
   render(<OperationalApp firebase={{service:auth,localVerification:false}} api={new ApiClient(withEmptyLegalCatalog(fetcher))}/>);act(()=>observer(user));
   if(mode==='success')await screen.findByText('Perfil confirmado: DRAFT');
   else if(mode==='transient'){
     await screen.findByRole('heading',{name:'Revisión aprobada'});expect(screen.queryByText(/Perfil confirmado/)).toBeNull();
-    fetcher.mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json({id:'p',userId:'u',status:'DRAFT'}));click('Reintentar');await screen.findByText('Perfil confirmado: DRAFT');
+    fetcher.mockResolvedValueOnce(json(bootstrapSample(active, {id:'p',userId:'u',status:'DRAFT'})));click('Reintentar');await screen.findByText('Perfil confirmado: DRAFT');
   } else await screen.findByRole('heading',{name:mode==='temporary'?'Cuenta suspendida temporalmente':mode==='deleted'?'Cuenta pendiente de eliminación':'Revisión finalizada'});
   expect(fetcher.mock.calls.filter(([,o])=>o?.method==='POST')).toHaveLength(0);
 });
@@ -108,7 +109,7 @@ it.each(['read','write'])('rejects late %s responses after identity/signout/tab/
   }
 });
 it('immediately retires ready UI and concurrent requests after a domain suspension',async()=>{
-  const controller=new SessionController(auth,new ApiClient(fetcher),false);fetcher.mockResolvedValueOnce(json(active)).mockResolvedValueOnce(json({id:'p',userId:'u',status:'DRAFT'}));const unsub=controller.subscribe(()=>{});observer(user);await waitFor(()=>expect(controller.snapshot.phase).toBe('ready'));
+  const controller=new SessionController(auth,new ApiClient(fetcher),false);fetcher.mockResolvedValueOnce(json(bootstrapSample(active, {id:'p',userId:'u',status:'DRAFT'})));const unsub=controller.subscribe(()=>{});observer(user);await waitFor(()=>expect(controller.snapshot.phase).toBe('ready'));
   fetcher.mockResolvedValueOnce(banned()).mockResolvedValueOnce(appeal('PENDING'));
   await expect(controller.request('/me/home',new AbortController().signal)).rejects.toBeDefined();await waitFor(()=>expect(controller.snapshot.appeal?.status).toBe('PENDING'));
   expect(controller.snapshot.account).toBeNull();expect(controller.snapshot.profile).toBeNull();unsub();

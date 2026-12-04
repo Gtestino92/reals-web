@@ -1,3 +1,4 @@
+import { bootstrapSample, snapshotSample } from '../test/startupSamples';
 import { withEmptyLegalCatalog } from '../test/emptyLegalCatalog';
 import { homeSecondFixture } from './secondHome.fixtures';
 import { secondFixture, secondChatResponse } from '../chat/secondFixtures';
@@ -143,7 +144,7 @@ it.each(['visual','scheduling','second','notice','preparation','summary'])('choo
 });
 it('waits for authoritative Home without flashing empty Activity; failure offers retry and safe Home',async()=>{
  await openVisualReturnFixture();const base=fetcher.getMockImplementation()!;let release!:(r:Response)=>void;
- fetcher.mockImplementation((path,options)=>path==='/api/me/home'?new Promise(resolve=>{release=resolve;}):base(path,options));
+ fetcher.mockImplementation((path,options)=>path==='/api/me/home/snapshot'?new Promise(resolve=>{release=resolve;}):base(path,options));
  fireEvent.click(screen.getByRole('button',{name:'Rechazar'}));await screen.findByRole('heading',{name:'Actualizando tus actividades'});expect(screen.queryByRole('heading',{name:'Actividad'})).toBeNull();await waitFor(()=>expect(release).toBeDefined());await act(async()=>release(json({},503)));await screen.findByRole('button',{name:'Reintentar actualización'});expect(screen.queryByText('No tenés pendientes por ahora.')).toBeNull();fetcher.mockImplementation(base);fireEvent.click(screen.getByRole('button',{name:'Reintentar actualización'}));await screen.findByRole('heading',{name:'Inicio'});
 });
 it('protects draft on browser Back, cancels, then confirms without another history entry',async()=>{
@@ -156,7 +157,7 @@ it('keeps sign-out out of the branded loader after session bootstrap', async () 
   const base = fetcher.getMockImplementation()!;
   let finish!: () => void;
   fetcher.mockImplementation(async (url, options) => {
-    if (url === '/api/me/home/status') await new Promise<void>(resolve => { finish = resolve; });
+    if (url === '/api/me/home/snapshot') await new Promise<void>(resolve => { finish = resolve; });
     return base(url, options);
   });
   mount(); await waitFor(() => expect(finish).toBeDefined());
@@ -167,7 +168,7 @@ it('keeps sign-out out of the branded loader after session bootstrap', async () 
 });
 it('offers confirmed exceptional sign-out after initial Home failure, while preserving retry', async () => {
   const base = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((url, options) => url === '/api/me/home/status' ? Promise.reject(new TypeError('offline')) : base(url, options));
+  fetcher.mockImplementation((url, options) => url === '/api/me/home/snapshot' ? Promise.reject(new TypeError('offline')) : base(url, options));
   mount(); await screen.findByRole('alert');
   expect(screen.getByRole('button', { name: 'Reintentar' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Cuenta' })).toBeNull();
@@ -232,6 +233,8 @@ beforeEach(() => {
     switch (String(url)) {
       case '/api/reference/affinity-questions': return json({ catalogVersion: 'empty', categories: [], questions: [] });
       case '/api/me/profile/affinity-answers': return json({ answers: [] });
+      case '/api/me/bootstrap': return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, profile));
+      case '/api/me/home/snapshot': return json(snapshotSample(home, profile, status));
       case '/api/me': return json({ id: 'u', status: 'ACTIVE' });
       case '/api/me/profile': return json(profile);
       case '/api/me/home/status': return json(status);
@@ -352,7 +355,7 @@ it('polls status only until version/dirty/due marker changes and stops on unmoun
   expect(search()).toBeEnabled(); fetcher.mockClear();
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); expect(fetcher.mock.calls.map(c => c[0])).toEqual(['/api/me/home/status']);
   status.dirty = true;
-  await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); expect(fetcher.mock.calls.filter(c => c[0] === '/api/me/home')).toHaveLength(1);
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000); }); expect(fetcher.mock.calls.filter(c => c[0] === '/api/me/home/snapshot')).toHaveLength(1);
   view!.unmount(); fetcher.mockClear(); await act(async () => { await vi.advanceTimersByTimeAsync(10000); }); expect(fetcher).not.toHaveBeenCalled();
 });
 it('rejects an obsolete refresh after tab restoration supersedes it', async () => {
@@ -383,7 +386,7 @@ it.each(['version','due'])('refreshes full Home for a status %s change', async m
   if (mode === 'version') status.version++;
   else Object.assign(status, { nextRefreshAt: '2026-11-05T11:59:59Z' });
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(fetcher.mock.calls.filter(c => c[0] === '/api/me/home')).toHaveLength(1);
+  expect(fetcher.mock.calls.filter(c => c[0] === '/api/me/home/snapshot')).toHaveLength(1);
 });
 it('pauses polling while hidden and refreshes on visible restoration', async () => {
   vi.useFakeTimers();
@@ -401,7 +404,7 @@ it('sign-out during location acquisition prevents enqueue', async () => {
 });
 it('malformed Home fails closed and retry recovers', async () => {
   const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((url, o) => String(url) === '/api/me/home' ? Promise.resolve(json({})) : original(url, o));
+  fetcher.mockImplementation((url, o) => String(url) === '/api/me/home/snapshot' ? Promise.resolve(json({})) : original(url, o));
   mount(); await screen.findByRole('alert'); expect(screen.queryByRole('button', { name: 'Buscar chat' })).toBeNull();
   fetcher.mockImplementation(original); refreshView(); await ready(); expect(search()).toBeEnabled();
 });
@@ -629,7 +632,7 @@ it.each(['poll', 'cancel'])('prepares authoritative new activity after %s', asyn
   expect(screen.getByRole('region', { name: 'Primer chat' })).toBeVisible();
   expect(fetcher.mock.calls.filter(([url]) => String(url).includes('/messages?'))).toHaveLength(1);
   expect(document.querySelector('.search-screen')).toBeNull(); expect(screen.queryByRole('heading', { name: 'Inicio' })).toBeNull();
-  expect(fetcher.mock.calls.filter(([url]) => url === '/api/me/home')).toHaveLength(1);
+  expect(fetcher.mock.calls.filter(([url]) => url === (trigger === 'poll' ? '/api/me/home/snapshot' : '/api/me/home'))).toHaveLength(1);
   fetcher.mockClear();
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   expect(fetcher.mock.calls.some(([url]) => String(url).startsWith('/api/me/home'))).toBe(false);
@@ -689,7 +692,7 @@ it('reports a match from hidden polling without navigation, then acknowledges on
   let releaseHome: (() => void) | undefined, holdHome = false, failChat = true;
   fetcher.mockImplementation(async (url, options) => {
     if (url === '/api/me/home/pending') return json({ version: status.version, serverTime: status.serverTime, pendingActions: [first], nextSteps: [existing], passiveNotices: [] });
-    if (url === '/api/me/home' && holdHome) await new Promise<void>(done => { releaseHome = done; });
+    if (url === '/api/me/home/snapshot' && holdHome) await new Promise<void>(done => { releaseHome = done; });
     if (url === '/api/matches/m/chat' && failChat) return json({}, 503);
     return ordinary(url, options);
   });
@@ -740,7 +743,7 @@ it('holds automatic first-chat entry while the foreground verifies a match loade
   const ordinary = fetcher.getMockImplementation()!;
   let release: (() => void) | undefined;
   fetcher.mockImplementation(async (url, options) => {
-    if (url === '/api/me/home') await new Promise<void>(resolve => { release = resolve; });
+    if (url === '/api/me/home/snapshot') await new Promise<void>(resolve => { release = resolve; });
     return ordinary(url, options);
   });
   home.pendingActions = []; status.version++;
@@ -883,11 +886,11 @@ it('an active chat reconciles terminal state and suppresses stale Activity',asyn
 it('waits for all parallel projections before installing the reconciled Home', async () => {
   mount(); await ready(); const original = fetcher.getMockImplementation()!;
   let finish!: (response: Response) => void;
-  fetcher.mockImplementation((url, options) => url === '/api/me/profile' ? new Promise(done => { finish = done; }) : original(url, options));
+  fetcher.mockImplementation((url, options) => url === '/api/me/home/snapshot' ? new Promise(done => { finish = done; }) : original(url, options));
   fetcher.mockClear(); refreshView();
   await waitFor(() => expect(finish).toBeDefined());
-  expect(fetcher.mock.calls.some(([url]) => url === '/api/me/home')).toBe(true); expect(screen.getByText('Hola, Lucía')).toBeVisible();
-  await act(async () => finish(json(profile))); await ready(); expect(search()).toBeEnabled();
+  expect(fetcher.mock.calls.some(([url]) => url === '/api/me/home/snapshot')).toBe(true); expect(screen.getByText('Hola, Lucía')).toBeVisible();
+  await act(async () => finish(json(snapshotSample(home, profile, status)))); await ready(); expect(search()).toBeEnabled();
 });
 it('browser Back dismisses sign-out and restores the owned Account entry', async () => {
   mount(); await ready(); fireEvent.click(screen.getByRole('button', { name: 'Cuenta' }));
@@ -917,9 +920,9 @@ it('retains loaded affinity card content across a foreground refresh', async () 
 
 it('keeps startup visible and Home noninteractive until the first projection resolves', async () => {
   const base = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((url, options) => url === '/api/me/home' ? new Promise(() => {}) : base(url, options));
+  fetcher.mockImplementation((url, options) => url === '/api/me/home/snapshot' ? new Promise(() => {}) : base(url, options));
   mount(); const startup = screen.getByRole('status');
-  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === '/api/me/home')).toBe(true));
+  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => url === '/api/me/home/snapshot')).toBe(true));
   expect(startup).toBeVisible();
   expect(startup).toHaveTextContent('Preparando Reals…');
   expect(document.querySelector('.home-placeholder')).not.toBeVisible();
@@ -987,6 +990,8 @@ it('returns to the same first chat draft and safety controls after deferring a r
   const doc = { type: 'TERMS_OF_USE', version: 'v1', requiredAction: 'ACCEPTED', url: 'https://example.com/terms' };
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (path, options) => {
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, profile,
+      { requirementsSatisfied: !pending, documents: [{ ...doc, satisfied: !pending }] }, { documents: [doc] }));
     if (path === '/api/me/legal-status') return json({ requirementsSatisfied: !pending, documents: [{ ...doc, satisfied: !pending }] });
     if (path === '/api/legal/documents/current') return json({ documents: [doc] });
     if (path === '/api/matches/m/chat-decision') { pending = true; return json({ code: 'LEGAL_ACTION_REQUIRED' }, 409); }
@@ -1013,6 +1018,8 @@ it('reconciles a rejected queue admission and gates the next explicit search fro
   const doc = { type: 'PRIVACY_NOTICE', version: 'v1', requiredAction: 'ACKNOWLEDGED', url: 'https://reals-web.pages.dev/legal/privacy/v1/document.html' };
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (path, options) => {
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, profile,
+      { requirementsSatisfied: !pending, documents: [{ ...doc, satisfied: !pending }] }, { documents: [doc] }));
     if (path === '/api/me/legal-status') return json({ requirementsSatisfied: !pending, documents: [{ ...doc, satisfied: !pending }] });
     if (path === '/api/legal/documents/current') return json({ documents: [doc] });
     if (path === '/api/matchmaking/queue' && options?.method === 'POST') {

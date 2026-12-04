@@ -1,8 +1,10 @@
+import { bootstrap } from './bootstrap';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ApiClient, ApiError, bootstrap } from './api';
+import { ApiClient, ApiError } from './api';
 import type { Identity } from './firebase';
 const account = { id: 'user-1', status: 'ACTIVE' };
-const profile = { id: 'profile-1', userId: 'user-1', status: 'DRAFT' };
+const profile = { id: 'profile-1', userId: 'user-1', status: 'DRAFT', countryCode: 'AR' };
+const sample = { account, profile, legalStatus: { requirementsSatisfied: true, documents: [] }, currentDocuments: { documents: [] } };
 export function identity(): Identity { return { uid: 'firebase-1', emailVerified: false, getIdToken: vi.fn().mockResolvedValue('fake-token'), reload: vi.fn().mockResolvedValue(undefined) }; }
 const response = (body: unknown, status = 200) => new Response(status === 204 || status === 202 ? null : JSON.stringify(body), { status });
 const failure = (status: number, code: string) => response({ code, error: 'Forbidden', message: 'private server detail', expiresAt: 'tomorrow' }, status);
@@ -55,6 +57,8 @@ it('fetches the scheduling snapshot once with default request caching', async ()
   expect(fetcher).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/api\/connections\/c\/scheduling-snapshot$/),expect.objectContaining({method:'GET',cache:'default'}));
 });
 it.each([
+  ['/me/bootstrap', 'GET', 'default'],
+  ['/me/home/snapshot', 'GET', 'default'],
   ['/me/home/status', 'GET', 'default'],
   ['/matchmaking/queue', 'GET', 'default'],
   ['/me/legal-status', 'GET', 'default'],
@@ -150,7 +154,7 @@ describe('backend contracts', () => {
   it('propagates provisioning quota failure before fetching a profile or running local verification', async () => {
     const h = harness(failure(404, 'USER_NOT_FOUND'), new Response(JSON.stringify({ code: 'ACCOUNT_PROVISIONING_LIMIT_EXCEEDED' }), { status: 429 }));
     await expect(bootstrap(h.api, h.user, h.signal, true)).rejects.toMatchObject({ status: 429, code: 'ACCOUNT_PROVISIONING_LIMIT_EXCEEDED' });
-    expect(h.fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/me', '/api/me/provision']); expect(h.user.reload).not.toHaveBeenCalled();
+    expect(h.fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/me/bootstrap', '/api/me/provision']); expect(h.user.reload).not.toHaveBeenCalled();
   });
   it('ignores Retry-After on successful responses and preserves successful bodies', async () => {
     const h = harness(new Response(JSON.stringify(account), { headers: { 'Retry-After': '120' } }));
@@ -177,14 +181,14 @@ describe('backend contracts', () => {
     }
   });
   it('loads active user/profile with bearer and relative URLs', async () => {
-    const h = harness(response(account), response(profile));
-    expect(await bootstrap(h.api, h.user, h.signal, false)).toEqual({ account, profile });
-    expect(h.fetcher).toHaveBeenCalledWith('/api/me', expect.objectContaining({ headers: { Authorization: 'Bearer fake-token' }, credentials: 'omit' }));
+    const h = harness(response(sample));
+    expect(await bootstrap(h.api, h.user, h.signal, false)).toEqual({ account, profile, legalSample: { satisfied: true, documents: [] } });
+    expect(h.fetcher).toHaveBeenCalledWith('/api/me/bootstrap', expect.objectContaining({ headers: { Authorization: 'Bearer fake-token' }, credentials: 'omit' }));
   });
   it.each([[404, 'USER_NOT_FOUND'], [403, 'ACCESS_DENIED']])('provisions only missing user %s/%s', async (status, code) => {
-    const h = harness(failure(Number(status), String(code)), response(account), failure(404, 'PROFILE_NOT_FOUND'));
+    const h = harness(failure(Number(status), String(code)), response(account), response({ ...sample, profile: null }));
     expect((await bootstrap(h.api, h.user, h.signal, false)).profile).toBeNull();
-    expect(h.fetcher.mock.calls.map(call => call[0])).toEqual(['/api/me', '/api/me/provision', '/api/me/profile']);
+    expect(h.fetcher.mock.calls.map(call => call[0])).toEqual(['/api/me/bootstrap', '/api/me/provision', '/api/me/bootstrap']);
     expect(h.fetcher.mock.calls[1]?.[1]?.method).toBe('POST');
   });
   it.each(['FORBIDDEN', 'ACCOUNT_PENDING_DELETION', 'ACCOUNT_TEMPORARILY_BANNED', 'ACCOUNT_PERMANENTLY_BANNED', 'AUTH_METHOD_NOT_ALLOWED', 'EMAIL_ALREADY_LINKED_TO_DIFFERENT_FIREBASE_USER'])('never provisions for %s', async code => {
@@ -212,34 +216,34 @@ describe('backend contracts', () => {
     await expect(api.request('/me', signal)).rejects.toMatchObject({ kind: 'backend', detail: { expiresAt: 'tomorrow' } });
   });
   it.each([{}, { id: 'x' }, { id: 'x', status: 'UNKNOWN' }])('rejects malformed user %j', async raw => {
-    const h = harness(response(raw)); await expect(bootstrap(h.api, h.user, h.signal, false)).rejects.toBeInstanceOf(ApiError);
+    const h = harness(response({ ...sample, account: raw })); await expect(bootstrap(h.api, h.user, h.signal, false)).rejects.toBeInstanceOf(ApiError);
   });
   it('rejects deleted account before loading profile', async () => {
-    const h = harness(response({ ...account, status: 'DELETED' }));
+    const h = harness(response({ account: { ...account, status: 'DELETED' }, profile: null, legalStatus: null, currentDocuments: null }));
     await expect(bootstrap(h.api, h.user, h.signal, false)).rejects.toMatchObject({ code: 'ACCOUNT_PENDING_DELETION' });
     expect(h.fetcher).toHaveBeenCalledTimes(1);
   });
   it('rejects malformed/cross-account profile', async () => {
-    const h = harness(response(account), response({ ...profile, userId: 'other' }));
+    const h = harness(response({ ...sample, profile: { ...profile, userId: 'other' } }));
     await expect(bootstrap(h.api, h.user, h.signal, false)).rejects.toMatchObject({ kind: 'invalid' });
   });
   it('verifies locally after profile, reloads then forces token refresh', async () => {
-    const h = harness(response(account), failure(404, 'PROFILE_NOT_FOUND'), response(null, 204));
+    const h = harness(response({ ...sample, profile: null }), response(null, 204));
     vi.mocked(h.user.reload).mockImplementation(async () => { Object.defineProperty(h.user, 'emailVerified', { value: true, configurable: true }); });
     await bootstrap(h.api, h.user, h.signal, true);
-    expect(h.fetcher.mock.calls[2]?.[0]).toBe('/api/me/local-dev/email-verification');
-    expect(h.fetcher.mock.calls[2]?.[1]?.body).toBeUndefined();
+    expect(h.fetcher.mock.calls[1]?.[0]).toBe('/api/me/local-dev/email-verification');
+    expect(h.fetcher.mock.calls[1]?.[1]?.body).toBeUndefined();
     expect(h.user.reload).toHaveBeenCalledOnce();
     expect(h.user.getIdToken).toHaveBeenLastCalledWith(true);
   });
   it('local verification fails recoverably if Firebase remains unverified', async () => {
-    const h = harness(response(account), response(profile), response(null, 204));
+    const h = harness(response(sample), response(null, 204));
     await expect(bootstrap(h.api, h.user, h.signal, true)).rejects.toMatchObject({ code: 'LOCAL_VERIFICATION_FAILED' });
   });
   it('disabled/already verified never calls helper', async () => {
     for (const enabled of [false, true]) {
-      const h = harness(response(account), response(profile)); Object.defineProperty(h.user, 'emailVerified', { value: enabled, configurable: true });
-      await bootstrap(h.api, h.user, h.signal, enabled); expect(h.fetcher).toHaveBeenCalledTimes(2);
+      const h = harness(response(sample)); Object.defineProperty(h.user, 'emailVerified', { value: enabled, configurable: true });
+      await bootstrap(h.api, h.user, h.signal, enabled); expect(h.fetcher).toHaveBeenCalledTimes(1);
     }
   });
   it('does not fetch after cancellation while getting token', async () => {
@@ -255,7 +259,7 @@ it.each(['ACCOUNT_DELETED', 'ACCOUNT_TEMPORARILY_BANNED', 'AUTH_METHOD_NOT_ALLOW
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it('does not mistake account errors on profile for missing profile', async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({ id: 'u', status: 'ACTIVE' }))).mockResolvedValueOnce(new Response(JSON.stringify({ code: 'ACCOUNT_DELETED' }), { status: 404 }));
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({ code: 'ACCOUNT_DELETED' }), { status: 404 }));
   await expect(bootstrap(new ApiClient(fetcher), identity(), new AbortController().signal, false)).rejects.toMatchObject({ code: 'ACCOUNT_DELETED' });
 });
 it('successful retry installs refreshed bearer only after INVALID_TOKEN', async () => {
@@ -268,4 +272,14 @@ it('reset never retries unauthorized responses', async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(JSON.stringify({ code: 'INVALID_TOKEN' }), { status: 401 }));
   await expect(new ApiClient(fetcher).request('/auth/password-reset', new AbortController().signal, undefined, 'POST', { email: 'fake@example.com' }, 202)).rejects.toMatchObject({ code: 'INVALID_TOKEN' });
   expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { ...sample, profile: undefined }, { ...sample, profile: { ...profile, countryCode: null } },
+  { ...sample, legalStatus: { requirementsSatisfied:false, documents:[] } },
+  { ...sample, currentDocuments: null }, { ...sample, account: { ...account, status:'DELETED' } },
+])('rejects malformed bootstrap fields without provisioning or legacy reads', async raw => {
+  const h = harness(response(raw));
+  await expect(bootstrap(h.api, h.user, h.signal, false)).rejects.toMatchObject({ kind:'invalid' });
+  expect(h.fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/me/bootstrap']);
 });

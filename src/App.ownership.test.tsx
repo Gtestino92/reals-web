@@ -1,3 +1,4 @@
+import { bootstrapSample, snapshotSample } from './test/startupSamples';
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -96,6 +97,8 @@ it('preserves an authenticated Home on visibility return and restores Firebase i
   const api = new ApiClient(withEmptyLegalCatalog(async path => {
     const json = (value: unknown) => new Response(JSON.stringify(value));
     switch (path) {
+      case '/api/me/bootstrap': return json(bootstrapSample({ id: 'restored', status: 'ACTIVE' }, { id: 'profile', userId: 'restored', displayName: 'Restored', status: 'ACTIVE' }));
+      case '/api/me/home/snapshot': return json(snapshotSample(emptyHome(), { id: 'profile', userId: 'restored', displayName: 'Restored', status: 'ACTIVE' }, { version: 1, dirty: false, nextRefreshAt: null, serverTime: new Date().toISOString() }));
       case '/api/me': return json({ id: 'restored', status: 'ACTIVE' });
       case '/api/me/profile': return json({ id: 'profile', userId: 'restored', displayName: 'Restored', status: 'ACTIVE' });
       case '/api/me/home/status': return json({ version: 1, dirty: false, nextRefreshAt: null, serverTime: new Date().toISOString() });
@@ -157,6 +160,8 @@ it('retires pending activity reads on ownership transfer and isolates the next a
     const serverTime = new Date().toISOString();
     const json = (value: unknown) => new Response(JSON.stringify(value), { status: 200 });
     switch (path) {
+      case '/api/me/bootstrap': return json(bootstrapSample({ id: account, status: 'ACTIVE' }, { id: `profile-${account}`, userId: account, displayName: account, status: 'ACTIVE' }));
+      case '/api/me/home/snapshot': return json(snapshotSample(emptyHome(), { id: `profile-${account}`, userId: account, displayName: account, status: 'ACTIVE' }, { version, dirty: false, nextRefreshAt: null, serverTime }));
       case '/api/me': return json({ id: account, status: 'ACTIVE' });
       case '/api/me/profile': return json({ id: `profile-${account}`, userId: account, displayName: account, status: 'ACTIVE' });
       case '/api/me/home/status': return json({ version, dirty: false, nextRefreshAt: null, serverTime });

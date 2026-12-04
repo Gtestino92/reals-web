@@ -42,6 +42,17 @@ export async function measureStartupHome({ page, wait, click, requests, invalida
     })()`);
     const startupRequests = requests.slice(start).map(r => r.path);
     if (!baseline) {
+      const critical = startupRequests.filter(path => ['/me', '/me/bootstrap', '/me/profile', '/me/legal-status', '/legal/documents/current', '/me/home/status', '/me/home', '/me/home/snapshot'].includes(path));
+      assert.deepEqual(critical, ['/me/bootstrap', '/me/home/snapshot']);
+      const timing = await p.evaluate(`(() => {
+        const reads = performance.getEntriesByType('resource');
+        const bootstrap = reads.find(r => new URL(r.name).pathname === '/me/bootstrap');
+        const snapshot = reads.find(r => new URL(r.name).pathname === '/me/home/snapshot');
+        return { bootstrapStart: bootstrap.startTime, bootstrapEnd: bootstrap.responseEnd,
+          snapshotStart: snapshot.startTime, snapshotEnd: snapshot.responseEnd };
+      })()`);
+      assert(timing.snapshotStart >= timing.bootstrapEnd);
+      startup.criticalReads = { gets: critical.length, sequentialStages: 2, ...timing };
       assert.deepEqual(startup.stages, ['Preparando Reals…']);
       assert.equal(startup.positions.length, 1);
       assert.equal(startup.homeFrames, 0);

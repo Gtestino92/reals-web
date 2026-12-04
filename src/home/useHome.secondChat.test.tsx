@@ -8,6 +8,7 @@ it.each([false,true])('dismissal reconciles authoritative Home after ambiguous=%
  const controller=controllerFixture(),home=emptyHome();let finish:(()=>void)|undefined;
  const request=vi.spyOn(controller,'request').mockImplementation(async(path,_signal,method)=>{
   if(path.endsWith('/second-chat-dismissal')){await new Promise<void>(r=>{finish=r;});if(ambiguous)throw new ApiError('network');return{dismissed:true};}
+  if(path==='/me/home/snapshot')return {home,profile:{id:'p',userId:'me',status:'ACTIVE',displayName:'Ana'},statusBefore:homeStatus(),nextRefreshAt:null,reconciled:true};
   if(path==='/me/home/status')return homeStatus();if(path==='/me/home')return home;
   if(path==='/me/profile')return{id:'p',userId:'me',status:'ACTIVE',displayName:'Ana'};
   if(method==='GET')return{};throw Error('Unexpected path');

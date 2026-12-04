@@ -32,9 +32,9 @@ export async function runReloadCases(width,{run,open,click,assert,refresh,histor
  await run('reload-status-failure-retry',width,{failStatus:true},async({a,s})=>{
   await assert(a,"!!document.querySelector('[aria-label=\"Verificando conversaciones\"] [role=alert]')");
   await reload(a);await assert(a,"!!document.querySelector('[aria-label=\"Verificando conversaciones\"] [role=alert]') && ![...document.querySelectorAll('.home')].some(n=>!n.closest('[hidden]'))");
-  const homeReads=s.reads.filter(r=>r.me==='a'&&r.path==='/me/home').length;
+  const homeReads=s.reads.filter(r=>r.me==='a'&&r.path==='/me/home/snapshot').length;
   s.failStatus=false;await click(a,'Reintentar');await assert(a,chat);
-  if(s.reads.filter(r=>r.me==='a'&&r.path==='/me/home').length!==homeReads)throw Error('Retry duplicated fresh Home');noJoin(s);
+  if(s.reads.filter(r=>r.me==='a'&&r.path==='/me/home/snapshot').length!==homeReads)throw Error('Retry duplicated fresh Home');noJoin(s);
  });
  for(const expired of [false,true])await run(`reload-terminal-retention-${expired?'expired':'readable'}`,width,{status:'FINISHED',retention:Date.now()+(expired?-60000:3600000)},async({a,s})=>{
   await assert(a,home);await reload(a);await assert(a,home);await assert(a,"!document.querySelector('.second-chat')");noJoin(s);

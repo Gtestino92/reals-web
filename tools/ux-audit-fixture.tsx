@@ -1,3 +1,4 @@
+import { bootstrapSample, snapshotSample } from '../src/test/startupSamples';
 // Synthetic identities only. Exercises the real session, legal and onboarding UI.
 import React from 'react';
 import { createRoot } from 'react-dom/client';
@@ -40,6 +41,8 @@ const fetcher = async (input, options) => {
   if (method !== 'GET') { writes.push({ path, method }); if (hold) await new Promise(resolve => releases.push(resolve)); }
   options?.signal?.throwIfAborted();
   const json = (value, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } });
+  if (path === '/me/bootstrap') return json(bootstrapSample({ id:'u',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied,documents:[doc()] }, { documents:[doc()] }));
+  if (path === '/me/home/snapshot') return json(snapshotSample({ ...emptyHome(), profileStatus:profile?.status ?? null }, profile, homeStatus()));
   if (path === '/me') return json({ id: 'u', status: 'ACTIVE' });
   if (path === '/reference/countries') return json([{ code: 'AR', displayName: 'Argentina' }]);
   if (path === '/me/legal-status') return json({ requirementsSatisfied: satisfied, documents: [doc()] });

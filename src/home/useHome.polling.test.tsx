@@ -9,6 +9,7 @@ const available = Date.parse('2026-11-16T12:00:10Z');
 const iso = (time: number) => new Date(time).toISOString();
 function fixture(initialMarker: string | null = iso(available), withConnection = true, queued = false) {
   const controller = controllerFixture();
+  let invalidations = 0;
   let serverTime = available - 10000, version = 1, dirty = false;
   let marker = initialMarker, fail = '', hold = '';
   let displayName = 'Synthetic', profileStatus: 'ACTIVE' | 'DRAFT' = 'ACTIVE';
@@ -16,12 +17,13 @@ function fixture(initialMarker: string | null = iso(available), withConnection =
   const request = vi.spyOn(controller, 'request').mockImplementation(async (path, _signal, method) => {
     // Capture at request time; delayed replies deliberately ignore abort.
     let value: unknown;
+    const statusBefore = { version, dirty, nextRefreshAt: marker, serverTime: iso(serverTime) };
     if (path === '/me/home/status') value = { version, dirty, nextRefreshAt: marker, serverTime: iso(serverTime) };
     else if (path === '/me/profile') value = { id: 'p', userId: 'me', status: profileStatus, displayName };
     else if (path === '/matchmaking/queue') {
       if (method === 'DELETE') queued = false;
       value = { userId: 'me', inQueue: queued };
-    } else if (path === '/me/home') {
+    } else if (path === '/me/home' || path === '/me/home/snapshot') {
       const home = emptyHome();
       // A real, unrelated connection keeps Activity reachable before the review
       // appears. Initial-action counts must still equal advertised actions.
@@ -37,15 +39,16 @@ function fixture(initialMarker: string | null = iso(available), withConnection =
       }
       home.activeInteractionsSummary.activeInitialCount = home.pendingActions.length;
       dirty = false;
-      value = home;
+      value = path === '/me/home' ? home : { home, statusBefore, profile: { id: 'p', userId: 'me', status: profileStatus, displayName }, reconciled: invalidations === 0, nextRefreshAt: marker };
     } else if (path === '/reference/affinity-questions') value = { catalogVersion: 'synthetic', categories: [], questions: [] };
     else if (path === '/me/profile/affinity-answers') value = { answers: [] };
     else throw Error(`Unexpected synthetic path: ${path}`);
-    if (path === hold) await new Promise<void>(resolve => releases.push(resolve));
-    if (path === fail) throw Error('Synthetic network failure');
+    if (path === '/me/home/snapshot' && invalidations > 0) { invalidations--; version++; }
+    if (path === hold || path === '/me/home/snapshot' && hold === '/me/home') await new Promise<void>(resolve => releases.push(resolve));
+    if (path === fail || path === '/me/home/snapshot' && fail === '/me/home') throw Error('Synthetic network failure');
     return value;
   });
-  return { controller, request, releases, count: (path: string) => request.mock.calls.filter(c => c[0] === path).length,
+  return { controller, request, releases, invalidateSnapshots: (n: number) => { invalidations = n; }, count: (path: string) => request.mock.calls.filter(c => c[0] === path || path === '/me/home' && c[0] === '/me/home/snapshot').length,
     time: (time: number) => { serverTime = time; }, invalidate: () => { version++; dirty = true; },
     marker: (value: string | null) => { marker = value; }, fail: (path = '') => { fail = path; }, hold: (path = '') => { hold = path; },
     dirty: () => { dirty = true; }, rename: (value: string) => { displayName = value; }, moveToDraft: () => { profileStatus = 'DRAFT'; } };
@@ -128,7 +131,7 @@ it.each([null, iso(available + 60_000)])('reconciles a previously advertised bou
   // A consumed marker can still be returned by status and must not reload Home.
   f.marker(iso(available)); await tick(); await tick();
   expect(f.count('/me/home')).toBe(2);
-  expect(f.count('/me/home/status')).toBe(5);
+  expect(f.count('/me/home/status')).toBe(4);
   if (marker) {
     f.marker(null); f.time(Date.parse(marker)); await tick(); await tick();
     expect(f.count('/me/home')).toBe(3);
@@ -179,8 +182,8 @@ it.each(['clean', 'name edit', 'dirty', 'version', 'due', 'profile status', 'int
     rerender({ active: true });
     act(() => { result.current.refreshOnReturn(mode === 'uncertain'); }); await settle();
     const reusable = mode === 'clean' || mode === 'name edit';
-    expect(f.count('/me/home/status')).toBe(2);
-    expect(f.count('/me/profile')).toBe(2);
+    expect(f.count('/me/home/status')).toBe(1);
+    expect(f.count('/me/profile')).toBe(1);
     expect(f.count('/me/home')).toBe(reusable ? 1 : 2);
     expect(result.current.model?.home === retained).toBe(reusable);
     expect(result.current.model?.name).toBe(mode === 'name edit' ? 'Actualizado' : 'Synthetic');
@@ -259,4 +262,51 @@ it.each(['hidden', 'replacement', 'profile change'])('guards a delayed cancellat
     expect(result.current.canAutoOpen()).toBe(false);
     visibility('visible'); await settle(); expect(result.current.canAutoOpen()).toBe(true);
   } else expect(result.current.model?.home.profileStatus).toBe('DRAFT');
+});
+
+it.each([1, 2])('bounds reconciliation after %s concurrent invalidations', async n => {
+  const f = fixture();
+  f.invalidateSnapshots(n);
+  const observeHome = vi.fn();
+  const { result } = renderHook(() => useHome(f.controller, true, { observeHome, beginHomeRead: () => undefined }));
+  await settle();
+  expect(f.request.mock.calls.map(([path]) => path)).toEqual(['/me/home/snapshot', '/me/home/snapshot']);
+  expect(result.current.blocked).toBe(n === 2);
+  expect(result.current.canAutoOpen()).toBe(n === 1);
+  if (n === 1) expect(observeHome.mock.calls[0]?.[1].version).toBe(2);
+  else { expect(result.current.model).toBeNull(); expect(observeHome).not.toHaveBeenCalled(); }
+});
+
+it.each(['baseline', 'projected'])('rechecks a %s deadline crossed during projection', async boundary => {
+  const f = fixture(null);
+  const original = f.request.getMockImplementation()!;
+  f.request.mockImplementationOnce(async () => {
+    await new Promise(resolve => setTimeout(resolve, 200));
+    const status = { version: 4, dirty: false, serverTime: iso(available - 10000), nextRefreshAt: boundary === 'baseline' ? iso(available - 9900) : null };
+    f.time(available);
+    return { home: emptyHome(), profile: { id: 'p', userId: 'me', status: 'ACTIVE', displayName: 'First' }, statusBefore: status,
+      nextRefreshAt: boundary === 'projected' ? iso(available - 9900) : null, reconciled: true };
+  }).mockImplementation(original);
+  const observeHome = vi.fn();
+  const { result } = renderHook(() => useHome(f.controller, true, { observeHome, beginHomeRead: () => undefined }));
+  await settle();
+  await act(async () => { await vi.advanceTimersByTimeAsync(200); });
+  expect(result.current.model?.name).toBe('Synthetic');
+  expect(f.request.mock.calls.map(([path]) => path)).toEqual(['/me/home/snapshot', '/me/home/snapshot']);
+  expect(observeHome).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { reconciled: 'true' }, { nextRefreshAt: undefined }, { statusBefore: {} }, { home: {} }, { profile: null },
+  { profile: { id:'p', userId:'other', status:'ACTIVE', displayName:'Synthetic' } },
+  { profile: { id:'other', userId:'me', status:'ACTIVE', displayName:'Synthetic' } },
+  { profile: { id:'p', userId:'me', status:'INACTIVE', displayName:'Synthetic' } },
+])('blocks malformed snapshots without legacy reads', async patch => {
+  const f = fixture();
+  f.request.mockResolvedValueOnce({ reconciled:true, nextRefreshAt:null, statusBefore:{version:1,dirty:false,nextRefreshAt:null,serverTime:iso(available)},
+    home:emptyHome(),profile:{id:'p',userId:'me',status:'ACTIVE',displayName:'Synthetic'}, ...patch });
+  const { result } = renderHook(() => useHome(f.controller));
+  await settle();
+  expect(result.current.model).toBeNull(); expect(result.current.blocked).toBe(true);
+  expect(result.current.error).toBeTruthy(); expect(f.request.mock.calls.map(([path]) => path)).toEqual(['/me/home/snapshot']);
 });

@@ -1,3 +1,4 @@
+import { bootstrapSample } from '../test/startupSamples';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiClient, ApiError } from '../auth/api';
 import { SessionController } from '../auth/session';
@@ -278,8 +279,7 @@ it.each(['logout','account replacement','tab transfer'])('rejects history metada
   vi.spyOn(lease,'getSnapshot').mockReturnValue('active');
   vi.spyOn(lease,'assert').mockImplementation(() => {});
   const fetcher = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json({id:'me',status:'ACTIVE'}))
-    .mockResolvedValueOnce(Response.json({id:'p',userId:'me',status:'ACTIVE'}));
+    .mockResolvedValueOnce(Response.json(bootstrapSample({id:'me',status:'ACTIVE'}, {id:'p',userId:'me',status:'ACTIVE'})));
   const controller = new SessionController(auth,new ApiClient(fetcher).withOwnership(lease),false,lease);
   const unsubscribe = controller.subscribe(() => {});
   observer(user);

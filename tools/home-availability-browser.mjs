@@ -34,12 +34,12 @@ try {
     if (activity) await p.evaluate("document.querySelector('[aria-label=\"Ver Actividad\"]').click()");
     // First real interval remains status-only while server time is before availability.
     await delay(5300);
-    const fullBefore = await p.evaluate("homeAvailability.requests.filter(r=>r.path==='/me/home').length");
+    const fullBefore = await p.evaluate("homeAvailability.requests.filter(r=>r.path==='/me/home/snapshot').length");
     if (fullBefore !== 1) throw Error('Unexpected pre-boundary full refresh');
     await p.evaluate('homeAvailability.advance()');
     await wait(p, activity ? "!!document.querySelector('.visual-activity')" : "document.querySelector('[aria-label=\"Ver Actividad\"]').textContent.includes('1 requieren')");
     const requests = await p.evaluate("homeAvailability.requests.filter(r=>r.path.startsWith('/me/home'))");
-    if (requests.filter(r => r.path === '/me/home').length !== 2) throw Error('Missing or redundant full read');
+    if (requests.filter(r => r.path === '/me/home/snapshot').length !== 2) throw Error('Missing or redundant full read');
     // Real tab background and foreground, with no remount.
     const other = await page(); await other.call('Page.bringToFront');
     await wait(p, "document.visibilityState==='hidden'");
