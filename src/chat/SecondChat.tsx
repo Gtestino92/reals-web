@@ -60,7 +60,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     const clock = window.setInterval(() => tick(v => v+1),500);
     const resume = () => { session.invalidateForeground(); if (document.visibilityState === 'visible') void session.resume(); };
     window.addEventListener('online',session.online); window.addEventListener('offline',session.offline);
-    if (!navigator.onLine) session.offline();
+    if (navigator.onLine === false) session.offline();
     document.addEventListener('visibilitychange',resume);
     return () => { cancelled = true; clearInterval(timer); clearInterval(clock); window.removeEventListener('online',session.online); window.removeEventListener('offline',session.offline); document.removeEventListener('visibilitychange',resume); queueMicrotask(() => { if (lease.current === epoch) session.dispose(); }); };
   },[session]);

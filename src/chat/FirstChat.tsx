@@ -69,7 +69,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     const tick = window.setInterval(() => { setNow(Date.now()); if (document.visibilityState === 'visible') void session.checkExitTimeout(); },1000);
     const resume = () => { if (document.visibilityState === 'visible') void session.resume(); else session.invalidateForeground(); };
     window.addEventListener('pagehide', session.concealContacts); document.addEventListener('visibilitychange',resume); window.addEventListener('online',session.online); window.addEventListener('offline',session.offline);
-    if (!navigator.onLine) session.offline();
+    if (navigator.onLine === false) session.offline();
     return () => { live = false; owner?.removeEventListener('abort', retire); session.dispose(); clearInterval(timer); clearInterval(tick); window.removeEventListener('pagehide', session.concealContacts); document.removeEventListener('visibilitychange',resume); window.removeEventListener('online',session.online); window.removeEventListener('offline',session.offline); };
   }, [session, controller]);
   useLayoutEffect(() => { if (!starting && !preparing) heading.current?.focus(); }, [starting, preparing]);
