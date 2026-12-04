@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { mergeMessages, parseChat, parseMessage, plainText, policy, reactable, reactionCursor } from './contracts';
+import { chatMessageText, mergeMessages, parseChat, parseMessage, plainText, policy, reactable, reactionCursor } from './contracts';
 import { chatFixture, messageFixture } from './fixtures';
 const message = (id: string, sender: string) => parseMessage(messageFixture(id,sender),'c',['me','them']);
 it('orders by authoritative timestamp then id, never arrival order',()=>{expect(mergeMessages([message('2','me')],[message('1','them'),message('2','me')]).map(m=>m.id)).toEqual(['1','2']);});
@@ -66,3 +66,9 @@ it('retains known immutable quote metadata through partial polls without copying
   expect(mergeMessages([first],[{...partial,replyTo:{...partial.replyTo,targetId:'different'}}])[0]?.replyTo?.senderId).toBeNull();
 });
 it('local expiry remains advisory without a terminal transition',()=>{const c=parseChat(chatFixture(),'m','c','them');expect(policy(c,[],Infinity)).toMatchObject({ordinary:false,decide:false,safety:true,expired:true});expect(c.status).toBe('ACTIVE');});
+
+it('allows angle brackets specifically in chat text', () => {
+  expect(chatMessageText('<hola>')).toBe(true);
+  expect(plainText('<hola>')).toBe(false);
+  for (const invalid of [' ', 'a\tb', 'a'.repeat(1001)]) expect(chatMessageText(invalid)).toBe(false);
+});

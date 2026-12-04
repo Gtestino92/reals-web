@@ -41,6 +41,103 @@ function harness(kind: 'first' | 'second') {
   return { ...h, fetcher, session, rows, ids: () => session.getSnapshot().messages.map(m => m.id) };
 }
 describe.each(['first','second'] as const)('%s chat participant media', kind => {
+  const renewed = {chatId:'c', messageId:'3', url:'https://media.example.test/new'};
+  it('shares one targeted request, preserves message metadata and cools down', async () => {
+    const h = harness(kind);
+    await h.session.refresh(true);
+    const before = h.session.getSnapshot().messages;
+    const pending = deferred<Response>();
+    h.fetcher.mockReturnValueOnce(pending.promise);
+    const requests = [h.session.renewAudio('3'), h.session.renewAudio('3')];
+    expect(h.fetcher).toHaveBeenCalledTimes(2);
+    expect(String(h.fetcher.mock.lastCall?.[0])).toMatch(/\/chats\/c\/messages\/3\/audio-url$/);
+    pending.resolve(history(renewed));
+    expect(await Promise.all(requests)).toEqual([renewed.url, renewed.url]);
+    const after = h.session.getSnapshot().messages;
+    expect(after[0]).toBe(before[0]);
+    expect(after[1]).toBe(before[1]);
+    expect(after[2]).toEqual({...before[2], audio:{...before[2]?.audio, url:renewed.url}});
+    expect(await h.session.renewAudio('3')).toBeNull();
+    expect(h.fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it('skips offline requests and bounds starts across messages in a rolling minute', async () => {
+    const h = harness(kind);
+    await h.session.refresh(true);
+    const now = Date.now();
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    try {
+      expect(await h.session.renewAudio('3')).toBeNull();
+      expect(h.fetcher).toHaveBeenCalledTimes(1);
+      online.mockReturnValue(true);
+      for (let i = 0; i < 6; i++) {
+        clock.mockReturnValue(now + i * 5000);
+        h.fetcher.mockResolvedValueOnce(history(renewed));
+        expect(await h.session.renewAudio('3')).toBe(renewed.url);
+      }
+      expect(await h.session.renewAudio('2')).toBeNull();
+      expect(h.fetcher).toHaveBeenCalledTimes(7);
+      clock.mockReturnValue(now + 60_000);
+      h.fetcher.mockResolvedValueOnce(history({...renewed, messageId:'2'}, 'RESTRICTED'));
+      expect(await h.session.renewAudio('2')).toBe(renewed.url);
+      expect(h.ids()).toEqual(['1','2']);
+    } finally { online.mockRestore(); clock.mockRestore(); }
+  });
+
+  it('applies Retry-After across messages and resumes after the deadline', async () => {
+    const h = harness(kind);
+    await h.session.refresh(true);
+    const now = Date.now();
+    const time = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      h.fetcher.mockResolvedValueOnce(Response.json({code:'RATE_LIMIT_EXCEEDED'}, {status:429, headers:{'Retry-After':'15'}}));
+      expect(await h.session.renewAudio('2')).toBeNull();
+      time.mockReturnValue(now + 14_999);
+      expect(await h.session.renewAudio('3')).toBeNull();
+      expect(h.fetcher).toHaveBeenCalledTimes(2);
+      time.mockReturnValue(now + 15_000);
+      h.fetcher.mockResolvedValueOnce(history(renewed));
+      expect(await h.session.renewAudio('3')).toBe(renewed.url);
+    } finally { time.mockRestore(); }
+  });
+
+  it('discards targeted headers and bodies after foreground invalidation', async () => {
+    const h = harness(kind);
+    await h.session.refresh(true);
+    const before = h.session.getSnapshot().messages;
+    const pending = deferred<Response>();
+    h.fetcher.mockReturnValueOnce(pending.promise);
+    const renewal = h.session.renewAudio('2');
+    h.session.invalidateForeground();
+    pending.resolve(history({...renewed, messageId:'2'}, 'RESTRICTED'));
+    expect(await renewal).toBeNull();
+    expect(h.session.getSnapshot().messages).toBe(before);
+    expect(h.session.getSnapshot().audioAccess).toBe('ALLOWED');
+  });
+
+  it.each([{...renewed, chatId:'other'}, {...renewed, messageId:'2'}, {...renewed, url:'file:///private'}])(
+    'discards invalid targeted payload %j', async body => {
+      const h = harness(kind);
+      await h.session.refresh(true);
+      const before = h.session.getSnapshot().messages;
+      h.fetcher.mockResolvedValueOnce(history(body));
+      expect(await h.session.renewAudio('3')).toBeNull();
+      expect(h.session.getSnapshot().messages).toBe(before);
+    });
+
+  it('rejects a late targeted grant after a concurrent history withdrawal', async () => {
+    const h = harness(kind);
+    await h.session.refresh(true);
+    const pending = deferred<Response>();
+    h.fetcher.mockReturnValueOnce(pending.promise).mockResolvedValueOnce(history([], 'RESTRICTED'));
+    const renewal = h.session.renewAudio('3');
+    await h.session.refresh(true);
+    pending.resolve(history(renewed));
+    expect(await renewal).toBeNull();
+    expect(h.ids()).toEqual(['1','2']);
+  });
+
   it('retains an omitted authorized row, retires it on restriction, and rejects contradictory history and HEART rows', async () => {
     const h = harness(kind);
     await h.session.refresh(true);

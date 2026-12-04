@@ -2321,3 +2321,10 @@ Physical keyboards on mobile, device screen readers and visual comparison on a p
 |---|---|
 | Exit panel, focus and navigation | COMPLETE for the synthetic requester/responder, history, safety, menu and terminal transitions tested. See [browser captures](evidence/first-chat-exit) and the [lifecycle review](first-chat-review.md#mutual-exit-and-terminal-return). |
 | Native audio, assistive technology and Back | PLATFORM-LIMITED. Web uses browser recording, media controls and document navigation. Physical mobile microphone, screen reader and keyboard behavior remain unverified. |
+
+### First and Second Chat playback recovery and literal text
+
+| Behavior | Android reference | Web implementation and evidence |
+| --- | --- | --- |
+| One recovery attempt for a failed remote audio | ChatAudioSession.kt, ChatAudioPlaybackController.kt, RealsRootViewModel.refreshFirstChatAudioUrl / refreshSecondChatAudioUrl | COMPLETE in simulated playback and session tests. MessageAudio initiates recovery. ParticipantHistory renews the individual URL using the backend endpoint. Both sessions discard obsolete results and honor counterpart withdrawal. See MessageAudio.test.tsx and postBlockMedia.security.test.ts. Physical-device playback remains unverified. |
+| Literal message text | ChatScreen.kt and ChatChrome.kt composer, quote and message rows | COMPLETE for the tested Web text paths. Both composers and sessions use chatMessageText. FirstChat.test.tsx, SecondChat.test.tsx, ReplyQuote.test.tsx and contracts.test.ts cover literal text, quotes, focus and validation. |

@@ -1,4 +1,5 @@
-import { ApiError, type CounterpartAudioAccess } from '../auth/api';
+import { browserUrl } from '../shared/browserUrl';
+import { ApiError, object, type CounterpartAudioAccess } from '../auth/api';
 import type { SessionController } from '../auth/session';
 import { mergeMessages, reactable, reactionCursor, type Message } from './contracts';
 
@@ -44,6 +45,45 @@ export class ParticipantHistory {
       throw error;
     }
   }
+  private renewals = new Map<string, Promise<string | null>>();
+  private starts: { id: string; time: number }[] = [];
+  private retryAt = 0;
+
+  async renew(controller: Pick<SessionController, 'request'>, chatId: string, id: string, signal: AbortSignal,
+    ownsChat: () => boolean, observe: (access: CounterpartAudioAccess) => void, publish: (rows: Message[]) => void) {
+    const pending = this.renewals;
+    const current = () => pending === this.renewals && ownsChat();
+    if (!current() || !this.rows.some(row => row.id === id && row.audio)) return null;
+    const existing = pending.get(id);
+    if (existing) return existing;
+    const now = Date.now();
+    this.starts = this.starts.filter(start => now - start.time < 60_000);
+    if (navigator.onLine === false || now < this.retryAt || this.starts.length >= 6 || pending.size >= 2 ||
+      this.starts.some(start => start.id === id && now - start.time < 5_000)) return null;
+    this.starts.push({ id, time: now });
+    const path = `/chats/${encodeURIComponent(chatId)}/messages/${encodeURIComponent(id)}/audio-url`;
+    const task = this.page(controller, path, signal, current, access => {
+      // A single signed URL can withdraw access, but cannot reauthorize other rows.
+      if (access !== 'ALLOWED') observe(access);
+    }).then(raw => {
+      if (!current() || !object(raw) || raw.chatId !== chatId || raw.messageId !== id) return null;
+      const url = browserUrl(raw.url);
+      const row = this.rows.find(message => message.id === id);
+      if (!url || !row?.audio || (this.counterpartAudio(row) && this.access !== 'ALLOWED')) return null;
+      const updated = { ...row, audio: { ...row.audio, url } };
+      this.rows = this.rows.map(message => message === row ? updated : message);
+      publish(this.visible());
+      return url;
+    }).catch((error: unknown) => {
+      if (current() && error instanceof ApiError && error.status === 429) {
+        this.retryAt = Math.max(this.retryAt, Date.now() + (error.retryAfterSeconds ?? 60) * 1000);
+      }
+      return null;
+    }).finally(() => pending.delete(id));
+    pending.set(id, task);
+    return task;
+  }
+
   merge(incoming: Message[]) {
     this.rows = mergeMessages(this.rows, this.scrub(incoming));
     return this.visible();
@@ -64,5 +104,5 @@ export class ParticipantHistory {
     return reactions ? reactionCursor(this.rows) : this.rows.at(-1)?.id;
   }
   get eligible() { return reactable(this.rows, this.me); }
-  clear() { this.rows = []; }
+  clear() { this.rows = []; this.renewals = new Map(); }
 }

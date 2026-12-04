@@ -14,11 +14,11 @@ it('tracks the visual viewport with the loaded second-chat composer and retains 
  try {
    const input=await screen.findByRole('textbox',{name:'Mensaje'});
    fireEvent.click(screen.getByRole('button',{name:'Responder mensaje de María'}));
-   fireEvent.change(input,{target:{value:'Te respondo'}});
+   fireEvent.change(input,{target:{value:'<Te respondo>'}});
    viewport.height=310; viewport.offsetTop=50;
    viewport.dispatchEvent(new Event('resize'));
    await waitFor(() => expect(screen.getByRole('region',{name:'Segundo chat'}).style.getPropertyValue('--chat-viewport-top')).toBe('50px'));
-   expect(input).toHaveFocus(); expect(input).toHaveValue('Te respondo');
+   expect(input).toHaveFocus(); expect(input).toHaveValue('<Te respondo>');
    expect(screen.getByRole('button',{name:'Quitar respuesta'})).toBeEnabled();
    expect(screen.getByRole('button',{name:'Enviar mensaje'})).toBeEnabled();
  } finally { view.unmount(); vi.unstubAllGlobals(); }
@@ -44,15 +44,18 @@ it('shows invalid text feedback and preserves the focused draft when tapping dis
   render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
   const input = await screen.findByRole('textbox', {name:'Mensaje'});
   input.focus();
-  fireEvent.change(input, {target:{value:'<texto>'}});
+  fireEvent.change(input, {target:{value:'texto\t'}});
   expect(screen.getByText(/Usá texto sin/)).toBeVisible();
   const send = screen.getByRole('button', {name:'Enviar mensaje'});
   expect(send).toBeDisabled();
   expect(fireEvent.mouseDown(send.parentElement!)).toBe(false);
   expect(input).toHaveFocus();
-  fireEvent.change(input, {target:{value:'Texto válido'}});
+  fireEvent.change(input, {target:{value:'<b>hola</b>'}});
   expect(screen.queryByText(/Usá texto sin/)).toBeNull();
   expect(send).toBeEnabled();
+  fireEvent.click(send);
+  const message = await screen.findByText('<b>hola</b>', {selector:'p'});
+  expect(message.childElementCount).toBe(0);
 });
 
 function delay() {

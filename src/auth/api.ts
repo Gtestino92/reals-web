@@ -41,7 +41,7 @@ export class ApiClient {
     this.ownership?.assert();
     if (this.ownership) signal = AbortSignal.any([signal, this.ownership.signal]);
     const route = path.split('?', 1)[0];
-    const history = method === 'GET' && /^\/chats\/[^/]+\/messages$/.test(route ?? '');
+    const history = method === 'GET' && /^\/chats\/[^/]+\/messages(?:\/[^/]+\/audio-url)?$/.test(route ?? '');
     const sharedContacts = route === '/me/shared-contacts' || route?.startsWith('/me/shared-contacts/');
     const administrative = route === '/admin' || route === '/admin-auth' || path.startsWith('/admin/') || path.startsWith('/admin-auth/');
     const privateRead = method === 'GET' && (history ||
