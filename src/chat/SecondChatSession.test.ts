@@ -268,3 +268,43 @@ it('returns once on foreground expiry after text acknowledgement while history i
    expect(h.session.getSnapshot()).toBe(retired);
  } finally {clock.mockRestore();}
 });
+it.each(['absolute','attendance','inactivity','retention'] as const)('accounts for a slow participant check at the %s deadline',async boundary=>{
+ const h=harness(), base=h.request.getMockImplementation()!;
+ const receipt=Date.now(), clock=vi.spyOn(Date,'now').mockReturnValue(receipt);
+ const cutoff=new Date(Date.parse(h.status.serverTime)+10*60_000).toISOString();
+ if(boundary==='attendance') Object.assign(h.status,{myAttendanceStatus:'PENDING',canJoin:true,entryClosesAt:cutoff});
+ if(boundary==='absolute') h.status.absoluteExpiresAt=cutoff;
+ if(boundary==='inactivity') h.status.inactivityClosesAt=cutoff;
+ if(boundary==='retention') Object.assign(h.status,{chatStatus:'FINISHED',readOnlyUntil:cutoff});
+ let release!:()=>void;
+ const held=new Promise<void>(resolve=>{release=resolve;});
+ h.request.mockImplementation(async(...args)=>{
+   if(args[0]==='/matches/m')await held;
+   return base(...args);
+ });
+ try {
+   const entry=h.session.openFromUserAction(new SecondChatEntryIntent(h.controller,'connection','m'));
+   await new Promise(resolve=>setTimeout(resolve,0));
+   expect(h.session.getSnapshot().status).toBeNull();
+   clock.mockReturnValue(receipt+10*60_000);
+   release();await entry;
+   expect(h.session.getSnapshot().receivedAt).toBe(receipt);
+   expect(h.session.now).toBe(Date.parse(cutoff));
+   expect(h.session.canSendText).toBe(false);
+   expect(writes(h)).toHaveLength(0);
+   if(boundary!=='inactivity')expect(h.request.mock.calls.some(([url])=>url.includes('/messages?'))).toBe(false);
+ } finally {release();clock.mockRestore();}
+});
+it('carries delivery uncertainty to Home when access is withdrawn during send reconciliation',async()=>{
+ const h=harness(), base=h.request.getMockImplementation()!;
+ await h.session.refresh();
+ h.request.mockImplementation(async(...args)=>{
+   if(args[2]==='POST')throw new ApiError('network');
+   if(args[0].endsWith('/status'))throw new ApiError('backend',403);
+   return base(...args);
+ });
+ await h.session.send('Hola',null);
+ expect(h.session.getSnapshot().returnHome).toContain('No pudimos confirmar la entrega del mensaje');
+ expect(h.session.getSnapshot().messages).toEqual([]);
+ expect(writes(h)).toHaveLength(1);
+});

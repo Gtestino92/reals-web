@@ -43,6 +43,15 @@ class ReadFailure extends Error {
 }
 const diagnostic = (error: unknown): ReadDiagnostic => error instanceof ReadFailure ? error.diagnostic : new ReadFailure('action',error).diagnostic;
 const terminal = (status: SecondStatus | null) => !!status && ['FINISHED','ABANDONED','EXPIRED','CANCELLED','CLOSED'].includes(status.chatStatus ?? '');
+function matchesLifecycle(chat: Record<string, unknown>, status: SecondStatus) {
+  const sameTime = (value: unknown, expected: string | null) => expected === null
+    ? value == null
+    : typeof value === 'string' && Date.parse(value) === Date.parse(expected);
+  return chat.id === status.chatId && chat.status === status.chatStatus &&
+    sameTime(chat.timeoutAt,status.absoluteExpiresAt) && sameTime(chat.expiresAt,status.absoluteExpiresAt) &&
+    sameTime(chat.endedAt,status.endedAt) && sameTime(chat.readOnlyUntil,status.readOnlyUntil) &&
+    (terminal(status) || (chat.endedAt == null && chat.readOnlyUntil == null));
+}
 const audioConflictCodes = new Set(['CHAT_AUDIO_FEATURE_DISABLED','CHAT_AUDIO_GUIDANCE_REQUIRED','CHAT_AUDIO_GUIDANCE_NOT_AVAILABLE','CHAT_AUDIO_LIMIT_REACHED','CHAT_AUDIO_WAITING_FOR_BOTH','CHAT_AUDIO_NOT_AVAILABLE_YET','CHAT_NOT_AVAILABLE','SECOND_CHAT_EXPIRED','SECOND_CHAT_ALREADY_RESOLVED','SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED','SECOND_CHAT_JOIN_REQUIRED','CHAT_MUTUAL_CANCELLATION_PENDING']);
 /** Owns one connection and one authenticated lifetime. Only a confirmed text send may yield its complementary history read. */
 export class SecondChatSession {
@@ -116,8 +125,12 @@ export class SecondChatSession {
   get canReturnHome() { return !this.state.busy && !this.attendanceUncertain && (this.state.status ? this.rules.canReturn : !!this.state.diagnostic && [403,404].includes(this.state.diagnostic.httpStatus)); }
   private current(g: number, signal: AbortSignal) { return this.identityCurrent() && !this.retired && g === this.generation && !signal.aborted && !this.lifetime.signal.aborted; }
   private request(path: string, signal: AbortSignal, method = 'GET', body?: unknown) { return this.controller.request(path,signal,method,body); }
+  private async readStatus(signal: AbortSignal) {
+    const raw = await this.request(`/connections/${this.connectionId}/second-chat/status`,signal);
+    return { raw, receivedAt: Date.now() };
+  }
   private installStatus(status: SecondStatus, receivedAt: number, partnerId: string) {
-    const readable = secondPolicy(status, Date.parse(status.serverTime)).readable;
+    const readable = secondPolicy(status, Date.parse(status.serverTime) + Math.max(0, Date.now() - receivedAt)).readable;
     const replaced = this.state.status?.chatId !== status.chatId;
     if (!readable || replaced) this.history.clear();
     this.install({ status, receivedAt, partnerId, ...(!readable || replaced ? { messages: [], historyReady: false, historyLimited: false, blocked: true } : {}) });
@@ -128,7 +141,7 @@ export class SecondChatSession {
     try {
       let partnerId = this.state.partnerId;
       const matchRead = partnerId ? null : this.request(`/matches/${this.matchId}`,signal);
-      const statusRead = joinedStatus ? null : this.request(`/connections/${this.connectionId}/second-chat/status`,signal);
+      const statusRead = joinedStatus ? null : this.readStatus(signal);
       // Both endpoints authorize their own resource. Parse status only after verifying the match participants.
       statusRead?.catch(() => {}); // Match validation can finish after a status failure.
       if (matchRead) {
@@ -139,22 +152,38 @@ export class SecondChatSession {
         if (partnerId === this.me) throw new ApiError('invalid');
       }
       stage = 'status';
-      const status = joinedStatus ?? parseSecondStatus(await statusRead,this.connectionId,[this.me,partnerId]);
-      const receivedAt = joinedStatus ? this.state.receivedAt : Date.now();
+      const sample = await statusRead;
       if (!this.current(g,signal)) return;
-      // Install lifecycle immediately: slow message reads cannot extend write/retention windows.
-      this.attendanceUncertain = false;
-      if (!(joinedStatus ? this.rules.readable : this.installStatus(status, receivedAt, partnerId))) {
-        const unconfirmed = terminal(status) && this.state.outgoing;
-        this.install({ blocked: false, ...(unconfirmed ? { notice: 'El segundo chat terminó. No pudimos confirmar la entrega del mensaje.', error: '' } : {}) });
-        return;
-      }
+      let status = joinedStatus ?? parseSecondStatus(sample?.raw,this.connectionId,[this.me,partnerId]);
+      const installReadStatus = (snapshot: SecondStatus, receivedAt: number) => {
+        this.attendanceUncertain = false;
+        const readable = this.installStatus(snapshot,receivedAt,partnerId);
+        if (!readable) {
+          const unconfirmed = terminal(snapshot) && this.state.outgoing;
+          this.install({ blocked: false, ...(unconfirmed ? { notice: 'El segundo chat terminó. No pudimos confirmar la entrega del mensaje.', error: '' } : {}) });
+        }
+        return readable;
+      };
+      if (!installReadStatus(status,sample?.receivedAt ?? this.state.receivedAt)) return;
       stage = 'chat';
       const sameChat = sent && sent.chatId === status.chatId && this.state.historyReady && !terminal(status);
       if (!sameChat) {
         const raw = await this.request(`/chats/${status.chatId}`,signal);
         if (!object(raw) || raw.id !== status.chatId || raw.matchId !== this.matchId || raw.connectionId !== this.connectionId || raw.chatType !== 'SECOND_CHAT') throw new ApiError('invalid');
         if (!this.current(g,signal)) return;
+        if (!matchesLifecycle(raw,status)) {
+          this.install({ blocked: true, textReady: false, historyReady: false });
+          stage = 'status';
+          const updated = await this.readStatus(signal);
+          if (!this.current(g,signal)) return;
+          status = parseSecondStatus(updated.raw,this.connectionId,[this.me,partnerId]);
+          const compatible = matchesLifecycle(raw,status);
+          if (status.chatId !== raw.id || (!compatible && !terminal(status))) throw new ApiError('invalid');
+          // A later terminal result can withdraw access immediately. Readable history
+          // still requires agreement with the identity and lifecycle of this detail.
+          if (!installReadStatus(status,updated.receivedAt)) return;
+          if (!compatible) throw new ApiError('invalid');
+        }
       }
       stage = 'messages';
       const terminalAudio = terminal(status) && !!(this.state.outgoing?.file || this.state.confirmed?.file);
@@ -320,7 +349,7 @@ export class SecondChatSession {
   }
   private returnToHome(message: string) {
     this.history.clear();
-    this.install({ pendingReaction: null, returnHome: message, busy: false, blocked: true, messages: [], historyReady: false, entryPending: false, pendingAction: null, outgoing: null, confirmed: null });
+    this.install({ pendingReaction: null, returnHome: this.state.outgoing ? message + ' No pudimos confirmar la entrega del mensaje.' : message, busy: false, blocked: true, messages: [], historyReady: false, entryPending: false, pendingAction: null, outgoing: null, confirmed: null });
     this.retired = true; this.read?.abort();
   }
   checkAbsoluteExpiry = () => {

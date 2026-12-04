@@ -2349,3 +2349,14 @@ npm run typecheck
 npm run check:architecture
 git diff --check
 ```
+
+Second Chat entry follow-up. Web now timestamps status on receipt, as Android does in SecondChatCoordinator.receivedNow. Match verification still precedes publication. Chat detail that contradicts status triggers one fresh status read. Access to retained history requires compatible participant, chat and lifecycle evidence. Forced access withdrawal carries unresolved delivery feedback to Home. Focused regressions advance the clock ten minutes while match verification is pending, cover closure after JOIN and check the five-request normal path.
+
+```sh
+npm run test:focused -- src/chat/SecondChatSession.test.ts src/chat/SecondChat.contract.test.tsx src/chat/SecondChatSession.terminalAudio.test.ts src/chat/SecondChatSession.media.test.ts
+npm run test:focused -- src/home/Home.test.tsx -t 'joins Second Chat directly'
+npm run typecheck
+git diff --check
+```
+
+The four Second Chat suites passed 82 tests. Both selected Home entry tests passed. Typecheck and diff checks passed.

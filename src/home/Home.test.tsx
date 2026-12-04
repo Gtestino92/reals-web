@@ -949,7 +949,7 @@ it.each(['priority','activity'])('joins Second Chat directly from %s once, prese
  const base=fetcher.getMockImplementation()!;
  fetcher.mockImplementation((path,options)=>{
   if(String(path).endsWith('/second-chat/join')) { Object.assign(statusResponse,{myAttendanceStatus:'LATE',myJoinedAt:new Date(now).toISOString(),canJoin:false,chatId:'c',chatStatus:'ACTIVE',partnerAttendanceStatus:'PENDING'}); return Promise.resolve(json(statusResponse)); }
-  if(path==='/api/chats/c')return Promise.resolve(json(secondChatResponse()));
+  if(path==='/api/chats/c')return Promise.resolve(json({...secondChatResponse(),timeoutAt:second.expiresAt,expiresAt:second.expiresAt}));
   if(String(path).startsWith('/api/chats/c/messages?'))return Promise.resolve(json([]));
   return path==='/api/matches/m'?Promise.resolve(json({id:'m',userAId:'u',userBId:'them'})):path==='/api/connections/connection/second-chat/status'?Promise.resolve(json(statusResponse)):base(path,options);
  });

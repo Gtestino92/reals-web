@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '../auth/api';
 import { SecondChat } from './SecondChat';
@@ -86,4 +86,67 @@ it('shows a connection error and enables retry after a 503 without disclosing pr
   const alert=await screen.findByRole('alert');expect(alert).toHaveTextContent('No pudimos actualizar el chat. Revisá tu conexión y reintentá.');
   expect(alert).not.toHaveTextContent(/SECRET_CODE|private message|token|URL/);
   expect(screen.getByRole('button',{name:'Reintentar conexión'})).toBeEnabled();
+});
+it.each(['retained','unavailable','conflicting','ended-active'] as const)('reconciles %s closure observed between JOIN and history',async outcome=>{
+ const h=secondHarness(), base=h.request.getMockImplementation()!;
+ Object.assign(h.status,{chatId:null,chatStatus:'AVAILABLE',canJoin:true,myAttendanceStatus:'PENDING'});
+ const session=new SecondChatSession(h.controller,'connection','m','me');
+ const message=messageFixture('7','them');
+ h.messages.push(message);
+ let detailSeen=false, release!:()=>void;
+ const held=new Promise<void>(resolve=>{release=resolve;});
+ h.request.mockImplementation(async(...args)=>{
+   if(args[0]==='/chats/c'){
+     detailSeen=true;
+     const closed={...h.status,chatStatus:'FINISHED' as const,endedAt:h.status.serverTime,
+       readOnlyUntil:outcome==='retained'?h.status.absoluteExpiresAt:null};
+     if(outcome==='ended-active')return {...secondChatResponse(closed),status:'ACTIVE'};
+     if(outcome!=='conflicting')Object.assign(h.status,closed);
+     return secondChatResponse(closed);
+   }
+   if(detailSeen && args[0].endsWith('/status'))await held;
+   return base(...args);
+ });
+ const entry=session.openFromUserAction(new SecondChatEntryIntent(h.controller,'connection','m'));
+ await vi.waitFor(()=>expect(detailSeen).toBe(true));
+ expect(session.canSendText).toBe(false);
+ expect(session.getSnapshot().historyReady).toBe(false);
+ expect(h.request.mock.calls.some(([url])=>url.includes('/messages?'))).toBe(false);
+ release();await entry;
+ expect(joins(h)).toHaveLength(1);
+ expect(h.request.mock.calls.filter(([url])=>url.endsWith('/status'))).toHaveLength(2);
+ expect(session.canSendText).toBe(false);
+ expect(session.getSnapshot().status?.myAttendanceStatus).toBe('LATE');
+ if(outcome==='retained'){
+   expect(session.getSnapshot()).toMatchObject({blocked:false,status:{chatStatus:'FINISHED'},messages:[message]});
+ }else{
+   expect(session.getSnapshot()).toMatchObject({historyReady:false,blocked:outcome!=='unavailable',messages:[]});
+   expect(h.request.mock.calls.some(([url])=>url.includes('/messages?'))).toBe(false);
+ }
+});
+it('keeps terminal-unavailable delivery until the user explicitly leaves with uncertainty feedback',async()=>{
+ const h=secondHarness(), base=h.request.getMockImplementation()!, home=vi.fn();
+ const session=new SecondChatSession(h.controller,'connection','m','me');
+ await session.refresh();
+ h.request.mockImplementation(async(...args)=>{
+   if(args[2]==='POST'){
+     Object.assign(h.status,{chatStatus:'CLOSED',endedAt:h.status.serverTime,readOnlyUntil:null});
+     throw new ApiError('network');
+   }
+   return base(...args);
+ });
+ await session.send('Hola',null);
+ const outgoing=session.getSnapshot().outgoing;
+ expect(outgoing?.phase).toBe('uncertain');
+ render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={home} restoredSession={session}/>);
+ const leave=await screen.findByRole('button',{name:'Volver a Inicio'});
+ const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+ try {
+   fireEvent.click(leave);
+   expect(confirm).toHaveBeenCalledWith(expect.stringContaining('No pudimos confirmar la entrega'));
+   expect(home).not.toHaveBeenCalled();
+   expect(session.getSnapshot().outgoing).toBe(outgoing);
+   fireEvent.click(leave);
+   expect(home).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('No pudimos confirmar la entrega'));
+ } finally {confirm.mockRestore();}
 });

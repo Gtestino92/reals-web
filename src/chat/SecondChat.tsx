@@ -85,14 +85,18 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   const writable = p.writable && !state.blocked, ordinary = writable && !state.busy && !state.outgoing && !audioDirty;
   const textEnabled = session.canSendText && session.replyAvailable(reply) && !audioDirty;
   const canHome = session.canReturnHome;
-  const home = () => { if (!session.canReturnHome) return; if ((draft || audioDirty || state.outgoing) && !window.confirm('Hay un borrador o envío pendiente. ¿Querés salir y descartarlo?')) return; onHome(); };
+  const terminalDelivery = presentation === 'terminal-unavailable' && !!state.outgoing;
+  const confirmLeave = () => session.canReturnHome && (!(draft || audioDirty || state.outgoing) ||
+    window.confirm(terminalDelivery ? 'No pudimos confirmar la entrega del mensaje. ¿Querés salir y descartar el envío pendiente?' : 'Hay un borrador o envío pendiente. ¿Querés salir y descartarlo?'));
+  const leave = () => terminalDelivery ? onHome('Este segundo chat ya no está disponible. No pudimos confirmar la entrega del mensaje.') : onHome();
+  const home = () => { if (confirmLeave()) leave(); };
   useEffect(() => {
     const unload = (e: BeforeUnloadEvent) => { if (!session.canReturnHome || draft || audioDirty || state.outgoing || state.busy) e.preventDefault(); };
     window.addEventListener('beforeunload',unload);
     return () => { window.removeEventListener('beforeunload',unload); };
   });
   const exitPolicy = useRef<{ canLeave: () => boolean; leave: () => void }>({ canLeave: () => false, leave: () => {} });
-  exitPolicy.current = { canLeave: () => session.canReturnHome && (!(draft || audioDirty || state.outgoing) || window.confirm('Hay un borrador o env\u00edo pendiente. \u00bfQuer\u00e9s salir y descartarlo?')), leave: () => onHome() };
+  exitPolicy.current = { canLeave: confirmLeave, leave };
   const register = navigation?.registerSecondChat;
   useLayoutEffect(() => register?.({ canLeave: () => exitPolicy.current.canLeave(), leave: () => exitPolicy.current.leave() }),[register]);
   const returned = useRef(false);
