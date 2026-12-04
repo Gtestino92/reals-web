@@ -359,13 +359,17 @@ export class SecondChatSession {
     if (this.expiryPending && !this.state.outgoing && (!this.state.busy || acknowledgedText)) this.returnToHome('El segundo chat venci\u00f3.');
   };
   private safetyOpening = 0;
+  private safetyRead: AbortController | null = null;
   cancelSafetyVerification() {
     if (this.state.pendingAction !== 'prepare-safety') return;
     this.safetyOpening++;
-    this.read?.abort();
-    this.read = null;
-    this.readTask = null;
-    this.generation++;
+    if (this.safetyRead && this.read === this.safetyRead) {
+      this.read.abort();
+      this.read = null;
+      this.readTask = null;
+      this.generation++;
+    }
+    this.safetyRead = null;
     this.entering = false;
     this.install({ busy: false, pendingAction: null });
   }
@@ -374,8 +378,10 @@ export class SecondChatSession {
     const opening = ++this.safetyOpening;
     // Reconciliation only: a safety request never retries or replaces the retained UUID.
     this.entering = true; this.install({ busy: true, pendingAction: 'prepare-safety' }); this.read?.abort(); this.read = null;
-    try { await this.refresh(true); }
-    finally { if (opening === this.safetyOpening) { this.entering = false; if (!this.retired) this.install({ busy: false, pendingAction: null }); } }
+    const verification = this.refresh(true);
+    this.safetyRead = this.read;
+    try { await verification; }
+    finally { if (opening === this.safetyOpening) { this.safetyRead = null; this.entering = false; if (!this.retired) this.install({ busy: false, pendingAction: null }); } }
     return opening === this.safetyOpening && this.allowed && this.rules.active && !this.rules.expired;
   };
   private get allowed() { return !this.retired && this.identityCurrent() && !this.entering && !this.writing && !this.state.blocked && !this.lifetime.signal.aborted; }

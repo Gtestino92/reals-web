@@ -3,7 +3,7 @@ import { useChatDraftHeight, useChatViewport } from './useChatViewport';
 import { activityId } from '../notifications/activityPolicy';
 import { usePresentedActivity } from '../notifications/usePresentedActivity';
 import type { HomeNavigation } from '../home/useHomeNavigation';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useCallback, type ComponentProps } from 'react';
 import type { SessionController } from '../auth/session';
 import { SecondChatSession, type SecondChatEntryIntent } from './SecondChatSession';
 import { secondPresentation } from './secondContracts';
@@ -169,14 +169,18 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     const verified = await session.prepareSafety();
     if (opening === safetyOpening.current) setVerification(verified ? 'ready' : 'failed');
   };
-  const closeSafety = () => {
+  const closeSafety = useCallback(() => {
     safetyOpening.current++;
     session.cancelSafetyVerification();
     setDialog(null);
-  };
+  }, [session]);
   const safetyDialog = dialog === 'safety' || dialog === 'block';
   const shownDialog = p.active && !p.expired && !state.returnHome && (!safetyDialog || safetyChat.current === s?.chatId) ? dialog : null;
-  useEffect(() => { if (!shownDialog && dialog) setDialog(null); },[shownDialog,dialog]);
+  useEffect(() => {
+    if (!dialog || shownDialog) return;
+    if (safetyDialog) closeSafety();
+    else setDialog(null);
+  }, [dialog, shownDialog, safetyDialog, closeSafety]);
   const error = state.error && <p role="alert">{state.error} <button type="button" disabled={state.busy || state.recovering} onClick={() => void session.recover()}>{state.recovering ? 'Reconectando…' : 'Reintentar conexión'}</button></p>;
   const confirmAction = (kind: NonNullable<typeof dialog>, body?: unknown) => {
     const action = session.action(kind,body);
@@ -190,7 +194,6 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
       ...(p.completion ? [{ label: 'Finalizar de común acuerdo', disabled: !ordinary, run: () => setDialog('completion') }] : []),
       { label: 'Reportar por seguridad', disabled: !safety, run: () => { void openSafety('safety'); } }, { label: 'Bloquear', disabled: !safety, run: () => { void openSafety('block'); } },
     ]}/>}</header>
-    {state.pendingAction === 'prepare-safety' && <p role="status">Verificando el estado del chat…</p>}
     {canHome && <button onClick={home}>Volver a Inicio</button>}
     {state.notice && <p role="status">{state.notice}</p>}
     {!shownDialog && error}
