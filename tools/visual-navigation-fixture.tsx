@@ -1,3 +1,4 @@
+import { bootstrapSample, snapshotSample } from '../src/test/startupSamples';
 ﻿import React, { useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Home } from '../src/home/Home';
@@ -46,17 +47,19 @@ const api=new ApiClient(async(path,options)=>{
   if(p.endsWith('/proposals')&&options?.method==='POST')return response(proposals);
   throw new Error('Unexpected connection request');
  }
+ if(p==='/me/bootstrap')return response(bootstrapSample({id:uid==='fixture'?'me':'other',status:'ACTIVE'},{id:'p',userId:uid==='fixture'?'me':'other',status:'ACTIVE',displayName:'Lucía',countryCode:'AR'}));
  if(p==='/me')return response({id:uid==='fixture'?'me':'other',status:'ACTIVE'});
  if(p==='/me/profile')return response({id:'p',userId:uid==='fixture'?'me':'other',status:'ACTIVE',displayName:'Lucía'});
  if(p==='/me/admin-eligibility')return response({eligible:false});
  if(p==='/reference/affinity-questions')return response({catalogVersion:'empty',categories:[],questions:[]});if(p==='/me/profile/affinity-answers')return response({answers:[]});
  if(p==='/me/home/status')return response({version:1,dirty:true,nextRefreshAt:null,serverTime:new Date().toISOString()});
- if(p==='/me/home'){
+ if(p==='/me/home'||p==='/me/home/snapshot'){
   if(homeFailure)throw new TypeError('Synthetic offline');
   const pendingActions:unknown[]=schedulingFlow||decided||expired?[]:[{type:'VISUAL_REVIEW',matchId:'m',partner:{displayName:'María'},visualStartedAt:new Date(Date.now()-1000).toISOString(),visualExpiresAt:expiry()}];
   if(remaining==='visual')pendingActions.push({type:'VISUAL_REVIEW',matchId:'other',partner:{displayName:'Otra persona'},visualExpiresAt:expiry()});
   const nextSteps=schedulingFlow?[{type:'SCHEDULING',matchId:'m',connectionId:'c',requiresAction:true,partner:{displayName:'María'},createdAt:stamp,schedulingExpiresAt:schedulingEnd}]:remaining==='scheduling'?[{type:'SCHEDULING',matchId:'s',connectionId:'connection',requiresAction:false}]:remaining==='second'?[{type:'SECOND_CHAT_SCHEDULED',matchId:'s',connectionId:'connection',requiresAction:false,secondChat:{availableAt:new Date(Date.now()+3600000).toISOString(),entryClosesAt:new Date(Date.now()+4500000).toISOString(),expiresAt:new Date(Date.now()+10800000).toISOString(),durationMinutes:120,myAttendanceStatus:'PENDING',chatId:null,chatStatus:null}}]:[];
-  return response({profileStatus:'ACTIVE',matchmaking:{inQueue:false,canSearch:true,blockedReason:null},activeInteractionsSummary:{activeInitialCount:pendingActions.length,activeConnectionCount:nextSteps.length,actionableConnectionCount:0,hasPendingSchedulingConnection:(remaining==='pending'||remaining==='preparing')},pendingActions,nextSteps,passiveNotices:remaining==='notice'?[{type:'OTHER_NOTICE'}]:remaining==='preparing'?[{type:'SCHEDULING_PREPARING'}]:[]});
+  const home = {profileStatus:'ACTIVE',matchmaking:{inQueue:false,canSearch:true,blockedReason:null},activeInteractionsSummary:{activeInitialCount:pendingActions.length,activeConnectionCount:nextSteps.length,actionableConnectionCount:0,hasPendingSchedulingConnection:(remaining==='pending'||remaining==='preparing')},pendingActions,nextSteps,passiveNotices:remaining==='notice'?[{type:'OTHER_NOTICE'}]:remaining==='preparing'?[{type:'SCHEDULING_PREPARING'}]:[]};
+  return response(p==='/me/home' ? home : snapshotSample(home,{id:'p',userId:uid==='fixture'?'me':'other',status:'ACTIVE',displayName:'Lucía',countryCode:'AR'},{version:1,dirty:true,nextRefreshAt:null,serverTime:new Date().toISOString()}));
  }
  if(p.endsWith('/visual-decision')||p.endsWith('/block')){decided=true;return response({id:p.endsWith('/block')?'block':'m',state:'VISUAL_PHASE'});}
  if(p.endsWith('/personal-messages/me')){saved=true;return new Response(null,{status:204});}

@@ -257,3 +257,13 @@ it('rejects late results after session invalidation and aborts on coordinator di
   expect(t.calls('pending')).toHaveLength(0);
   expect(document.title).toBe('Original');
 });
+
+it('retains both snapshot deadlines across unchanged status polls', async () => {
+  const t = fixture();
+  t.mode('elsewhere');
+  act(() => t.result.current.observeHome(parseHome(emptyHome()), { ...t.status(), nextRefreshAt: iso(start + 15000) }, start, iso(start + 45000)));
+  await tick(30000);
+  expect(t.calls('pending')).toHaveLength(1);
+  await tick(30000);
+  expect(t.calls('pending')).toHaveLength(2);
+});

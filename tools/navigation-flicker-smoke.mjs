@@ -31,6 +31,11 @@ const server=createServer(async(req,res)=>{const current=fixture;
   else if(path==='/reference/profile-questions')result={catalogVersion:'v1',questions:[{id:'Q',prompt:'Pregunta sintética',displayOrder:1,semanticVersion:1,contentVersion:1}]};
   else if(path==='/me/profile/question-answers')result={answers:[]};
   else if(path==='/me/home/status'){if(current.failHome){status=503;result={code:'SERVICE_UNAVAILABLE'};}else result={version:current.version,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()};}
+  else if (path === '/me/bootstrap') {
+    const account = { id: 'me', status: current.deleted ? 'DELETED' : 'ACTIVE' };
+    result = account.status === 'DELETED' ? { account, profile: null, legalStatus: null, currentDocuments: null }
+      : { account, profile: { id: 'p', userId: 'me', countryCode: 'AR', status: current.profileStatus ?? 'ACTIVE', displayName: 'Lucía' }, legalStatus: { requirementsSatisfied: true, documents: [] }, currentDocuments: { documents: [] } };
+  }
   else if(path==='/me'){
     if(method==='DELETE'){current.deletions=(current.deletions??0)+1;if(current.failDeletion){current.deleted=true;status=503;result={code:'SERVICE_UNAVAILABLE'};}else result=undefined;}
     else result={id:'me',status:current.deleted?'DELETED':'ACTIVE'};
@@ -44,7 +49,11 @@ const server=createServer(async(req,res)=>{const current=fixture;
     if(method==='PATCH') current.profileStatus='DRAFT';
     result={id:'p',userId:'me',status:current.profileStatus??'ACTIVE',displayName:'Lucía',birthDate:'1995-01-01',gender:'MALE',lookingForGenders:['FEMALE'],intention:'DATE',city:'Fixture',countryCode:'AR',bio:'Bio sintética',preferredMinAge:18,preferredMaxAge:45,maxDistanceKm:50,authenticityVerificationStatus:'STALE'};
   }
-  else if(path==='/me/home')result={profileStatus:'ACTIVE',matchmaking:{inQueue:current.inQueue,canSearch:true,blockedReason:null},activeInteractionsSummary:{activeInitialCount:current.kind==='chat'?1:0,activeConnectionCount:0,actionableConnectionCount:0,hasPendingSchedulingConnection:false},pendingActions:current.kind==='chat'?[{type:'FIRST_CHAT',matchId:'m',chatId:'c'}]:current.hasActivity?[{type:'VISUAL_REVIEW',matchId:'v',chatId:null}]:[],nextSteps:[],passiveNotices:current.passive};
+  else if (path === '/me/home' || path === '/me/home/snapshot') {
+    const home = {profileStatus:'ACTIVE',matchmaking:{inQueue:current.inQueue,canSearch:true,blockedReason:null},activeInteractionsSummary:{activeInitialCount:current.kind==='chat'?1:0,activeConnectionCount:0,actionableConnectionCount:0,hasPendingSchedulingConnection:false},pendingActions:current.kind==='chat'?[{type:'FIRST_CHAT',matchId:'m',chatId:'c'}]:current.hasActivity?[{type:'VISUAL_REVIEW',matchId:'v',chatId:null}]:[],nextSteps:[],passiveNotices:current.passive};
+    result = path === '/me/home' ? home : { home, profile: { id: 'p', userId: 'me', countryCode: 'AR', status: current.profileStatus ?? 'ACTIVE', displayName: 'Lucía' }, statusBefore: { version: current.version, dirty: false, nextRefreshAt: null, serverTime: new Date().toISOString() }, nextRefreshAt: null, reconciled: true };
+    if (current.failHome && path === '/me/home/snapshot') { status = 503; result = { code: 'SERVICE_UNAVAILABLE' }; }
+  }
   else if(path==='/matchmaking/queue'){if(method==='POST')current.inQueue=true;if(method==='DELETE')current.inQueue=false;result={userId:'me',inQueue:current.inQueue};}
   else if(path==='/matches/m')result={id:'m',userAId:'me',userBId:'them',state:current.matchState};
   else if(path==='/matches/m/chat'){if(current.expire){status=409;result={code:current.expiryCode??'CHAT_EXPIRED'};}else result={id:'c',matchId:'m',chatType:'FIRST_CHAT',status:'ACTIVE',partner:{userId:'them',displayName:'Marcus'},myDecision:current.mine,partnerDecision:current.partner,timeoutAt:new Date(Date.now()+600000).toISOString(),inactivityExpiresAt:new Date(Date.now()+300000).toISOString(),serverTime:new Date().toISOString(),guidance:{question:{id:'q',instanceId:'q1',text:'¿Qué te inspira?'},questionOrdinal:1,maxQuestions:3,requiredParticipationScore:100,directQuestionReplyMultiplier:2,progressionAction:'NEXT_QUESTION',canRequestNext:true,myNextRequested:false,completed:false},audioPolicy:null};}

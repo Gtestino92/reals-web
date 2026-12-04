@@ -19,7 +19,8 @@ let user: Identity;
 let auth: AuthService;
 let fetcher: ReturnType<typeof vi.fn<typeof fetch>>;
 const json = (body: unknown, status = 200) => new Response(status === 202 || status === 204 ? null : JSON.stringify(body), { status });
-const ready = () => fetcher.mockResolvedValueOnce(json({ id: 'u', status: 'ACTIVE' })).mockResolvedValueOnce(json({ code: 'PROFILE_NOT_FOUND' }, 404));
+const sample = { account: { id: 'u', status: 'ACTIVE' }, profile: null, legalStatus: { requirementsSatisfied: true, documents: [] }, currentDocuments: { documents: [] } };
+const ready = () => fetcher.mockResolvedValueOnce(json(sample));
 const limited = (retry: string | null, code = 'ACCOUNT_PROVISIONING_LIMIT_EXCEEDED') => new Response(JSON.stringify({ code, error: 'Too Many Requests', message: 'private diagnostic, never display' }), { status: 429, headers: retry === null ? {} : { 'Retry-After': retry } });
 function mount(strict = false, local = false) {
   const app = <App firebase={{ service: auth, localVerification: local }} api={new ApiClient(withEmptyLegalCatalog(fetcher))} />;
@@ -32,7 +33,7 @@ function credentials() {
 }
 it.each(['password', 'google', 'registration'])('keeps branded progress through %s authentication and a slow backend bootstrap', async provider => {
   let finish!: (response: Response) => void;
-  fetcher.mockImplementation(path => path === '/api/me' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(json({ code: 'PROFILE_NOT_FOUND' }, 404)));
+  fetcher.mockImplementation(path => path === '/api/me/bootstrap' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(json({ code: 'PROFILE_NOT_FOUND' }, 404)));
   mount(true); login(); credentials();
   if (provider === 'registration') fireEvent.click(screen.getByRole('radio', { name: 'Crear cuenta' }));
   fireEvent.click(screen.getByRole('button', { name: provider === 'google' ? 'Continuar con Google' : provider === 'registration' ? 'Crear cuenta' : 'Ingresar' }));
@@ -41,20 +42,20 @@ it.each(['password', 'google', 'registration'])('keeps branded progress through 
   expect(screen.queryByRole('form')).toBeNull(); expect(screen.getByRole('status')).toHaveTextContent('Preparando Reals…');
   expect(screen.queryByRole('button', { name: 'Cerrar sesión' })).toBeNull();
   expect(screen.queryByText('Sin perfil: falta completar el registro.')).toBeNull();
-  await act(async () => finish(json({ id: 'u', status: 'ACTIVE' })));
+  await act(async () => finish(json(sample)));
   await screen.findByText('Sin perfil: falta completar el registro.');
 });
 
 it('restores an existing session without rendering an intermediate login form', async () => {
   let finish!: (response: Response) => void;
-  fetcher.mockImplementation(path => path === '/api/me' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(json({ code: 'PROFILE_NOT_FOUND' }, 404)));
+  fetcher.mockImplementation(path => path === '/api/me/bootstrap' ? new Promise(resolve => { finish = resolve; }) : Promise.resolve(json({ code: 'PROFILE_NOT_FOUND' }, 404)));
   mount(true);
   expect(screen.getByRole('status')).toHaveTextContent('Preparando Reals…');
   expect(screen.queryByRole('form')).toBeNull();
   expect(screen.getByRole('heading', { name: 'Reals' })).toBeVisible();
   act(() => observer(user)); await waitFor(() => expect(finish).toBeDefined());
   expect(screen.queryByLabelText('Email')).toBeNull(); expect(screen.queryByRole('form')).toBeNull();
-  await act(async () => finish(json({ id: 'u', status: 'ACTIVE' })));
+  await act(async () => finish(json(sample)));
   await screen.findByText('Sin perfil: falta completar el registro.');
   expect(screen.queryByLabelText('Email')).toBeNull();
 });
@@ -135,7 +136,7 @@ it('signs in, suppresses duplicate submits and auth-observer bootstrap overlap',
   fireEvent.submit(form);
   expect(screen.queryByRole('form')).toBeNull();
   await screen.findByText('Sin perfil: falta completar el registro.');
-  expect(auth.signIn).toHaveBeenCalledExactlyOnceWith('test@example.com', 'password', false); expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(auth.signIn).toHaveBeenCalledExactlyOnceWith('test@example.com', 'password', false); expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it('maps sign-in failure with safe Spanish message', async () => {
   vi.mocked(auth.signIn).mockRejectedValue({ code: 'auth/invalid-credential', message: 'secret' });
@@ -169,7 +170,7 @@ it('discards a late signup verification result when the identity changes', async
   await act(async () => observer({ ...user, uid: 'replacement' }));
   await screen.findByText('Sin perfil: falta completar el registro.');
   await act(async () => finish());
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(1);
   expect(auth.verify).toHaveBeenCalledOnce();
   expect(screen.queryByText('Te enviamos un email para verificar tu cuenta.')).toBeNull();
 });
@@ -189,7 +190,7 @@ it.each(['auth/popup-closed-by-user', 'auth/popup-blocked', 'auth/unauthorized-d
 });
 it('restores existing session exactly once under StrictMode', async () => {
   ready(); vi.mocked(auth.observe).mockImplementation(next => { observer = next; next(user); return vi.fn(); });
-  mount(true); await screen.findByText('Sin perfil: falta completar el registro.'); expect(fetcher).toHaveBeenCalledTimes(2);
+  mount(true); await screen.findByText('Sin perfil: falta completar el registro.'); expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it('sign out cancels pending fetch and rejects its late response', async () => {
   let resolve: (value: Response) => void = () => {};
@@ -204,7 +205,7 @@ it('sign out cancels pending fetch and rejects its late response', async () => {
   } finally { dispose(); }
 });
 it('transient backend failure preserves Firebase and retry recovers existing profile', async () => {
-  fetcher.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(json({ id: 'u', status: 'ACTIVE' })).mockResolvedValueOnce(json({ id: 'p', userId: 'u', status: 'ACTIVE' }));
+  fetcher.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(json({ ...sample, profile: { id: 'p', userId: 'u', status: 'ACTIVE', countryCode: 'AR' } }));
   mount(); act(() => observer(user)); await screen.findByRole('alert'); expect(auth.signOut).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Reintentar' })); await screen.findByRole('heading', { name: 'Inicio' });
 });
@@ -231,7 +232,7 @@ it.each([null, '120', 'malformed'])('restores Firebase under StrictMode and keep
   if (retry === '120') expect(alert).toHaveTextContent('aproximadamente 2 minutos'); else expect(alert).not.toHaveTextContent('aproximadamente');
   expect(alert).not.toHaveTextContent('private diagnostic'); expect(auth.signOut).not.toHaveBeenCalled();
   expect(screen.queryByText('Sin perfil: falta completar el registro.')).toBeNull(); expect(screen.queryByRole('heading', { name: 'Inicio' })).toBeNull();
-  expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/me', '/api/me/provision']);
+  expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/me/bootstrap', '/api/me/provision']);
   act(() => { observer(user); observer(user); }); expect(fetcher).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('button', { name: 'Reintentar' })).toBeEnabled(); expect(screen.getByRole('button', { name: 'Cerrar sesión' })).toBeEnabled();
   if (retry === null) { confirmSignOut(); await screen.findByRole('button', { name: 'Ingresar' }); expect(auth.signOut).toHaveBeenCalledOnce(); }
@@ -250,9 +251,9 @@ it('manually retries provisioning with the same identity and never polls the quo
   vi.useFakeTimers();
   try { await act(async () => { await vi.advanceTimersByTimeAsync(86400000); }); expect(fetcher).toHaveBeenCalledTimes(2); expect(vi.getTimerCount()).toBe(0); }
   finally { vi.useRealTimers(); }
-  fetcher.mockResolvedValueOnce(json({ code: 'USER_NOT_FOUND' }, 404)).mockResolvedValueOnce(json({ id: 'u', status: 'ACTIVE' }, 201)).mockResolvedValueOnce(json({ code: 'PROFILE_NOT_FOUND' }, 404));
+  fetcher.mockResolvedValueOnce(json({ code: 'USER_NOT_FOUND' }, 404)).mockResolvedValueOnce(json(sample.account, 201)).mockResolvedValueOnce(json(sample));
   fireEvent.click(screen.getByRole('button', { name: 'Reintentar' })); await screen.findByText('Sin perfil: falta completar el registro.');
-  expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/me', '/api/me/provision', '/api/me', '/api/me/provision', '/api/me/profile']);
+  expect(fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/me/bootstrap', '/api/me/provision', '/api/me/bootstrap', '/api/me/provision', '/api/me/bootstrap']);
   expect(auth.signOut).not.toHaveBeenCalled(); expect(auth.signIn).not.toHaveBeenCalled(); expect(user.getIdToken).not.toHaveBeenCalledWith(true);
 });
 it('keeps the backend snapshot empty and recoverable on provisioning 429 despite the ACCOUNT_ prefix', async () => {
@@ -280,7 +281,7 @@ it('forwards the captured contact revision on the authenticated additive request
       method: 'PUT', body: JSON.stringify(body), redirect: 'error', cache: 'no-store',
       headers: expect.objectContaining({ 'X-Contact-Revision': revision, 'X-Firebase-AppCheck': 'fixture-check', Authorization: expect.stringMatching(/^Bearer /) }),
     })]);
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   } finally { dispose(); }
 });
 it.each(['RATE_LIMIT_EXCEEDED', 'ACCOUNT_PROVISIONING_LIMIT_EXCEEDED'])('ready-session 429 %s never invalidates auth or retries bootstrap', async code => {
@@ -290,7 +291,7 @@ it.each(['RATE_LIMIT_EXCEEDED', 'ACCOUNT_PROVISIONING_LIMIT_EXCEEDED'])('ready-s
     const before = controller.getSnapshot(), retry = vi.spyOn(controller, 'retry');
     fetcher.mockResolvedValueOnce(limited('60', code));
     await expect(controller.request('/me/provision', new AbortController().signal, 'POST')).rejects.toMatchObject({ status: 429, code, retryAfterSeconds: 60 });
-    expect(controller.getSnapshot()).toBe(before); expect(retry).not.toHaveBeenCalled(); expect(auth.signOut).not.toHaveBeenCalled(); expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(controller.getSnapshot()).toBe(before); expect(retry).not.toHaveBeenCalled(); expect(auth.signOut).not.toHaveBeenCalled(); expect(fetcher).toHaveBeenCalledTimes(2);
   } finally { dispose(); }
 });
 it.each(['signout', 'replacement'])('rejects a late provisioning quota response after %s', async scenario => {
@@ -322,7 +323,7 @@ it('Retry dispatches another backend request using receiver-sensitive default fe
     expect(auth.signOut).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
     await screen.findByText('Sin perfil: falta completar el registro.');
-    expect(fetcher.mock.calls.map(call => call[0])).toEqual(['/api/me', '/api/me', '/api/me/profile']);
+    expect(fetcher.mock.calls.map(call => call[0])).toEqual(['/api/me/bootstrap', '/api/me/bootstrap']);
   } finally {
     vi.unstubAllGlobals();
   }
@@ -365,7 +366,7 @@ it('identity replacement aborts previous bootstrap and installs only the new ses
   mount(); act(() => observer(user)); await waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
   const other = { ...user, uid: 'other' }; act(() => observer(other)); await screen.findByText('Sin perfil: falta completar el registro.');
   await act(async () => resolve(json({ id: 'previous', status: 'ACTIVE' })));
-  expect(fetcher).toHaveBeenCalledTimes(3); expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(2); expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
 });
 it('external signout during sign-in invalidates late completion', async () => {
   let resolve: (value: Identity) => void = () => {};
@@ -385,7 +386,7 @@ it('signout failure removes ready state and allows another signout attempt', asy
   await screen.findByRole('alert'); confirmSignOut(); await screen.findByRole('button', { name: 'Ingresar' }); expect(auth.signOut).toHaveBeenCalledTimes(2);
 });
 it('StrictMode missing-user restoration provisions once even with repeated observer events', async () => {
-  fetcher.mockResolvedValueOnce(json({ code: 'ACCESS_DENIED' }, 403)).mockResolvedValueOnce(json({ id: 'u', status: 'ACTIVE' })).mockResolvedValueOnce(json({ code: 'PROFILE_NOT_FOUND' }, 404));
+  fetcher.mockResolvedValueOnce(json({ code: 'ACCESS_DENIED' }, 403)).mockResolvedValueOnce(json(sample.account)).mockResolvedValueOnce(json(sample));
   vi.mocked(auth.observe).mockImplementation(next => { observer = next; next(user); return vi.fn(); });
   mount(true); act(() => { observer(user); observer(user); });
   await screen.findByText('Sin perfil: falta completar el registro.'); expect(fetcher.mock.calls.filter(call => call[0] === '/api/me/provision')).toHaveLength(1);

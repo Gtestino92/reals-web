@@ -13,6 +13,7 @@ function harness() {
   Object.assign(item.secondChat!,{chatId:'c',chatStatus:'ACTIVE',myAttendanceStatus:'ON_TIME'});
   home.nextSteps=[{...item,partner:{displayName:'Nombre de Home'}}];
   h.request.mockImplementation(async (...args) => {
+    if(args[0]==='/me/home/snapshot')return {home:structuredClone(home),profile:{id:'p',userId:h.controller.snapshot.account?.id,status:'ACTIVE',displayName:'Usuario'},statusBefore:homeStatus(),nextRefreshAt:null,reconciled:true};
     if(args[0]==='/me/home')return structuredClone(home);
     if(args[0]==='/me/home/status')return homeStatus();
     if(args[0]==='/me/profile')return {id:'p',userId:h.controller.snapshot.account?.id,status:'ACTIVE',displayName:'Usuario'};
@@ -33,7 +34,7 @@ it.each(['ON_TIME','PENDING'] as const)('restores joined active chat with partne
   expect(screen.queryByRole('heading',{name:'Inicio'})).toBeNull();
   expect(history.state.trail).toEqual(['home','second-chat']);expect(push).not.toHaveBeenCalled();push.mockRestore();
   expect(h.request.mock.calls.filter(c=>c[0].endsWith('/second-chat/status'))).toHaveLength(1);
-  expect(h.request.mock.calls.filter(c=>c[0]==='/me/home')).toHaveLength(1);expect(postCount(h)).toBe(0);
+  expect(h.request.mock.calls.filter(c=>c[0]==='/me/home/snapshot')).toHaveLength(1);expect(postCount(h)).toBe(0);
   fireEvent(window,new PopStateEvent('popstate',{state:{owner:history.state.owner,trail:['home']}}));
   expect(screen.getByRole('textbox',{name:'Mensaje'})).toBeEnabled();
   view.unmount();await act(async()=>{});
@@ -57,7 +58,7 @@ it('blocks retryably on status failure without refetching Home and never uses ol
   expect(screen.queryByRole('button',{name:'Buscar chat'})).toBeNull();
   expect(screen.queryByRole('button',{name:'Volver a Inicio'})).toBeNull();fail=false;
   fireEvent.click(screen.getByRole('button',{name:'Reintentar'}));await screen.findByRole('textbox',{name:'Mensaje'});
-  expect(h.request.mock.calls.filter(c=>c[0]==='/me/home')).toHaveLength(1);expect(postCount(h)).toBe(0);
+  expect(h.request.mock.calls.filter(c=>c[0]==='/me/home/snapshot')).toHaveLength(1);expect(postCount(h)).toBe(0);
 });
 it('does not install obsolete restoration after account replacement or unmount',async()=>{
   const h=harness(),base=h.request.getMockImplementation()!;let release!:()=>void;

@@ -1,3 +1,4 @@
+import { bootstrapSample } from '../test/startupSamples';
 import { VisualReview } from '../visual/VisualReview';
 import { visualProfile } from '../visual/fixtures';
 import { StrictMode } from 'react';
@@ -118,7 +119,7 @@ it.each(['authentication', 'bootstrap'])('revokes session during %s without sign
   await flush(); controller.authenticate('google'); controller.reset('test@example.test'); controller.signOut(); controller.retry();
   await expect(controller.request('/matchmaking/queue', new AbortController().signal, 'DELETE')).rejects.toHaveProperty('name', 'AbortError');
   expect(controller.snapshot.phase).toBe('checking'); expect(auth.signOut).not.toHaveBeenCalled(); expect(auth.google).not.toHaveBeenCalled();
-  expect(fetcher.mock.calls.every(([path]) => path === '/api/me')).toBe(true); unsubscribe();
+  expect(fetcher.mock.calls.every(([path]) => path === '/api/me/bootstrap')).toBe(true); unsubscribe();
 });
 
 it.each(['GET', 'POST'])('revokes a ready session during pending %s without followups or identity reset', async method => {
@@ -127,19 +128,18 @@ it.each(['GET', 'POST'])('revokes a ready session during pending %s without foll
   const auth: AuthService = { observe: next => { next(user); return vi.fn(); }, signIn: vi.fn(), signUp: vi.fn(), google: vi.fn(), verify: vi.fn(), signOut: vi.fn() };
   let complete!: (response: Response) => void;
   const fetcher = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'me', status: 'ACTIVE' })))
-    .mockResolvedValueOnce(new Response(JSON.stringify({ id: 'profile', userId: 'me', status: 'ACTIVE' })))
+    .mockResolvedValueOnce(Response.json(bootstrapSample({ id: 'me', status: 'ACTIVE' }, { id: 'profile', userId: 'me', status: 'ACTIVE' })))
     .mockImplementation(() => new Promise(done => { complete = done; }));
   const session = new SessionController(auth, new ApiClient(fetcher).withOwnership(m), false, m);
   const unsubscribe = session.subscribe(() => {}); await flush(); expect(session.snapshot.phase).toBe('ready');
   const result = session.request('/test', new AbortController().signal, method).catch(e => e); await flush();
-  const signal = fetcher.mock.calls[2]![1]!.signal!;
+  const signal = fetcher.mock.calls[1]![1]!.signal!;
   create(); await flush(); expect(signal.aborted).toBe(true);
   complete(new Response(JSON.stringify({ stale: true }))); expect(await result).toHaveProperty('name', 'AbortError');
   session.installProfile({ id: 'stale', userId: 'me', status: 'ACTIVE' }); expect(session.snapshot.profile).toBeNull();
-  expect(auth.signOut).not.toHaveBeenCalled(); expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(auth.signOut).not.toHaveBeenCalled(); expect(fetcher).toHaveBeenCalledTimes(2);
   m.request(); await flush(); session.signOut(); session.reset('fixture@example.test'); await flush();
-  expect(auth.signOut).not.toHaveBeenCalled(); expect(fetcher).toHaveBeenCalledTimes(3); unsubscribe();
+  expect(auth.signOut).not.toHaveBeenCalled(); expect(fetcher).toHaveBeenCalledTimes(2); unsubscribe();
 });
 
 it('synchronous lock and channel failures can be retried without a false owner', async () => {

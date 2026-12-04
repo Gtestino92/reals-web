@@ -11,6 +11,11 @@ const server=createServer(async(req,res)=>{const current=fixture;
   const path=req.url,method=req.method;requests.push({path,method});if(current.delay&&method==='GET')await new Promise(r=>setTimeout(r,current.delay));
   let body='';for await(const chunk of req)body+=chunk;let result;let status=200;
   if(path==='/me/home/status')result={version:current.version,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()};
+  else if (path === '/me/bootstrap') {
+    const account = { id: 'me', status: 'ACTIVE' };
+    result = account.status === 'DELETED' ? { account, profile: null, legalStatus: null, currentDocuments: null }
+      : { account, profile: { id: 'p', userId: 'me', countryCode: 'AR', status: current.profileStatus ?? 'ACTIVE', displayName: 'Lucía' }, legalStatus: { requirementsSatisfied: true, documents: [] }, currentDocuments: { documents: [] } };
+  }
   else if(path==='/me')result={id:'me',status:'ACTIVE'};
   else if(path==='/reference/countries')result=[{code:'AR',displayName:'Argentina'}];
   else if(path==='/me/legal-status')result={requirementsSatisfied:true,documents:[]};
@@ -20,7 +25,10 @@ const server=createServer(async(req,res)=>{const current=fixture;
     if(method==='PATCH') current.profileStatus='DRAFT';
     result={id:'p',userId:'me',status:current.profileStatus??'ACTIVE',displayName:'Lucía',birthDate:'1995-01-01',gender:'MALE',lookingForGenders:['FEMALE'],intention:'DATE',city:'Fixture',countryCode:'AR',bio:'Bio sintética',preferredMinAge:18,preferredMaxAge:45,maxDistanceKm:50,authenticityVerificationStatus:'STALE'};
   }
-  else if(path==='/me/home')result={profileStatus:'ACTIVE',matchmaking:{inQueue:current.inQueue,canSearch:true,blockedReason:null},activeInteractionsSummary:{activeInitialCount:current.kind==='chat'?1:0,activeConnectionCount:0,actionableConnectionCount:0,hasPendingSchedulingConnection:false},pendingActions:current.kind==='chat'?[{type:'FIRST_CHAT',matchId:'m',chatId:'c'}]:[],nextSteps:[],passiveNotices:current.passive};
+  else if (path === '/me/home' || path === '/me/home/snapshot') {
+    const home = {profileStatus:'ACTIVE',matchmaking:{inQueue:current.inQueue,canSearch:true,blockedReason:null},activeInteractionsSummary:{activeInitialCount:current.kind==='chat'?1:0,activeConnectionCount:0,actionableConnectionCount:0,hasPendingSchedulingConnection:false},pendingActions:current.kind==='chat'?[{type:'FIRST_CHAT',matchId:'m',chatId:'c'}]:[],nextSteps:[],passiveNotices:current.passive};
+    result = path === '/me/home' ? home : { home, profile: { id: 'p', userId: 'me', countryCode: 'AR', status: current.profileStatus ?? 'ACTIVE', displayName: 'Lucía' }, statusBefore: { version: current.version, dirty: false, nextRefreshAt: null, serverTime: new Date().toISOString() }, nextRefreshAt: null, reconciled: true };
+  }
   else if(path==='/matchmaking/queue'){if(method==='POST')current.inQueue=true;if(method==='DELETE')current.inQueue=false;result={userId:'me',inQueue:current.inQueue};}
   else if(path==='/matches/m')result={id:'m',userAId:'me',userBId:'them',state:current.matchState};
   else if(path==='/matches/m/chat'){if(current.expire){status=409;result={code:current.expiryCode??'CHAT_EXPIRED'};}else result={id:'c',matchId:'m',chatType:'FIRST_CHAT',status:'ACTIVE',partner:{userId:'them',displayName:'Marcus'},myDecision:current.mine,partnerDecision:current.partner,timeoutAt:new Date(Date.now()+600000).toISOString(),inactivityExpiresAt:new Date(Date.now()+300000).toISOString(),serverTime:new Date().toISOString(),guidance:{question:{id:'q',instanceId:'q1',text:'¿Qué te inspira?'},questionOrdinal:1,maxQuestions:3,requiredParticipationScore:100,directQuestionReplyMultiplier:2,progressionAction:'NEXT_QUESTION',canRequestNext:true,myNextRequested:false,completed:false},audioPolicy:null};}

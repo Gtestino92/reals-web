@@ -23,7 +23,7 @@ export function useActivityNotifications(controller: SessionController, accountI
   const [projection, setProjection] = useState<Projection | null>(null);
   const [clockRevision, redraw] = useState(0);
   const metadata = useRef({
-    projection: null as Projection | null, checkedAt: null as number | null, advertised: null as number | null,
+    projection: null as Projection | null, checkedAt: null as number | null, advertised: new Set<number>(),
     offset: 0, recovery: false, queued: false, retryAt: 0,
   });
   const activeRead = useRef<AbortController | null>(null);
@@ -53,7 +53,7 @@ export function useActivityNotifications(controller: SessionController, accountI
     if (!hasEnabledActivity(next)) {
       activeRead.current?.abort();
       metadata.current.projection = null;
-      metadata.current.advertised = null;
+      metadata.current.advertised.clear();
       metadata.current.checkedAt = null;
       metadata.current.recovery = false;
       setProjection(null);
@@ -70,7 +70,7 @@ export function useActivityNotifications(controller: SessionController, accountI
     const m = metadata.current;
     m.projection = next;
     m.recovery = false;
-    if (m.advertised !== null && m.advertised <= next.serverTime) m.advertised = null;
+    for (const boundary of m.advertised) if (boundary <= next.serverTime) m.advertised.delete(boundary);
     // A cached or in-flight pre-enable projection cannot finalize a category baseline.
     save(reconcilePreferences(preferences.current, next.updates, next.at, type =>
       startedAt >= (enabledAt.current[type] ?? -Infinity)));
@@ -89,7 +89,7 @@ export function useActivityNotifications(controller: SessionController, accountI
     signal.addEventListener('abort', finish, { once: true });
     return finish;
   }, [ownsSession]);
-  const observeHome = useCallback((home: HomeData, status: HomeStatus, statusReceivedAt: number) => {
+  const observeHome = useCallback((home: HomeData, status: HomeStatus, sampledAt: number, projectedBoundary?: string | null) => {
     if (!ownsSession()) return;
     const m = metadata.current;
     m.queued = home.matchmaking.inQueue;
@@ -97,10 +97,11 @@ export function useActivityNotifications(controller: SessionController, accountI
     const at = Date.now(), serverTime = Date.parse(status.serverTime);
     activeRead.current?.abort();
     m.checkedAt = at;
-    m.offset = serverTime - statusReceivedAt;
-    const advertised = status.nextRefreshAt ? Date.parse(status.nextRefreshAt) : null;
-    if (advertised !== null && advertised > serverTime) m.advertised = Math.min(m.advertised ?? Infinity, advertised);
-    install({ version: status.version, serverTime, at, updates: homeUpdates(home) }, statusReceivedAt);
+    m.offset = serverTime - sampledAt;
+    for (const value of [status.nextRefreshAt, projectedBoundary]) {
+      if (value && Date.parse(value) > serverTime) m.advertised.add(Date.parse(value));
+    }
+    install({ version: status.version, serverTime, at, updates: homeUpdates(home) }, sampledAt);
   }, [install, ownsSession]);
   const observeSchedulingHome = useCallback((home: HomeData, startedAt: number, serverTime: number) => {
     if (!ownsSession() || !hasEnabledActivity(preferences.current)) return;
@@ -155,9 +156,9 @@ export function useActivityNotifications(controller: SessionController, accountI
         m.offset = serverTime - Date.now();
         const previous = m.projection, advertised = status.nextRefreshAt ? Date.parse(status.nextRefreshAt) : null;
         const crossed = (time: number | null) => time !== null && previous !== null && time > previous.serverTime && time <= serverTime;
-        const due = crossed(m.advertised) || crossed(advertised) ||
+        const due = [...m.advertised].some(crossed) || crossed(advertised) ||
           previous?.updates.some(item => crossed(item.starts) || crossed(item.ends) || crossed(item.entryEnds));
-        if (advertised !== null && (!previous || advertised > previous.serverTime)) m.advertised = Math.min(m.advertised ?? Infinity, advertised);
+        if (advertised !== null && (!previous || advertised > previous.serverTime)) m.advertised.add(advertised);
         // A persistent dirty bit has no new information after a pending projection.
         if (!previous || m.recovery || status.version !== previous.version || due || Date.now() - previous.at >= fallbackInterval) {
           fetchingPending = true;

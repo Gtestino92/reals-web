@@ -23,6 +23,7 @@ const documentKey = (doc: LegalDocument) => JSON.stringify([doc.type, doc.versio
 const documentTitle = (doc: LegalDocument) => (Object.hasOwn(titles, doc.type) ? titles[doc.type] : undefined) ?? doc.type.replaceAll('_', ' ').toLocaleLowerCase('es');
 
 export function LegalSession({ controller, children }: { controller: SessionController; children: ReactNode }) {
+  const initialized = useRef(false);
   const [entered, setEntered] = useState(false);
   const [visible, setVisible] = useState(true);
   const [fromAccount, setFromAccount] = useState(false);
@@ -124,14 +125,22 @@ export function LegalSession({ controller, children }: { controller: SessionCont
     controller.legalEvents.addEventListener('required', required);
     controller.legalEvents.addEventListener('inspect', inspect);
     controller.legalEvents.addEventListener('pending', pending);
-    void load(false);
+    if (!initialized.current) {
+      const sample = controller.snapshot.legalSample;
+      if (sample) {
+        initialized.current = true;
+        controller.retireLegalSample();
+        setDocuments(sample.documents); setBusy(false);
+        if (sample.satisfied) resume();
+      } else void load(false);
+    }
     return () => {
       controller.legalEvents.removeEventListener('required', required);
       controller.legalEvents.removeEventListener('inspect', inspect);
       controller.legalEvents.removeEventListener('pending', pending);
       operation.current?.abort(); operation.current = null;
     };
-  }, [controller, load, historyOwner]);
+  }, [controller, load, historyOwner, resume]);
   useLayoutEffect(() => {
     if (!starting && visible && !busy && !accountBusy && focusOnOpen.current && heading.current) {
       heading.current.focus({ preventScroll: true }); focusOnOpen.current = false;

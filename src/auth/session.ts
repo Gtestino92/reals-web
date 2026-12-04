@@ -1,8 +1,9 @@
+import { bootstrap } from './bootstrap';
 import { AdminAccess } from '../admin/access';
 import { parseAppeal, validStatement, validExpiry } from './suspension';
 import type { Appeal } from './suspension';
 import type { TabOwnershipManager } from '../tabs/TabOwnershipManager';
-import { ApiClient, ApiError, DeletedAccountError, bootstrap, object, parseUser } from './api';
+import { ApiClient, ApiError, DeletedAccountError, object, parseUser } from './api';
 import type { BackendUser, Profile, HistoryAccessListener } from './api';
 import { errorCode, isRateLimitResponse, safeMessage, terminalCodes, verificationErrorMessage, verificationRateLimited } from './errors';
 import type { AuthService, Identity } from './firebase';
@@ -10,6 +11,7 @@ import type { LoginErrorOwner } from './LoginScreen';
 
 type Phase = 'checking' | 'login' | 'authenticating' | 'loading' | 'ready' | 'restricted' | 'recoverable' | 'signingOut' | 'deletionRecovery' | 'temporarySuspension' | 'permanentAppeal';
 export interface SessionSnapshot {
+  legalSample?: Awaited<ReturnType<typeof bootstrap>>['legalSample'] | undefined;
   adminEligible?: boolean;
   authContextVersion?: number;
   adminWarning?: string | null;
@@ -130,6 +132,7 @@ export class SessionController {
     this.snapshot = initial;
   };
   private install(patch: Partial<SessionSnapshot>) { this.snapshot = { ...this.snapshot, ...patch }; this.listeners.forEach(listener => listener()); }
+  retireLegalSample = () => { if (this.snapshot.legalSample) this.install({ legalSample: undefined }); };
   getSnapshot = () => this.snapshot;
   // Domain requests share the existing identity, cancellation and restriction handling.
   get sessionSignal() {
@@ -289,9 +292,10 @@ export class SessionController {
       }
     };
   };
-  private invalidate() { this.snapshot = { ...this.snapshot, adminEligible: false }; this.emailVerificationNeedsRefresh = false; this.resetEligibility(); this.adminView = false; this.adminViewEpoch++; this.admin.clear(); this.controller.abort(); this.controller = new AbortController(); return ++this.generation; }
+  private invalidate() { this.snapshot = { ...this.snapshot, legalSample: undefined, adminEligible: false }; this.emailVerificationNeedsRefresh = false; this.resetEligibility(); this.adminView = false; this.adminViewEpoch++; this.admin.clear(); this.controller.abort(); this.controller = new AbortController(); return ++this.generation; }
   private current(generation: number) { return this.available() && this.listeners.size > 0 && generation === this.generation; }
   private startupGeneration = 0;
+  get sessionGeneration() { return this.generation; }
   get startupAttempt() { return this.startupGeneration; }
   private replace(user: Identity | null) {
     if (user) this.startupGeneration++;

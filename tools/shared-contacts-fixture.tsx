@@ -1,3 +1,4 @@
+import { bootstrapSample, snapshotSample } from '../src/test/startupSamples';
 import { useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ApiClient, object } from '../src/auth/api';
@@ -59,6 +60,8 @@ const api = new ApiClient(async (url, init) => {
   const path = new URL(String(url), location.origin).pathname.replace(/^\/api/, '');
   const method = init?.method ?? 'GET';
   const json = Response.json;
+  if (path === '/me/bootstrap') return json(bootstrapSample({ id:'me',status:'ACTIVE' }, { id:'p',userId:'me',status:'ACTIVE',displayName:'Ejemplo', countryCode:'AR' }));
+  if (path === '/me/home/snapshot') return json(snapshotSample(emptyHome(), { id:'p',userId:'me',status:'ACTIVE',displayName:'Ejemplo', countryCode:'AR' }, homeStatus()));
   if (path === '/me') return json({ id: 'me', status: 'ACTIVE' });
   if (path === '/me/home') return json(emptyHome());
   if (path === '/me/home/status') return json(homeStatus());

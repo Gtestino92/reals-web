@@ -13,7 +13,7 @@ const server=createServer(async(req,res)=>{
   if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
   let result,status=200;
   if(req.method==='POST') {fixture.writes.push(req.url);await new Promise(r=>setTimeout(r,200));}
-  if(req.url==='/me')result=fixture.account;
+  if(req.url==='/me' || req.url==='/me/bootstrap')result=fixture.account;
   else if(req.url==='/me/reactivation') {fixture.account={id:'u',status:'ACTIVE'};result=fixture.account;if(fixture.uncertain){status=503;result={code:'UNAVAILABLE'};}}
   else if(req.url==='/me/deletion/finalization'){fixture.account={...deleted,deletionFinalizesAt:null};result=fixture.account;}
   else if(req.url==='/me/profile')result={id:'p',userId:'u',status:'DRAFT',displayName:'Lucía',birthDate:'1995-01-01',gender:'FEMALE',lookingForGenders:['MALE'],intention:'DATE',city:'Córdoba',countryCode:'AR',bio:'',preferredMinAge:18,preferredMaxAge:45,maxDistanceKm:50,authenticityVerificationStatus:'NOT_STARTED'};
@@ -22,6 +22,11 @@ const server=createServer(async(req,res)=>{
   else if(req.url==='/me/profile/photos'||req.url==='/reference/countries')result=[];
   else if(req.url==='/me/home')result={activeInteractionsSummary:{activeInitialCount:0,activeConnectionCount:0,actionableConnectionCount:0,hasPendingSchedulingConnection:false},pendingActions:[],nextSteps:[],passiveNotices:[]};
   else {status=404;result={code:'SYNTHETIC_NOT_FOUND'};}
+  if (req.url === '/me/bootstrap' && status === 200) {
+    const account = result;
+    result = account.status === 'DELETED' ? { account, profile:null, legalStatus:null, currentDocuments:null }
+      : { account, profile:{id:'p',userId:'u',status:'DRAFT',countryCode:'AR'}, legalStatus:{documents:[],requirementsSatisfied:true}, currentDocuments:{documents:[]} };
+  }
   res.writeHead(status,{'Content-Type':'application/json'});res.end(JSON.stringify(result));
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));

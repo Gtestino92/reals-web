@@ -2,7 +2,7 @@ import { PendingLegalSearch } from '../legal/searchGate';
 import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, object, parseProfile } from '../auth/api';
 import type { SessionController } from '../auth/session';
-import { parseHome, parseQueue, parseStatus } from './contracts';
+import { parseHomeSnapshot, parseHome, parseQueue, parseStatus } from './contracts';
 import type { HomeData } from './contracts';
 import { currentLocation, LocationError } from './location';
 import type { LocationFailureKind } from './location';
@@ -18,7 +18,7 @@ type HomeStatus = ReturnType<typeof parseStatus>;
 interface StatusSample { status: HomeStatus; receivedAt: number; serverTime: number }
 interface HomeObserver {
   beginHomeRead: (signal: AbortSignal) => (() => void) | undefined;
-  observeHome: (home: HomeData, status: HomeStatus, statusReceivedAt: number) => void;
+  observeHome: (home: HomeData, status: HomeStatus, sampledAt: number, projectedBoundary?: string | null) => void;
 }
 export function useHome(controller: SessionController, active = true, observer?: HomeObserver | null, retainOnReturn = false) {
   const notificationObserver = useRef(observer);
@@ -46,6 +46,39 @@ export function useHome(controller: SessionController, active = true, observer?:
     if (profile.id !== profileId || !object(raw) || typeof raw.displayName !== 'string' || !raw.displayName.trim()) throw new ApiError('invalid');
     return { status: profile.status, name: raw.displayName };
   };
+  const readConsolidated = async (r: Owner, serial: number, signal: AbortSignal) => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      r.foregroundVerified = false;
+      const receivedAt = Date.now();
+      const raw = await controller.request('/me/home/snapshot', signal);
+      signal.throwIfAborted();
+      if (!valid(r, serial) || !accountId) throw new DOMException('Obsolete', 'AbortError');
+      const { home, name, status, projectedBoundary, reconciled } = parseHomeSnapshot(raw, accountId, profileId);
+      const serverTime = Date.parse(status.serverTime);
+      const deadlines = [status.nextRefreshAt, projectedBoundary].filter((d): d is string => d !== null).map(Date.parse);
+      for (const boundary of deadlines) {
+        if (!r.consumedBoundaries.has(boundary)) r.refreshBoundaries.add(boundary);
+      }
+      const estimatedNow = serverTime + Math.max(0, Date.now() - receivedAt);
+      const crossed = [...r.refreshBoundaries].some(d => d > serverTime && d <= estimatedNow);
+      if (reconciled && !crossed) {
+        return { home, projectedBoundary, rawQueue: null, profile: { status: home.profileStatus, name },
+          sample: { status, receivedAt, serverTime } };
+      }
+    }
+    throw new ApiError('invalid');
+  };
+  const readOrdered = async (r: Owner, serial: number, signal: AbortSignal, queue: QueueCheck, baseline?: StatusSample, pendingProfile?: Promise<ProfileSample>) => {
+    const sample = baseline ?? await readStatus(r, serial, signal);
+    signal.throwIfAborted();
+    const [profile, rawQueue, rawHome] = await Promise.all([
+      pendingProfile ?? readProfile(signal),
+      queue === true ? controller.request('/matchmaking/queue', signal) : Promise.resolve(null),
+      controller.request('/me/home', signal),
+    ]);
+    signal.throwIfAborted();
+    return { sample, profile, rawQueue, projectedBoundary: null, home: parseHome(rawHome) };
+  };
   const load = async (r: Owner, serial: number, signal: AbortSignal, queue: QueueCheck = false, sample?: StatusSample, profileRead?: Promise<ProfileSample>, explicitRecovery = false) => {
     const finish = notificationObserver.current?.beginHomeRead(signal);
     try { return await loadSnapshot(r, serial, signal, queue, sample, profileRead, explicitRecovery); }
@@ -54,16 +87,10 @@ export function useHome(controller: SessionController, active = true, observer?:
   const loadSnapshot = async (r: Owner, serial: number, signal: AbortSignal, queue: QueueCheck, sample?: StatusSample, profileRead?: Promise<ProfileSample>, explicitRecovery = false) => {
     const account = controller.snapshot.account;
     if (!account) throw new ApiError('invalid');
-    // Capture baseline before projection: a concurrent invalidation stays observable.
-    const { status, receivedAt, serverTime } = sample ?? await readStatus(r, serial, signal);
-    signal.throwIfAborted();
-    const [profile, rawQueue, rawHome] = await Promise.all([
-      profileRead ?? readProfile(signal),
-      queue === true ? controller.request('/matchmaking/queue', signal) : Promise.resolve(null),
-      controller.request('/me/home', signal),
-    ]);
-    signal.throwIfAborted();
-    const home = parseHome(rawHome);
+    const projection = queue || profileRead
+      ? await readOrdered(r, serial, signal, queue, sample, profileRead)
+      : await readConsolidated(r, serial, signal);
+    const { profile, rawQueue, home, sample: { status, receivedAt, serverTime } } = projection;
     // Re-entry can win after DELETE. Verify membership before exposing that surface.
     const queued = queue === true ? parseQueue(rawQueue, account.id)
       : queue === 'confirmed-leave' && home.matchmaking.inQueue
@@ -84,7 +111,7 @@ export function useHome(controller: SessionController, active = true, observer?:
       r.foregroundVerified = document.visibilityState === 'visible';
       setState(s => ({ ...s, model, blocked: r.uncertain, locationFailure: home.matchmaking.inQueue ? null : s.locationFailure,
         error: r.uncertain || (s.locationFailure && !home.matchmaking.inQueue) ? s.error : '' }));
-      notificationObserver.current?.observeHome(home, status, receivedAt);
+      notificationObserver.current?.observeHome(home, status, receivedAt, projection.projectedBoundary);
       return home;
     }
     return null;

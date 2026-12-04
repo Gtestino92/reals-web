@@ -25,8 +25,9 @@ try {
     window.renderAdmin=(admin=true,regular=false,provider='google.com',login=false)=>{root?.unmount();history.replaceState(null,'',regular?'/':'/admin');window.writes=[];window.calls=[];window.queue=Array.from({length:21},(_,i)=>({...fixtures.photo,photoId:'p'+i,displayName:'Foto '+i,readUrl:'data:invalid'}));
       let next;window.replaceIdentity=()=>next({uid:'ordinary',emailVerified:true,getIdToken:async()=>'ordinary',reload:async()=>{}});
       root=ReactDOM.createRoot(el);root.render(React.createElement(OperationalApp,{firebase:{service:{googleContext:async()=>({provider,authTime:Date.now()}),reauthenticateGoogle:async()=>{},observe:observer=>{next=observer;observer(login?null:{uid:admin?'admin':'ordinary',emailVerified:true,getIdToken:async()=>admin?'admin':'ordinary',reload:async()=>{}});return()=>{}},signIn:async()=>({uid:'admin',emailVerified:true,getIdToken:async()=>'admin',reload:async()=>{}}),google:async()=>({uid:'admin',emailVerified:true,getIdToken:async()=>'admin',reload:async()=>{}}),signOut:async()=>next(null)},localVerification:false},api:new ApiClient(async(path,o)=>{window.calls.push(path);if(o.headers['X-Firebase-AppCheck']!=='synthetic-app-check')throw Error('Missing App Check');if(path.startsWith('/api/admin/')&&o.headers['X-Reals-Admin-Grant']!=='A'.repeat(43))throw Error('Missing grant');let data,status=200;
-        if(path==='/api/me'){if(window.pauseBootstrap)await new Promise(resolve=>{window.finishBootstrap=resolve});data={id:'u',status:'ACTIVE'};}
+        if(path==='/api/me/bootstrap'){if(window.pauseBootstrap)await new Promise(resolve=>{window.finishBootstrap=resolve});data={account:{id:'u',status:'ACTIVE'},profile:{id:'p',userId:'u',status:'ACTIVE',countryCode:'AR'},legalStatus:{requirementsSatisfied:true,documents:[]},currentDocuments:{documents:[]}};}
         else if(path==='/api/me/profile')data={...defaults,id:'p',userId:'u',status:'ACTIVE',displayName:'Operador',birthDate:'1990-01-01',city:'Ciudad',countryCode:'AR',authenticityVerificationStatus:'STALE'};
+        else if(path==='/api/me/home/snapshot') {data={home:emptyHome(),profile:{id:'p',userId:'u',status:'ACTIVE',displayName:'Operador'},statusBefore:homeStatus(),nextRefreshAt:null,reconciled:true};}
         else if(path==='/api/me/home')data=emptyHome();
         else if(path==='/api/me/home/status')data=homeStatus();
         else if(path==='/api/reference/affinity-questions')data={catalogVersion:'empty',categories:[],questions:[]};
@@ -87,11 +88,11 @@ try {
     }
     await evaluate("document.getElementById('admin-totp').focus()");await call('Input.insertText',{text:'012345'});
     await button('Siguiente');await wait("document.body.textContent.includes('Foto 20')",'local page 2');
-    const beforeSwitch=await evaluate("({timeOrigin:performance.timeOrigin,verifies:calls.filter(p=>p==='/api/admin-auth/verify').length,bootstraps:calls.filter(p=>p==='/api/me').length})");
+    const beforeSwitch=await evaluate("({timeOrigin:performance.timeOrigin,verifies:calls.filter(p=>p==='/api/admin-auth/verify').length,bootstraps:calls.filter(p=>p==='/api/me/bootstrap').length})");
     await evaluate("window.panelBeforeSwitch=document.querySelector('main');window.visibilityProbe={hidden:0,pagehide:0};document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden')visibilityProbe.hidden++});window.addEventListener('pagehide',()=>visibilityProbe.pagehide++)");
     const other=await call('Target.createTarget',{url:'about:blank'});await call('Target.activateTarget',{targetId:other.targetId});await delay(1000);
     await call('Target.activateTarget',{targetId:target.id});await wait("document.visibilityState==='visible'",'return to Reals tab');await delay(100);
-    const afterSwitch=await evaluate("({timeOrigin:performance.timeOrigin,verifies:calls.filter(p=>p==='/api/admin-auth/verify').length,bootstraps:calls.filter(p=>p==='/api/me').length,revokes:calls.filter(p=>p==='/api/admin-auth/revoke').length,samePanel:panelBeforeSwitch===document.querySelector('main'),probe:visibilityProbe})");
+    const afterSwitch=await evaluate("({timeOrigin:performance.timeOrigin,verifies:calls.filter(p=>p==='/api/admin-auth/verify').length,bootstraps:calls.filter(p=>p==='/api/me/bootstrap').length,revokes:calls.filter(p=>p==='/api/admin-auth/revoke').length,samePanel:panelBeforeSwitch===document.querySelector('main'),probe:visibilityProbe})");
     check(afterSwitch.probe.hidden>0&&afterSwitch.probe.pagehide===0,'unrelated tab triggers visibility, not pagehide');
     check(beforeSwitch.timeOrigin===afterSwitch.timeOrigin,'same document after tab switch');
     check(afterSwitch.samePanel,'same backoffice DOM after tab switch');

@@ -54,6 +54,8 @@ await withIdentityChrome(async ({ call, evaluate }) => {
       requests.push([path, options?.method]);
       const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
       switch (path) {
+        case '/api/me/bootstrap': return json({ account:{id:'u',status:'ACTIVE'},profile:{id:'p',userId:'u',status:'ACTIVE',countryCode:'AR'},legalStatus:{requirementsSatisfied:true,documents:[]},currentDocuments:{documents:[]} });
+        case '/api/me/home/snapshot': return json({ home, profile:{id:'p',userId:'u',status:'ACTIVE',displayName:'Lucía'},statusBefore:{version:1,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()},nextRefreshAt:null,reconciled:true });
         case '/api/me': return json({ id: 'u', status: 'ACTIVE' });
         case '/api/me/profile': return json({ id: 'p', userId: 'u', status: 'ACTIVE', displayName: 'Lucía' });
         case '/api/me/home': return json(home);

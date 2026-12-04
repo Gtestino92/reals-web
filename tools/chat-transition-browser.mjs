@@ -106,6 +106,8 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
           '/matches/m/chat':{id:'c',matchId:'m',chatType:'FIRST_CHAT',status:'ACTIVE',partner:{userId:'them',displayName:'María'},myDecision:'PENDING',partnerDecision:'PENDING',timeoutAt:new Date(Date.now()+600000).toISOString(),serverTime:now,sharedContactRange:'ONE_TO_FIVE'},
           '/chats/c/exit-requests':[], '/chats/c/messages':messages,
         };
+        data['/me/bootstrap'] = { account:data['/me'], profile:{countryCode:'AR', ...profile}, legalStatus:data['/me/legal-status'], currentDocuments:data['/legal/documents/current'] };
+        data['/me/home/snapshot'] = { home:data['/me/home'], profile, statusBefore:data['/me/home/status'], nextRefreshAt:null, reconciled:true };
         let value = data[path];
         if (path === '/chats/c/messages/1/reaction') {
           await pause(400); messages[0].reactionType = 'HEART'; value = messages[0];
@@ -154,7 +156,7 @@ for (const [engine, launcher] of Object.entries({ chromium, webkit })) {
         const stages = [...new Set(samples.slice(0,queue).map(f=>f.status).filter(Boolean))];
         const work = samples.slice(queue,end+1);
         const first = work.find(f=>f.heading==='Encontramos a alguien'||f.chrome);
-        const discovered = performance.getEntriesByName(location.origin+'/synthetic/me/home').at(-1).responseEnd;
+        const discovered = performance.getEntriesByName(location.origin+'/synthetic/me/home/snapshot').at(-1).responseEnd;
         const ready = samples.find(f=>f.chrome && f.heading==='María' && f.ready);
         return { stages, discoveryToReadyMs:Math.round(ready.t-discovered), signOutFrames:samples.slice(0,queue).filter(f=>f.exit).length, homeFrames:work.filter(f=>f.heading==='Inicio').length, incompleteFrames:work.filter(f=>f.chrome).length, visiblePreparationMs:first ? Math.round(work.at(-1).t-first.t) : null };
       });

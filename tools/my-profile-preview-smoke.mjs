@@ -19,7 +19,12 @@ const server = createServer(async (req,res) => {
   let raw = ''; for await (const chunk of req) raw += chunk;
   const body = raw ? JSON.parse(raw) : null, path = req.url, method = req.method;
   let result, status = 200;
-  if (path === '/me') result = { id:'u', status:'ACTIVE' };
+  if (path === '/me/bootstrap') {
+    const account = { id: 'u', status: 'ACTIVE' };
+    result = account.status === 'DELETED' ? { account, profile: null, legalStatus: null, currentDocuments: null }
+      : { account, profile: { id: 'p', userId: 'u', countryCode: 'AR', status: f.status, displayName: 'Lucía' }, legalStatus: { requirementsSatisfied: true, documents: [] }, currentDocuments: { documents: [] } };
+  }
+  else if (path === '/me') result = { id:'u', status:'ACTIVE' };
   else if (path === '/me/profile') result = { id:'p', userId:'u', status:f.status, displayName:'Lucía', birthDate:'1995-01-01', gender:'FEMALE', lookingForGenders:['MALE'], intention:'DATE', city:'Córdoba', countryCode:'AR', bio:'Bio guardada', preferredMinAge:18, preferredMaxAge:45, maxDistanceKm:50, authenticityVerificationStatus:'STALE' };
   else if (path === '/reference/countries') result = [{ code:'AR', displayName:'Argentina' }];
   else if (path === '/me/legal-status') result = { requirementsSatisfied:true, documents:[] };
@@ -27,7 +32,10 @@ const server = createServer(async (req,res) => {
   else if (path === '/me/profile/photos') result = [];
   else if (path === '/matchmaking/queue') result = { userId:'u', inQueue:false };
   else if (path === '/me/home/status') result = { version:1, dirty:false, nextRefreshAt:null, serverTime:stamp };
-  else if (path === '/me/home') result = { profileStatus:f.status, matchmaking:{ inQueue:false, canSearch:true, blockedReason:null }, activeInteractionsSummary:{ activeInitialCount:0, activeConnectionCount:0, actionableConnectionCount:0, hasPendingSchedulingConnection:false }, pendingActions:[], nextSteps:[], passiveNotices:[] };
+  else if (path === '/me/home' || path === '/me/home/snapshot') {
+    const home = { profileStatus:f.status, matchmaking:{ inQueue:false, canSearch:true, blockedReason:null }, activeInteractionsSummary:{ activeInitialCount:0, activeConnectionCount:0, actionableConnectionCount:0, hasPendingSchedulingConnection:false }, pendingActions:[], nextSteps:[], passiveNotices:[] };
+    result = path === '/me/home' ? home : { home, profile: { id: 'p', userId: 'u', countryCode: 'AR', status: f.status, displayName: 'Lucía' }, statusBefore: { version: 1, dirty: false, nextRefreshAt: null, serverTime: new Date().toISOString() }, nextRefreshAt: null, reconciled: true };
+  }
   else if (path === '/reference/affinity-questions') result = { catalogVersion:'empty', categories:[], questions:[] };
   else if (path === '/me/profile/affinity-answers') result = { answers:[] };
   else if (path === '/reference/profile-questions') result = catalog;
