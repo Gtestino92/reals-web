@@ -53,16 +53,20 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   useEffect(() => {
     const epoch = ++lease.current;
     session.start();
+    const owner = controller.sessionSignal;
+    const retire = () => session.dispose();
+    if (owner?.aborted) { retire(); return; }
+    owner?.addEventListener('abort',retire,{once:true});
     // Defer until setup survives StrictMode cleanup, before consuming the one-shot intent.
     let cancelled = false;
     queueMicrotask(() => { if (!cancelled) { if (entryIntent) void session.openFromUserAction(entryIntent); else if (!restoredSession || !session.getSnapshot().status) void session.refresh(); } });
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void session.poll(); },2500);
     const clock = window.setInterval(() => tick(v => v+1),500);
-    const resume = () => { session.invalidateForeground(); if (document.visibilityState === 'visible') void session.resume(); };
+    const resume = () => { session.invalidateForeground(); if (document.visibilityState === 'visible') { tick(v => v+1); void session.resume(); } };
     window.addEventListener('online',session.online); window.addEventListener('offline',session.offline);
     if (navigator.onLine === false) session.offline();
     document.addEventListener('visibilitychange',resume);
-    return () => { cancelled = true; clearInterval(timer); clearInterval(clock); window.removeEventListener('online',session.online); window.removeEventListener('offline',session.offline); document.removeEventListener('visibilitychange',resume); queueMicrotask(() => { if (lease.current === epoch) session.dispose(); }); };
+    return () => { cancelled = true; owner?.removeEventListener('abort',retire); clearInterval(timer); clearInterval(clock); window.removeEventListener('online',session.online); window.removeEventListener('offline',session.offline); document.removeEventListener('visibilitychange',resume); queueMicrotask(() => { if (lease.current === epoch) session.dispose(); }); };
   },[session]);
   const s = state.status, p = session.rules, now = session.now;
   const presentation = secondPresentation(s,now);
@@ -94,8 +98,8 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   const returned = useRef(false);
   useEffect(() => { if (state.returnHome && !returned.current) { returned.current = true; onHome(state.returnHome); } },[state.returnHome,onHome]);
   useEffect(() => {
-    if (presentation === 'terminal-unavailable' && !state.busy && !returned.current) { returned.current = true; onHome('Este segundo chat ya no est\u00e1 disponible.'); }
-  },[presentation,state.busy,onHome]);
+    if (presentation === 'terminal-unavailable' && !state.outgoing && !state.busy && !returned.current) { returned.current = true; onHome('Este segundo chat ya no est\u00e1 disponible.'); }
+  },[presentation,state.busy,state.outgoing,onHome]);
   useEffect(() => { session.checkAbsoluteExpiry(); },[session,now,state.busy]);
   useEffect(() => {
     if (state.audioAccess === 'RESTRICTED' && !state.outgoing && reply?.type === 'MESSAGE' && reply.messageType === 'AUDIO' && reply.senderId !== session.me) setReply(null);

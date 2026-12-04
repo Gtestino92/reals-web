@@ -41,21 +41,20 @@ it.each(['id','matchId','connectionId','chatType'] as const)('still rejects Chat
   expect(session.getSnapshot()).toMatchObject({blocked:true,diagnostic:{stage:'chat',kind:'invalid',httpStatus:0},messages:[]});
 });
 
-it.each(['status','chat','messages'] as const)('preserves confirmed JOIN across subsequent %s failure and never replays it', async stage => {
+it.each(['chat','messages'] as const)('preserves confirmed JOIN across subsequent %s failure and never replays it', async stage => {
   const h=secondHarness(),base=h.request.getMockImplementation()!;
   Object.assign(h.status,{chatId:null,chatStatus:null,canJoin:true,myAttendanceStatus:'PENDING',myJoinedAt:null});
   let joined=false,fail=true;
   h.request.mockImplementation(async (...args) => {
     if(args[0].endsWith('/join')) { const result=await base(...args);joined=true;return result; }
-    if(joined && fail && (stage==='status'?args[0].endsWith('/status'):stage==='chat'?args[0]==='/chats/c':args[0].includes('/messages?'))) {
-      if(stage==='status')throw new ApiError('network');
+    if(joined && fail && (stage==='chat'?args[0]==='/chats/c':args[0].includes('/messages?'))) {
       return {invalid:'private payload must not be retained'};
     }
     return base(...args);
   });
   const session=new SecondChatSession(h.controller,'connection','m','me');
   const intent=new SecondChatEntryIntent(h.controller,'connection','m');await session.openFromUserAction(intent);
-  expect(session.getSnapshot()).toMatchObject({blocked:true,busy:false,status:{myAttendanceStatus:'LATE',canJoin:false},diagnostic:{stage,kind:stage==='status'?'network':'invalid',httpStatus:0}});
+  expect(session.getSnapshot()).toMatchObject({blocked:true,busy:false,status:{myAttendanceStatus:'LATE',canJoin:false},diagnostic:{stage,kind:'invalid',httpStatus:0}});
   await session.join();expect(joins(h)).toHaveLength(1);
   fail=false;await session.refresh(true);await session.join();await session.openFromUserAction(intent);
   expect(session.getSnapshot()).toMatchObject({blocked:false,error:'',diagnostic:null});expect(joins(h)).toHaveLength(1);

@@ -36,7 +36,7 @@ export function VisualReview({ controller, matchId, onBack, onFinished = onBack,
   },[model]);
   useEffect(()=>{void model.refresh(false,true);},[model,session.authContextVersion]);
   const expiry=state.profile?.visualExpiresAt;
-  useEffect(()=>{if(!expiry)return;const ms=Date.parse(expiry)-Date.now();if(ms<=0)return;const timer=setTimeout(()=>void model.refresh(),Math.min(ms,2147483647));return()=>clearTimeout(timer);},[model,expiry]);
+  useEffect(()=>{if(!expiry)return;const ms=Date.parse(expiry)-Date.now();if(ms<=0)return;const timer=setTimeout(()=>{model.conceal();void model.refresh();},Math.min(ms,2147483647));return()=>clearTimeout(timer);},[model,expiry]);
   const visible=model.context===context&&session.phase==='ready';
   const profile=visible?state.profile:null;
   const expired=!!expiry&&Date.parse(expiry)<=now;
@@ -65,17 +65,18 @@ export function VisualReview({ controller, matchId, onBack, onFinished = onBack,
   useEffect(()=>{if(!leaving)return;const d=leaveDialog.current;d?.showModal();return()=>{d?.close();if(leaveFocus.current?.isConnected)leaveFocus.current.focus({preventScroll:true});};},[leaving]);
   const defer=()=>{if(model.getSnapshot().pending)return;if(navigation)onBack();else if(requestLeave(onBack))onBack();};
   const returnAction=<section className="visual-defer"><p>{profile&&!expired?'Pod\u00e9s retomar este descubrimiento desde Actividad antes de que venza el plazo.':'Pod\u00e9s volver a Actividad para consultar el estado o reintentar.'}</p><button className="login-button login-outlined" disabled={!!state.pending} onClick={defer}>Decidir más tarde</button></section>;
+  const feedback=state.error&&<><p role="alert" className="home-error">{state.error}</p>{!state.terminal&&<button className="login-button login-outlined" disabled={state.busy||!!state.pending} onClick={()=>void model.refresh()}>Reintentar</button>}</>;
+  const localSaveError=state.errorSection==='save'&&profile&&!concealed;
   const photo=(index:number)=>{const p=profile?.photos[index];return p&&<ProfileImage key={JSON.stringify([context,matchId,profile.profileId,photoIdentity(p.id,p.url)])} retryEpoch={state.imageRetry} onRetry={()=>void model.refresh(true)} url={p.url} label={`Foto ${index+1} de ${profile.photos.length} de ${profile.displayName}`} eager={index===0}/>;};
   return <section className="visual-review" aria-busy={state.busy&&!profile}>
     <header className="visual-header"><div className="home-heading visual-toolbar"><h2 ref={heading} tabIndex={-1}>Descubrimiento</h2><div className="chat-overflow" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu(false);}} onKeyDown={e=>{if(e.key==='Escape'){setMenu(false);menuButton.current?.focus();}}}>
-      <button ref={menuButton} className="login-button login-outlined" aria-label="Más acciones" aria-haspopup="menu" aria-expanded={menu} disabled={disabled} onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();setMenu(true);}}} onClick={()=>setMenu(v=>!v)}><ChatIcon name="more"/></button>
+      <button ref={menuButton} className="login-button login-outlined" aria-label="Más acciones" aria-haspopup="menu" aria-expanded={menu} disabled={concealed||!profile} onKeyDown={e=>{if(e.key==='ArrowDown'){e.preventDefault();setMenu(true);}}} onClick={()=>setMenu(v=>!v)}><ChatIcon name="more"/></button>
       {menu&&<div className="chat-menu" role="menu"><button ref={menuItem} role="menuitem" onClick={()=>{setMenu(false);setDialog(true);}}>Bloquear a esta persona</button></div>}
     </div></div></header>
     <p>Conocé su perfil antes de decidir si querés continuar.</p>
     {expiry&&<p>{deadline(expiry,now,true)}</p>}
     {!profile&&state.busy&&<ProfilePlaceholder label="Cargando descubrimiento…"/>}
-    {state.error&&<p role="alert" className="home-error">{state.error}</p>}
-    {state.error&&!state.terminal&&<button className="login-button login-outlined" disabled={state.busy||!!state.pending} onClick={()=>void model.refresh()}>Reintentar</button>}
+    {!localSaveError&&feedback}
     {expired?<p role="status">El descubrimiento venció. Actualizando estado...</p>:expiry&&Date.parse(expiry)-now<=600000&&<aside className="home-notice">Descubrimiento por vencer. El descubrimiento vence pronto. Completá tu decisión para no perder esta oportunidad.</aside>}
     {(!profile||concealed)&&returnAction}
     <div className={`visual-content${concealed ? ' visual-concealed' : ''}`} style={{ visibility: concealed ? 'hidden' : 'visible' }} inert={concealed} aria-hidden={concealed}>
@@ -93,10 +94,11 @@ export function VisualReview({ controller, matchId, onBack, onFinished = onBack,
         <div className="visual-message-action">{profile.partnerPersonalMessageSubmitted&&!state.messageLoaded&&<button className="login-button login-outlined" disabled={disabled} onClick={()=>void model.act('read')}>{state.messageError?'Reintentar lectura':'Leer mensaje'}</button>}</div>
       </section>}
       <section className="home-card visual-section"><h3>Mi mensaje personal</h3>
-        {profile.myPersonalMessageSubmitted?<p>Ya guardaste tu mensaje personal. No se puede modificar.</p>:<><label>Mensaje personal<textarea value={draft} maxLength={280} rows={3} disabled={disabled} onChange={e=>setDraft(e.target.value.slice(0,280))}/></label><p>{draft.length}/280</p>{draft&&!validMessage(draft)&&<p>El mensaje personal no es válido.</p>}<button className="login-button login-outlined" disabled={disabled||!validMessage(draft)} onClick={()=>void model.act('save',draft)}>{state.pending==='save'?'Guardando...':'Guardar mensaje'}</button></>}
+        {profile.myPersonalMessageSubmitted?<p>Ya guardaste tu mensaje personal. No se puede modificar.</p>:<><label>Mensaje personal<textarea value={draft} maxLength={280} rows={3} disabled={!!state.pending&&state.pending!=='read'||state.uncertain} onChange={e=>setDraft(e.target.value.slice(0,280))}/></label><p>{draft.length}/280</p>{draft&&!validMessage(draft)&&<p>El mensaje personal no es válido.</p>}<button className="login-button login-outlined" disabled={disabled||!validMessage(draft)} onClick={()=>void model.act('save',draft)}>{state.pending==='save'?'Guardando...':'Guardar mensaje'}</button></>}
+        {localSaveError&&feedback}
         {state.notice&&<p role="status">{state.notice}</p>}
       </section>
-      <section className="home-card visual-section"><h3>Tu decisión</h3><p>Si vos y {profile.displayName || 'la otra persona'} aprueban, se crea la conexión para la siguiente etapa.</p><div className="visual-decisions"><button className="login-button login-primary" disabled={disabled} onClick={()=>void model.act('APPROVED')}>{state.pending==='APPROVED'?'Aprobando...':'Aprobar'}</button><button className="login-button login-outlined" disabled={disabled} onClick={()=>void model.act('REJECTED')}>{state.pending==='REJECTED'?'Rechazando...':'Rechazar'}</button></div></section>
+      <section className="home-card visual-section"><h3>Tu decisión</h3><p>Si vos y {profile.displayName || 'la otra persona'} aprueban, se crea la conexión para la siguiente etapa.</p><div className="visual-decisions"><button className="login-button login-primary" disabled={disabled||(profile.decisionRequiresPartnerPersonalMessageRead&&!profile.partnerPersonalMessageRead)} onClick={()=>void model.act('APPROVED')}>{state.pending==='APPROVED'?'Aprobando...':'Aprobar'}</button><button className="login-button login-outlined" disabled={disabled||(profile.decisionRequiresPartnerPersonalMessageRead&&!profile.partnerPersonalMessageRead)} onClick={()=>void model.act('REJECTED')}>{state.pending==='REJECTED'?'Rechazando...':'Rechazar'}</button></div></section>
     </>}
     </div>
     {profile&&!concealed&&returnAction}

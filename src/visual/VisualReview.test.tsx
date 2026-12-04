@@ -212,7 +212,7 @@ it('retries a failed image explicitly without reloading an already loaded siblin
  const {controller,request}=setup();render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');const images=screen.getAllByRole('img'),loaded=images[1]!;fireEvent.load(loaded);fireEvent.error(images[0]!);fireEvent.click(screen.getByRole('button',{name:'Reintentar foto'}));await waitFor(()=>expect(screen.getAllByRole('img')).toHaveLength(4));expect(screen.getAllByRole('img')[1]).toBe(loaded);expect(request).toHaveBeenCalledTimes(4);
 });
 it('guards a pending save synchronously and confirms a single successful immutable submission',async()=>{
- const {controller,request}=setup(),pending=deferred();const base=request.getMockImplementation()!;let saved=false;request.mockImplementation(async(...args)=>{if(args[2]==='PUT'){await pending.promise;saved=true;return undefined;}if(args[0].endsWith('/visual-profile'))return visualProfile({myPersonalMessageSubmitted:saved});return base(...args);});render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');fireEvent.change(screen.getByLabelText('Mensaje personal'),{target:{value:'Hola'}});const save=screen.getByRole('button',{name:'Guardar mensaje'});fireEvent.click(save);fireEvent.click(save);expect(screen.getByRole('button',{name:'Aprobar'})).toBeDisabled();await act(async()=>pending.resolve(undefined));await screen.findByText('Ya guardaste tu mensaje personal. No se puede modificar.');expect(request.mock.calls.filter(c=>c[2]==='PUT')).toHaveLength(1);
+ const {controller,request}=setup(),pending=deferred();const base=request.getMockImplementation()!;let saved=false;request.mockImplementation(async(...args)=>{if(args[2]==='PUT'){await pending.promise;saved=true;return undefined;}if(args[0].endsWith('/visual-profile'))return visualProfile({myPersonalMessageSubmitted:saved});return base(...args);});render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');fireEvent.change(screen.getByLabelText('Mensaje personal'),{target:{value:'Hola'}});const photo=screen.getAllByRole('img')[0];const save=screen.getByRole('button',{name:'Guardar mensaje'});fireEvent.click(save);fireEvent.click(save);expect(screen.getByRole('button',{name:'Aprobar'})).toBeDisabled();await act(async()=>pending.resolve(undefined));await screen.findByText('Ya guardaste tu mensaje personal. No se puede modificar.');expect(request.mock.calls.filter(c=>c[2]==='PUT')).toHaveLength(1);expect(screen.getAllByRole('img')[0]).toBe(photo);expect(request.mock.calls.filter(c=>c[0].endsWith('/visual-profile'))).toHaveLength(1);
 });
 
 it('removes protected images when the expiry timer fires in a hidden tab',async()=>{
@@ -284,4 +284,48 @@ it('does not restore an obsolete profile after a mutation block denial',async()=
  await act(async()=>old.resolve(visualProfile()));images.forEach(image=>{fireEvent.load(image);fireEvent.error(image);});const count=request.mock.calls.length;
  await act(async()=>{document.dispatchEvent(new Event('visibilitychange'));window.dispatchEvent(new Event('online'));});
  expect(screen.queryByRole('img')).toBeNull();expect(screen.queryByRole('button',{name:/Reintentar/})).toBeNull();expect(request).toHaveBeenCalledTimes(count);
+});
+it('withdraws photos when a foreground access check detects a block during a save',async()=>{
+ const {controller,request}=setup(), pending=deferred();
+ const base=request.getMockImplementation()!;
+ let blocked=false;
+ request.mockImplementation(async(...args)=>{
+   if(args[2]==='PUT')return pending.promise;
+   if(blocked&&args[0].endsWith('/visual-profile'))throw new ApiError('backend',409,'USER_PAIR_BLOCKED');
+   return base(...args);
+ });
+ const finish=vi.fn();
+ render(<VisualReview controller={controller} matchId="m" onBack={()=>{}} onFinished={finish}/>);
+ const draft=await screen.findByRole('textbox');
+ fireEvent.change(draft,{target:{value:'Hola'}});
+ fireEvent.click(screen.getByRole('button',{name:'Guardar mensaje'}));
+ blocked=true;
+ act(()=>document.dispatchEvent(new Event('visibilitychange')));
+ await waitFor(()=>expect(finish).toHaveBeenCalledWith('unavailable'));
+ await act(async()=>pending.resolve(undefined));
+ expect(screen.queryByRole('img')).toBeNull();
+ expect(finish).toHaveBeenCalledOnce();
+});
+it('keeps the draft editable and the loaded photo mounted during a delayed partner message read',async()=>{
+ const {controller,request}=setup(), pending=deferred(), base=request.getMockImplementation()!;
+ request.mockImplementation(async(...args)=>{
+   if(args[0].endsWith('/visual-profile'))return visualProfile({partnerPersonalMessageSubmitted:true});
+   if(args[0].endsWith('/partner'))return pending.promise;
+   return base(...args);
+ });
+ render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);
+ const read=await screen.findByRole('button',{name:'Leer mensaje'});
+ const photo=screen.getAllByRole('img')[0]!;
+ fireEvent.load(photo);
+ const draft=screen.getByRole('textbox');
+ fireEvent.click(read);
+ expect(draft).toBeEnabled();
+ fireEvent.change(draft,{target:{value:'Mi borrador'}});
+ expect(screen.getByRole('button',{name:'Guardar mensaje'})).toBeDisabled();
+ await act(async()=>pending.resolve({message:'Mensaje recibido'}));
+ expect(screen.getByText('Mensaje recibido')).toBeVisible();
+ expect(screen.getByRole('textbox')).toBe(draft);
+ expect(draft).toHaveValue('Mi borrador');
+ expect(screen.getAllByRole('img')[0]).toBe(photo);
+ expect(photo.closest('figure')).toHaveAttribute('data-image-state','loaded');
 });

@@ -74,7 +74,14 @@ it.each([false, true])('updates mounted Home presentation with Activity open=%s'
   const f = fixture(); render(<Home controller={f.controller}/>); await settle();
   if (activity) fireEvent.click(screen.getByRole('button', { name: 'Ver Actividad' }));
   expect(screen.queryByText('Descubrí el perfil')).toBeNull();
+  const retained = screen.getByRole('button', {name: activity ? 'Ver perfil' : 'Ver Actividad'});
+  document.documentElement.scrollTop = 180;
+  await tick();
+  expect(screen.getByRole('button', {name: activity ? 'Ver perfil' : 'Ver Actividad'})).toBe(retained);
   f.time(available + 1); await tick();
+  expect(screen.getByRole('button', {name: activity ? 'Ver perfil' : 'Ver Actividad'})).toBe(retained);
+  expect(document.documentElement.scrollTop).toBe(180);
+  document.documentElement.scrollTop = 0;
   if (activity) expect(screen.getByText('Descubrí el perfil')).toBeVisible();
   else expect(screen.getByRole('button', { name: 'Ver Actividad' })).toHaveTextContent('1 requieren tu acción');
   expect(f.count('/me/home')).toBe(2);
@@ -130,7 +137,10 @@ it.each([null, iso(available + 60_000)])('reconciles a previously advertised bou
 
 it('serializes concurrent manual refresh, online and interval reads', async () => {
   const f = fixture(), { result } = renderHook(() => useHome(f.controller)); await settle();
+  const retained = result.current.model;
   f.time(available + 1); f.hold('/me/home'); act(() => result.current.refresh()); await settle();
+  expect(result.current.model).toBe(retained);
+  expect(result.current.blocked).toBe(true);
   act(() => { result.current.refresh(); window.dispatchEvent(new Event('online')); }); await tick();
   expect(f.count('/me/home')).toBe(2);
   f.hold(); await act(async () => f.releases.shift()?.()); await settle();
@@ -223,6 +233,11 @@ it.each(['/me/home/status', '/me/profile', '/me/home'])('blocks on failed cancel
   f.fail(path); act(() => result.current.cancel()); await settle();
   expect(result.current.blocked).toBe(true);
   f.fail(); await tick(); expect(result.current.blocked).toBe(true);
+  f.hold('/me/home'); act(() => result.current.refresh()); await settle();
+  visibility('hidden'); f.hold(); visibility('visible'); await settle();
+  await act(async () => f.releases.shift()?.()); await settle();
+  expect(result.current.blocked).toBe(true);
+  expect(result.current.error).toBeTruthy();
   act(() => result.current.refresh()); await settle();
   expect(result.current.blocked).toBe(false);
   expect(f.request.mock.calls.filter(call => call[2] === 'DELETE')).toHaveLength(1);

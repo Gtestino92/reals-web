@@ -95,7 +95,7 @@ export class SecondChatSession {
   private audioLifecycleConflict = false;
   private attendanceUncertain = false;
   private identityCurrent() { const s = this.controller.getSnapshot?.(); return !s || s.phase === 'ready' && s.account?.id === this.me; }
-  constructor(private controller: Pick<SessionController,'request'> & Partial<Pick<SessionController,'getSnapshot'>>, readonly connectionId: string, readonly matchId: string, readonly me: string, partnerName?: string | null) { this.history = new ParticipantHistory(me); this.homePartnerName = partnerName?.trim() ?? ''; this.state = { ...this.state, partnerName: this.homePartnerName }; }
+  constructor(private controller: Pick<SessionController,'request'> & Partial<Pick<SessionController,'getSnapshot' | 'sessionSignal'>>, readonly connectionId: string, readonly matchId: string, readonly me: string, partnerName?: string | null) { this.history = new ParticipantHistory(me); this.homePartnerName = partnerName?.trim() ?? ''; this.state = { ...this.state, partnerName: this.homePartnerName }; }
   subscribe = (f: () => void) => { this.listeners.add(f); return () => { this.listeners.delete(f); }; };
   getSnapshot = () => this.state;
   private install(patch: Partial<State>) {
@@ -108,7 +108,11 @@ export class SecondChatSession {
   start() { if (this.retired || !this.identityCurrent()) return; if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.generation++; this.read = null; this.writing = false; this.entering = false; this.install({ partnerName: this.homePartnerName }); } }
   dispose() { this.postWriteRead?.abort(); this.postWriteRead = null; this.interruptedCursor = null; this.lastTextRefresh = 0; this.history.clear(); this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, textReady: false, pendingReaction: null, returnHome: null, status: null, partnerId: '', partnerName: '', outgoing: null, confirmed: null, messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
   get now() { return this.state.status ? Date.parse(this.state.status.serverTime) + Math.max(0, Date.now() - this.state.receivedAt) : Date.now(); }
-  get rules() { return secondPolicy(this.state.status,this.now); }
+  get rules() {
+    const status = this.state.status;
+    const now = this.expiryPending && status ? Math.max(this.now,Date.parse(status.absoluteExpiresAt)) : this.now;
+    return secondPolicy(status,now);
+  }
   get canReturnHome() { return !this.state.busy && !this.attendanceUncertain && (this.state.status ? this.rules.canReturn : !!this.state.diagnostic && [403,404].includes(this.state.diagnostic.httpStatus)); }
   private current(g: number, signal: AbortSignal) { return this.identityCurrent() && !this.retired && g === this.generation && !signal.aborted && !this.lifetime.signal.aborted; }
   private request(path: string, signal: AbortSignal, method = 'GET', body?: unknown) { return this.controller.request(path,signal,method,body); }
@@ -119,23 +123,32 @@ export class SecondChatSession {
     this.install({ status, receivedAt, partnerId, ...(!readable || replaced ? { messages: [], historyReady: false, historyLimited: false, blocked: true } : {}) });
     return readable;
   }
-  private async load(signal: AbortSignal, g: number, full = false, sent?: { allowOverlap: boolean; foregroundEpoch: number; chatId: string; cursor: string | undefined }) {
+  private async load(signal: AbortSignal, g: number, full = false, sent?: { allowOverlap: boolean; foregroundEpoch: number; chatId: string; cursor: string | undefined }, joinedStatus?: SecondStatus) {
     let stage: ReadStage = 'match';
     try {
       let partnerId = this.state.partnerId;
-      if (!partnerId) {
-        const match = await this.request(`/matches/${this.matchId}`,signal);
+      const matchRead = partnerId ? null : this.request(`/matches/${this.matchId}`,signal);
+      const statusRead = joinedStatus ? null : this.request(`/connections/${this.connectionId}/second-chat/status`,signal);
+      // Both endpoints authorize their own resource. Parse status only after verifying the match participants.
+      statusRead?.catch(() => {}); // Match validation can finish after a status failure.
+      if (matchRead) {
+        const match = await matchRead;
+        if (!this.current(g,signal)) return;
         if (!object(match) || match.id !== this.matchId || (match.userAId !== this.me && match.userBId !== this.me)) throw new ApiError('invalid');
         partnerId = str(match.userAId === this.me ? match.userBId : match.userAId);
         if (partnerId === this.me) throw new ApiError('invalid');
       }
       stage = 'status';
-      const status = parseSecondStatus(await this.request(`/connections/${this.connectionId}/second-chat/status`,signal),this.connectionId,[this.me,partnerId]);
-      const receivedAt = Date.now();
+      const status = joinedStatus ?? parseSecondStatus(await statusRead,this.connectionId,[this.me,partnerId]);
+      const receivedAt = joinedStatus ? this.state.receivedAt : Date.now();
       if (!this.current(g,signal)) return;
       // Install lifecycle immediately: slow message reads cannot extend write/retention windows.
       this.attendanceUncertain = false;
-      if (!this.installStatus(status, receivedAt, partnerId)) { this.install({ blocked: false }); return; }
+      if (!(joinedStatus ? this.rules.readable : this.installStatus(status, receivedAt, partnerId))) {
+        const unconfirmed = terminal(status) && this.state.outgoing;
+        this.install({ blocked: false, ...(unconfirmed ? { notice: 'El segundo chat terminó. No pudimos confirmar la entrega del mensaje.', error: '' } : {}) });
+        return;
+      }
       stage = 'chat';
       const sameChat = sent && sent.chatId === status.chatId && this.state.historyReady && !terminal(status);
       if (!sameChat) {
@@ -181,9 +194,10 @@ export class SecondChatSession {
       const messages = this.history.finishRead(incoming, bounded), outgoing = this.state.outgoing;
       const confirmed = outgoing && messages.some(m => confirmsOutgoing(m, outgoing, this.me));
       this.install({ messages, historyReady: true, blocked: false, historyLimited: limited,
-        ...(confirmed ? { error: '', retryBlocked: false, outgoing: null, confirmed: outgoing, confirmationVersion: this.state.confirmationVersion + 1 } : {}),
+        ...(confirmed ? { error: '', notice: '', retryBlocked: false, outgoing: null, confirmed: outgoing, confirmationVersion: this.state.confirmationVersion + 1 } : {}),
+        ...(terminal(status) && outgoing && !outgoing.file && !confirmed ? { error: '', notice: 'El segundo chat terminó. No pudimos confirmar la entrega del mensaje.' } : {}),
         ...(terminalAudio ? { error: '', diagnostic: null,
-          notice: confirmed || this.state.confirmed?.file ? 'El segundo chat terminó. Tu audio quedó guardado en la conversación.' : limited ? 'El segundo chat terminó. No pudimos verificar todo el historial del audio pendiente.' : this.audioLifecycleConflict ? 'El segundo chat terminó y ya no admite audios. El audio pendiente no se envió.' : 'El segundo chat terminó. El audio pendiente no se envió.',
+          notice: confirmed || this.state.confirmed?.file ? 'El segundo chat terminó. Tu audio quedó guardado en la conversación.' : limited ? 'El segundo chat terminó. No pudimos verificar todo el historial del audio pendiente.' : this.audioLifecycleConflict ? 'El segundo chat terminó y ya no admite audios. El audio pendiente no se envió.' : 'El segundo chat terminó. El audio pendiente no aparece en el historial.',
           ...(!limited || confirmed || this.state.confirmed?.file ? { outgoing: null, confirmed: null, retryBlocked: false } : {}) } : {}) });
     } catch (error) {
       if (this.current(g,signal) && pairBlocked(error)) this.observeAccess('RESTRICTED');
@@ -203,7 +217,7 @@ export class SecondChatSession {
       return;
     }
     const read = new AbortController(); this.read = read;
-    const signal = AbortSignal.any([read.signal,this.lifetime.signal]), g = ++this.generation;
+    const signal = AbortSignal.any([read.signal,this.lifetime.signal,this.controller.sessionSignal ?? this.lifetime.signal]), g = ++this.generation;
     this.install({ recovering });
     const task = this.load(signal,g,full || this.state.blocked); this.readTask = task;
     try {
@@ -238,7 +252,7 @@ export class SecondChatSession {
     return this.history.renew(this.controller, status.chatId, id, signal, current, this.observeAccess,
       messages => this.install({ messages }));
   };
-  resume = () => { if (this.writing || this.entering) return; this.read?.abort(); this.read = null; return this.refresh(); };
+  resume = () => { this.checkAbsoluteExpiry(); if (this.retired || this.writing || this.entering) return; this.read?.abort(); this.read = null; return this.refresh(); };
   private async write(path: string, method: string, body?: unknown, outgoing?: Outgoing, pendingAction: ChatAction | null = null, reactionId: string | null = null) {
     if ((this.writing && !(outgoing && !outgoing.file && this.state.textReady)) || this.lifetime.signal.aborted) return;
     const interrupted = this.state.textReady ? this.interruptedCursor : null;
@@ -247,12 +261,13 @@ export class SecondChatSession {
     this.interruptedCursor = null;
     this.writing = true; this.read?.abort(); this.read = null;
     if (path.endsWith('/join')) this.attendanceUncertain = true;
-    const g = ++this.generation, signal = this.lifetime.signal;
+    const g = ++this.generation, signal = AbortSignal.any([this.lifetime.signal,this.controller.sessionSignal ?? this.lifetime.signal]);
     this.install({ textReady: false, pendingReaction: reactionId, recovering: false, transientReadFailure: false, connectionError: '', busy: true, pendingAction, error: '', diagnostic: null, notice: '', ...(outgoing ? { confirmed: null, outgoing: { ...outgoing, phase: 'pending' } } : {}) });
     const chatId = this.state.status?.chatId;
     const sent = outgoing && !outgoing.file && this.state.historyReady && chatId
       ? { allowOverlap: !interrupted, foregroundEpoch: this.foregroundEpoch, chatId, cursor: interrupted ? interrupted.cursor : this.history.cursor(!this.alternate) } : undefined;
     let errorText = '';
+    let joinedStatus: SecondStatus | undefined;
     const safety = path.endsWith('/safety-cancellations') || path.endsWith('/block');
     try {
       const result = await this.request(path,signal,method,body);
@@ -260,6 +275,7 @@ export class SecondChatSession {
       if (path.startsWith(`/connections/${this.connectionId}/second-chat/`)) {
         const status = parseSecondStatus(result,this.connectionId,[this.me,this.state.partnerId]);
         if (path.endsWith('/join') && !['ON_TIME','LATE'].includes(status.myAttendanceStatus)) throw new ApiError('invalid');
+        if (path.endsWith('/join')) joinedStatus = status;
         // Preserve confirmed attendance even if the following chat/message read fails.
         this.attendanceUncertain = false;
         this.installStatus(status, Date.now(), this.state.partnerId);
@@ -289,7 +305,7 @@ export class SecondChatSession {
     try {
       const read = new AbortController();
       this.postWriteRead = read;
-      await this.load(AbortSignal.any([signal,read.signal]),g,!!outgoing,errorText ? undefined : sent);
+      await this.load(AbortSignal.any([signal,read.signal]),g,!!outgoing,errorText ? undefined : sent,joinedStatus);
       if (outgoing && this.state.confirmed?.clientMessageId === outgoing.clientMessageId) errorText = '';
       if (sent && !errorText && this.current(g,signal)) this.lastTextRefresh = Date.now();
       if (safety && this.current(g,signal) && ['CANCELLED','CLOSED'].includes(this.state.status?.chatStatus ?? '')) this.returnToHome('La interacci\u00f3n ya no est\u00e1 disponible. Actualizamos Inicio.');
@@ -310,7 +326,8 @@ export class SecondChatSession {
   checkAbsoluteExpiry = () => {
     if (this.retired || !this.identityCurrent()) return;
     if (this.rules.active && this.rules.expired) this.expiryPending = true;
-    if (this.expiryPending && !this.state.busy) this.returnToHome('El segundo chat venci\u00f3.');
+    const acknowledgedText = !!this.postWriteRead && !!this.state.confirmed && !this.state.confirmed.file;
+    if (this.expiryPending && !this.state.outgoing && (!this.state.busy || acknowledgedText)) this.returnToHome('El segundo chat venci\u00f3.');
   };
   prepareSafety = async () => {
     if (this.retired || this.writing || this.entering || this.lifetime.signal.aborted || !this.identityCurrent()) return false;
