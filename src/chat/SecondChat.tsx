@@ -59,8 +59,10 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void session.poll(); },2500);
     const clock = window.setInterval(() => tick(v => v+1),500);
     const resume = () => { session.invalidateForeground(); if (document.visibilityState === 'visible') void session.resume(); };
-    window.addEventListener('online',resume); document.addEventListener('visibilitychange',resume);
-    return () => { cancelled = true; clearInterval(timer); clearInterval(clock); window.removeEventListener('online',resume); document.removeEventListener('visibilitychange',resume); queueMicrotask(() => { if (lease.current === epoch) session.dispose(); }); };
+    window.addEventListener('online',session.online); window.addEventListener('offline',session.offline);
+    if (!navigator.onLine) session.offline();
+    document.addEventListener('visibilitychange',resume);
+    return () => { cancelled = true; clearInterval(timer); clearInterval(clock); window.removeEventListener('online',session.online); window.removeEventListener('offline',session.offline); document.removeEventListener('visibilitychange',resume); queueMicrotask(() => { if (lease.current === epoch) session.dispose(); }); };
   },[session]);
   const s = state.status, p = session.rules, now = session.now;
   const presentation = secondPresentation(s,now);

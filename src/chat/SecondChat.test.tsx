@@ -273,3 +273,26 @@ it('hides the selected reply while sending a quoted message', async () => {
   expect(outgoing?.querySelector('blockquote'))
     .toHaveTextContent('Hola, ¿cómo estás?');
 });
+
+it('blocks sending immediately offline and keeps the draft until online reconciliation finishes', async () => {
+  const {controller,request} = secondHarness();
+  render(<SecondChat controller={controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
+  const input = await screen.findByRole('textbox',{name:'Mensaje'});
+  fireEvent.change(input,{target:{value:'Mi borrador'}});
+  const send = screen.getByRole('button',{name:'Enviar mensaje'});
+  expect(send).toBeEnabled();
+  fireEvent(window,new Event('offline'));
+  expect(send).toBeDisabled();
+  let release!: () => void;
+  const base = request.getMockImplementation()!;
+  request.mockImplementationOnce(async (...args) => {
+    await new Promise<void>(resolve => { release = resolve; });
+    return base(...args);
+  });
+  fireEvent(window,new Event('online'));
+  expect(send).toBeDisabled();
+  expect(input).toHaveValue('Mi borrador');
+  await act(async () => release());
+  await waitFor(() => expect(send).toBeEnabled());
+  expect(input).toHaveValue('Mi borrador');
+});
