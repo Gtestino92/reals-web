@@ -605,3 +605,39 @@ it('restores outstanding send feedback after a failed poll and manual recovery',
   expect(session.getSnapshot().error).toBe(error);
   expect(request.mock.calls.filter(call => call[2] === 'POST')).toHaveLength(1);
 });
+
+it('clears send feedback when silent history confirms the uncertain message', async () => {
+  await session.refresh();
+  request.mockRejectedValueOnce(new ApiError('network'));
+  await session.send('Hola',null);
+  const outgoing = session.getSnapshot().outgoing;
+  if (!outgoing) throw new Error('Expected uncertain outgoing message');
+  expect(session.getSnapshot().error).toBeTruthy();
+  messages.push({...messageFixture('22','me'),content:'Hola',clientMessageId:outgoing.clientMessageId});
+  const base = request.getMockImplementation()!;
+  request.mockImplementation((...args) => args[0].includes('after=') ? Promise.resolve({messages:[messages.at(-1)],hasMore:false}) : base(...args));
+  await session.refresh(false,true);
+  expect(session.getSnapshot()).toMatchObject({error:'',outgoing:null,confirmationVersion:1});
+});
+
+it('rejects audio after offline, a late poll, and failed online reconciliation', async () => {
+  await session.refresh();
+  const base = request.getMockImplementation()!;
+  let release!: () => void;
+  request.mockImplementationOnce(async (...args) => {
+    await new Promise<void>(resolve => { release = resolve; });
+    return base(...args);
+  });
+  const stale = session.refresh(false,true);
+  session.offline();
+  release(); await stale;
+  const file = new Blob(['aac'],{type:'audio/mp4'});
+  await session.send('',null,file);
+  expect(session.getSnapshot()).toMatchObject({blocked:true,transientReadFailure:true});
+  request.mockRejectedValueOnce(new ApiError('network'));
+  await session.online();
+  await session.send('',null,file);
+  expect(request.mock.calls.filter(call => call[2] === 'POST')).toHaveLength(0);
+  await session.recover();
+  expect(session.getSnapshot()).toMatchObject({blocked:false,error:'',outgoing:null});
+});

@@ -10,6 +10,25 @@ type ExitAction = 'mutual' | 'acceptance' | 'rejection' | 'timeout';
 const finishedMatchStates = ['VISUAL_PHASE','VISUAL_APPROVED','CHAT_REJECTED','VISUAL_REJECTED','EXPIRED'];
 interface State { exitAction: ExitAction | null; textReady: boolean; foregroundVerified: boolean; pendingReaction: string | null; audioAccess: CounterpartAudioAccess; decisionPending: 'approve' | 'reject' | null; guidancePending: boolean; messageError: boolean; messagePending: boolean; confirmedReply: Reply | null; confirmedFile: Blob | null; reactionFeedback: 'pending' | 'error' | null; chat: Chat | null; messages: Message[]; exits: Exit[]; transientReadFailure: boolean; connectionError: string; recovering: boolean; busy: boolean; error: string; blocked: boolean; outgoing: Outgoing | null; confirmed: string | null; confirmationVersion: number; offset: number; historyLimited: boolean }
 export class ChatSession {
+  private network: 'online' | 'offline' | 'reconnecting' = 'online';
+  offline = () => {
+    this.network = 'offline';
+    if (this.read) {
+      this.read.abort();
+      this.read = null;
+      this.serial++;
+    }
+    this.install({
+      blocked: true, textReady: false, recovering: false,
+      transientReadFailure: !this.state.blocked || this.state.transientReadFailure,
+      connectionError: 'Sin conexión. Volvé a conectarte para enviar mensajes.',
+      busy: this.writing,
+    });
+  };
+  online = () => {
+    if (this.network === 'offline') this.network = 'reconnecting';
+    if (document.visibilityState === 'visible') return this.resume();
+  };
   private mutationError = '';
   private state: State = { exitAction: null, textReady: false, foregroundVerified: false, pendingReaction: null, audioAccess: 'UNKNOWN', decisionPending: null, guidancePending: false, messageError: false, messagePending: false, confirmedReply: null, confirmedFile: null, reactionFeedback: null, chat: null, messages: [], exits: [], recovering: false, transientReadFailure: false, connectionError: '', busy: false, error: '', blocked: true, outgoing: null, confirmed: null, confirmationVersion: 0, offset: 0, historyLimited: false };
   private readonly history: ParticipantHistory;
@@ -106,7 +125,7 @@ export class ChatSession {
     if (this.lifetime.signal.aborted) return;
     if (patch.error !== undefined) this.mutationError = patch.error;
     const connectionError = patch.connectionError ?? this.state.connectionError;
-    this.state = { ...this.state, ...patch, error: connectionError || this.mutationError };
+    this.state = { ...this.state, ...patch, ...(this.network !== 'online' ? { blocked: true, textReady: false } : {}), error: connectionError || this.mutationError };
     this.listeners.forEach(notify => notify());
   }
   start() { if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.read = null; this.writing = false; this.serial++; } }
@@ -290,7 +309,7 @@ export class ChatSession {
     // An older or background read may retain an existing range, but cannot grant a new one.
     if (this.history.access === 'RESTRICTED' || (!foregroundVerified && chat.sharedContactRange !== this.state.chat?.sharedContactRange)) delete chat.sharedContactRange;
     this.install({ foregroundVerified, chat: this.reconcileInactivity(chat), messages: merged, exits, offset, blocked: false,
-      ...(confirmed ? { outgoing: null, confirmed: outgoing.content, confirmedReply: outgoing.replyTo, confirmedFile: outgoing.file, confirmationVersion: this.state.confirmationVersion + 1 } : {}), historyLimited: this.state.historyLimited || (!cursor && messages.length >= 500) });
+      ...(confirmed ? { error: '', messageError: false, outgoing: null, confirmed: outgoing.content, confirmedReply: outgoing.replyTo, confirmedFile: outgoing.file, confirmationVersion: this.state.confirmationVersion + 1 } : {}), historyLimited: this.state.historyLimited || (!cursor && messages.length >= 500) });
   }
   private current(serial: number) {
     const owner = this.controller.getSnapshot();
@@ -324,6 +343,7 @@ export class ChatSession {
     return this.refresh(false, true);
   };
   refresh = async (full = false, silent = false, recovering = false) => {
+    if (this.network === 'offline') return;
     if (this.terminal || this.writing || this.read || !this.current(this.serial)) return;
     const read = new AbortController(); this.read = read;
     const signal = AbortSignal.any([read.signal, this.lifetime.signal]), serial = ++this.serial;
@@ -336,7 +356,14 @@ export class ChatSession {
     }, 30000) : undefined;
     read.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true });
     this.install({ recovering, busy: !this.state.chat });
-    try { await this.load(signal, serial, full || this.state.blocked); if (this.current(serial)) this.install({ transientReadFailure: false, connectionError: '', ...(!this.state.outgoing && (!silent || !this.mutationError) ? { error: '', reactionFeedback: null, messageError: false } : {}) }); }
+    try {
+      await this.load(signal, serial, full || this.state.blocked);
+      if (this.current(serial)) {
+        const reconnected = this.network === 'reconnecting';
+        this.network = 'online';
+        this.install({ ...(reconnected ? { blocked: false } : {}), transientReadFailure: false, connectionError: '', ...(!this.state.outgoing && (!silent || !this.mutationError) ? { error: '', reactionFeedback: null, messageError: false } : {}) });
+      }
+    }
     catch (error) {
       if (this.current(serial) && !signal.aborted && !this.terminalError(error)) {
         this.hideContactRange();

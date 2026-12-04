@@ -46,6 +46,26 @@ const terminal = (status: SecondStatus | null) => !!status && ['FINISHED','ABAND
 const audioConflictCodes = new Set(['CHAT_AUDIO_FEATURE_DISABLED','CHAT_AUDIO_GUIDANCE_REQUIRED','CHAT_AUDIO_GUIDANCE_NOT_AVAILABLE','CHAT_AUDIO_LIMIT_REACHED','CHAT_AUDIO_WAITING_FOR_BOTH','CHAT_AUDIO_NOT_AVAILABLE_YET','CHAT_NOT_AVAILABLE','SECOND_CHAT_EXPIRED','SECOND_CHAT_ALREADY_RESOLVED','SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED','SECOND_CHAT_JOIN_REQUIRED','CHAT_MUTUAL_CANCELLATION_PENDING']);
 /** Owns one connection and one authenticated lifetime. Only a confirmed text send may yield its complementary history read. */
 export class SecondChatSession {
+  private network: 'online' | 'offline' | 'reconnecting' = 'online';
+  offline = () => {
+    this.network = 'offline';
+    if (this.read) {
+      this.read.abort();
+      this.read = null;
+      this.readTask = null;
+      this.generation++;
+    }
+    this.install({
+      blocked: true, textReady: false, recovering: false,
+      transientReadFailure: !this.state.blocked || this.state.transientReadFailure,
+      connectionError: 'Sin conexión. Volvé a conectarte para enviar mensajes.',
+    });
+  };
+  online = () => {
+    this.invalidateForeground();
+    if (this.network === 'offline') this.network = 'reconnecting';
+    if (document.visibilityState === 'visible') return this.resume();
+  };
   private mutationError = '';
   private state: State = { recovering: false, transientReadFailure: false, connectionError: '', textReady: false, pendingReaction: null, audioAccess: 'UNKNOWN', returnHome: null, status: null, receivedAt: 0, messages: [], partnerId: '', partnerName: '', retryBlocked: false, busy: false, blocked: true, error: '', diagnostic: null, notice: '', outgoing: null, confirmed: null, confirmationVersion: 0, historyLimited: false, historyReady: false, entryPending: false, pendingAction: null };
   private readonly history: ParticipantHistory;
@@ -82,7 +102,7 @@ export class SecondChatSession {
     if (this.lifetime.signal.aborted) return;
     if (patch.error !== undefined) this.mutationError = patch.error;
     const connectionError = patch.connectionError ?? this.state.connectionError;
-    this.state = { ...this.state, ...patch, error: connectionError || this.mutationError };
+    this.state = { ...this.state, ...patch, ...(this.network !== 'online' ? { blocked: true, textReady: false } : {}), error: connectionError || this.mutationError };
     this.listeners.forEach(notify => notify());
   }
   start() { if (this.retired || !this.identityCurrent()) return; if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.generation++; this.read = null; this.writing = false; this.entering = false; this.install({ partnerName: this.homePartnerName }); } }
@@ -161,7 +181,7 @@ export class SecondChatSession {
       const messages = this.history.finishRead(incoming, bounded), outgoing = this.state.outgoing;
       const confirmed = outgoing && messages.some(m => confirmsOutgoing(m, outgoing, this.me));
       this.install({ messages, historyReady: true, blocked: false, historyLimited: limited,
-        ...(confirmed ? { outgoing: null, confirmed: outgoing, confirmationVersion: this.state.confirmationVersion + 1 } : {}),
+        ...(confirmed ? { error: '', retryBlocked: false, outgoing: null, confirmed: outgoing, confirmationVersion: this.state.confirmationVersion + 1 } : {}),
         ...(terminalAudio ? { error: '', diagnostic: null,
           notice: confirmed || this.state.confirmed?.file ? 'El segundo chat terminó. Tu audio quedó guardado en la conversación.' : limited ? 'El segundo chat terminó. No pudimos verificar todo el historial del audio pendiente.' : this.audioLifecycleConflict ? 'El segundo chat terminó y ya no admite audios. El audio pendiente no se envió.' : 'El segundo chat terminó. El audio pendiente no se envió.',
           ...(!limited || confirmed || this.state.confirmed?.file ? { outgoing: null, confirmed: null, retryBlocked: false } : {}) } : {}) });
@@ -171,6 +191,7 @@ export class SecondChatSession {
     }
   }
   refresh = async (full = false, silent = false, recovering = false): Promise<void> => {
+    if (this.network === 'offline') return;
     if (this.retired || !this.identityCurrent() || this.writing || this.lifetime.signal.aborted) return;
     if (this.read) {
       // Playback renewal needs a full snapshot, not the result of an incremental poll.
@@ -185,7 +206,14 @@ export class SecondChatSession {
     const signal = AbortSignal.any([read.signal,this.lifetime.signal]), g = ++this.generation;
     this.install({ recovering });
     const task = this.load(signal,g,full || this.state.blocked); this.readTask = task;
-    try { await task; if (this.current(g,signal)) this.install({ transientReadFailure: false, connectionError: '', diagnostic: null, ...(!silent && !this.state.outgoing ? { error: '' } : {}) }); }
+    try {
+      await task;
+      if (this.current(g,signal)) {
+        const reconnected = this.network === 'reconnecting';
+        this.network = 'online';
+        this.install({ ...(reconnected ? { blocked: false } : {}), transientReadFailure: false, connectionError: '', diagnostic: null, ...(!silent && !this.state.outgoing ? { error: '' } : {}) });
+      }
+    }
     catch (error) {
       if (this.current(g,signal) && !this.withdrawDeniedHistory(error)) {
         const failure = diagnostic(error);
@@ -198,7 +226,7 @@ export class SecondChatSession {
   recover = () => {
     if (this.writing || this.entering || this.state.recovering) return;
     this.read?.abort(); this.read = null;
-    return this.refresh(true, true, true);
+    return this.refresh(true, false, true);
   };
   renewAudio = async (id: string) => {
     const epoch = this.foregroundEpoch;
@@ -262,6 +290,7 @@ export class SecondChatSession {
       const read = new AbortController();
       this.postWriteRead = read;
       await this.load(AbortSignal.any([signal,read.signal]),g,!!outgoing,errorText ? undefined : sent);
+      if (outgoing && this.state.confirmed?.clientMessageId === outgoing.clientMessageId) errorText = '';
       if (sent && !errorText && this.current(g,signal)) this.lastTextRefresh = Date.now();
       if (safety && this.current(g,signal) && ['CANCELLED','CLOSED'].includes(this.state.status?.chatStatus ?? '')) this.returnToHome('La interacci\u00f3n ya no est\u00e1 disponible. Actualizamos Inicio.');
     }

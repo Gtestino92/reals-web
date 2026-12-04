@@ -649,3 +649,25 @@ it('renders invalid text feedback before the composer row', async () => {
   expect(screen.queryByText(/Usá texto sin/)).toBeNull();
   expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input);
 });
+it('blocks sending immediately offline and keeps the draft until online reconciliation finishes', async () => {
+  mount(); await ready();
+  const request = vi.mocked(controller.request);
+  const input = await screen.findByRole('textbox',{name:'Mensaje'});
+  fireEvent.change(input,{target:{value:'Mi borrador'}});
+  const send = screen.getByRole('button',{name:'Enviar mensaje'});
+  expect(send).toBeEnabled();
+  fireEvent(window,new Event('offline'));
+  expect(send).toBeDisabled();
+  let release!: () => void;
+  const base = request.getMockImplementation()!;
+  request.mockImplementationOnce(async (...args) => {
+    await new Promise<void>(resolve => { release = resolve; });
+    return base(...args);
+  });
+  fireEvent(window,new Event('online'));
+  expect(send).toBeDisabled();
+  expect(input).toHaveValue('Mi borrador');
+  await act(async () => release());
+  await waitFor(() => expect(send).toBeEnabled());
+  expect(input).toHaveValue('Mi borrador');
+});
