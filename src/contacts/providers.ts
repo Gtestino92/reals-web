@@ -4,11 +4,12 @@ import { object } from '../auth/api';
 export interface ContactRow { name: string; number: string }
 export type PickContacts = (signal: AbortSignal) => Promise<ContactRow[]>;
 export class ProviderError extends Error {}
+export const contactLimits = { rows: 4000, name: 200, number: 64 } as const;
 const oversized = () => new ProviderError('La agenda supera el límite de lectura de 4000 entradas. Elegí menos contactos desde el selector del dispositivo.');
 function append(rows: ContactRow[], name: unknown, number: unknown) {
   if (typeof number !== 'string' || !number.trim()) return;
-  if (rows.length >= 4000) throw oversized();
-  rows.push({ name: typeof name === 'string' ? name.slice(0, 200) : '', number: number.trim().length > 64 ? 'Teléfono demasiado largo (más de 64 caracteres)' : number.trim() });
+  if (rows.length >= contactLimits.rows) throw oversized();
+  rows.push({ name: typeof name === 'string' ? name.slice(0, contactLimits.name) : '', number: number.trim().length > contactLimits.number ? 'Teléfono demasiado largo (más de 64 caracteres)' : number.trim() });
 }
 
 // The native operation has no AbortSignal. Keep only its occupancy across views.
@@ -46,7 +47,7 @@ export async function preparePicker(): Promise<PickContacts | null> {
     finally { nativePickerOpen = false; }
     signal.throwIfAborted();
     if (!Array.isArray(contacts)) throw new ProviderError('El selector devolvió una respuesta inesperada.');
-    if (contacts.length > 4000) throw oversized();
+    if (contacts.length > contactLimits.rows) throw oversized();
     const rows: ContactRow[] = [];
     for (const person of contacts) {
       if (object(person) && Array.isArray(person.tel)) {
@@ -161,6 +162,7 @@ export async function prepareGoogle(clientId: string): Promise<PickContacts> {
 }
 
 export interface Providers {
+  vcard?: boolean;
   picker?: () => Promise<PickContacts | null>;
   google?: () => Promise<PickContacts>;
 }
@@ -172,6 +174,7 @@ export const providers: Providers = syntheticContacts ? {
     { name: 'Ejemplo A', number: '+12025550100' }, { name: 'Ejemplo B', number: '+12025550101' },
   ],
 } : {
+  ...(env.VITE_VCARD_CONTACTS_ENABLED === 'true' ? { vcard: true } : {}),
   ...(env.VITE_CONTACT_PICKER_ENABLED === 'true' ? { picker: preparePicker } : {}),
   ...(env.VITE_GOOGLE_CONTACTS_ENABLED === 'true' && env.VITE_GOOGLE_CONTACTS_CLIENT_ID ?
     { google: () => prepareGoogle(env.VITE_GOOGLE_CONTACTS_CLIENT_ID) } : {}),

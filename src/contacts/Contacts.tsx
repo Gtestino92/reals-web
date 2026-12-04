@@ -5,6 +5,7 @@ import { additionResult, contactStatus, type ImportMode, importResult, ownerPath
 import { ProviderError, providers, syntheticContacts, type Providers, type PickContacts, type ContactRow } from './providers';
 import { ContactHeader, ContactSkeleton } from './ContactLoading';
 import { Selection, type RegisterContactDialog } from './Selection';
+import { readVCard } from './vcard';
 import './contacts.css';
 
 const changed = 'El estado de tus contactos cambió. Revisalo y volvé a elegir si querés continuar.';
@@ -55,6 +56,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   const [googleRetry, setGoogleRetry] = useState(0);
   const [probeFailed, setProbeFailed] = useState(false);
   const [probing, setProbing] = useState(!!sources.picker);
+  const fileInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
   const [mutation, setMutation] = useState('');
   const lifetime = useRef<AbortSignal | null>(null);
@@ -173,7 +175,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   }, [available, sources]);
   function begin(next: 'writing' | 'provider' | 'native') {
     if (!lifetime.current || lifetime.current.aborted || operation.current) return null;
-    read.current?.abort();
+    if (next === 'writing') read.current?.abort();
     const task = new AbortController();
     operation.current = task; writing.current = next === 'writing';
     setPhase(next);
@@ -213,7 +215,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   function chooseMode(mode: ImportMode) {
     if (!status) return;
     const choice = choiceFor(mode, status);
-    if (picker && !sources.google) { void pick(choice, picker, true); return; }
+    if (picker && !sources.google && !sources.vcard) { void pick(choice, picker, true); return; }
     activeChoice.current = choice;
     setChooser(choice);
 
@@ -253,9 +255,9 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     }
   }
   const consent = status && status.acceptedConsentVersion === status.requiredConsentVersion;
-  const canImport = !stale && available && (!!picker || !!sources.google);
+  const canImport = !stale && available && (!!picker || !!sources.google || !!sources.vcard);
   const busy = phase !== 'idle';
-  const discovering = available && probing && !sources.google;
+  const discovering = available && probing && !sources.google && !sources.vcard;
   const initialLoading = (!status && !stale) || (discovering && status?.acceptedConsentVersion === null);
   return <section ref={root} className="home-account contacts"><ContactHeader onBack={() => { if (phase === 'native') release(); onBack(); }}/>
     {initialLoading && <ContactSkeleton/>}
@@ -286,6 +288,16 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
           {chooser && <h3>{chooser.mode === 'ADD' ? 'Agregar contactos' : 'Reemplazar selección'}</h3>}
           <p>Elegí de dónde importar tus contactos. Después podés revisar los teléfonos.</p>
           {picker && <button disabled={busy} onClick={() => void pick(chooser ?? choiceFor('REPLACE', status), picker, true)}>{syntheticContacts ? 'Elegir contactos sintéticos' : 'Elegir del dispositivo'}</button>}
+          {sources.vcard && <>
+            <p>Exportá tus contactos como vCard desde Contactos de iCloud o desde la agenda de tu dispositivo. Elegí el archivo para revisar sus teléfonos.</p>
+            <input key={status.mutationRevision + (chooser?.mode ?? '')} ref={fileInput} type="file" hidden accept=".vcf,text/vcard,text/x-vcard"
+              aria-label="Archivo de contactos" disabled={busy} onChange={event => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) void pick(chooser ?? choiceFor('REPLACE', status), signal => readVCard(file, signal));
+              }}/>
+            <button disabled={busy} onClick={() => fileInput.current?.click()}>Importar archivo de contactos (.vcf)</button>
+          </>}
           {sources.google && <><p>Google muestra los contactos guardados en la cuenta que elijas. Tu dispositivo o iCloud pueden tener otros contactos.</p>
           <button
             disabled={busy || (!google && !googleFailed)}
