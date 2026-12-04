@@ -569,3 +569,38 @@ it('verifies inactivity while an earlier stalled-send check is still pending', a
   expect(home).toHaveBeenCalledTimes(1);
   expect(writes()).toHaveLength(1);
 });
+
+it('clears a failed poll on silent recovery and supersedes a stalled poll on manual retry', async () => {
+  await session.refresh();
+  request.mockRejectedValueOnce(new ApiError('network'));
+  await session.refresh(false,true);
+  expect(session.getSnapshot()).toMatchObject({blocked:true,transientReadFailure:true});
+  expect(session.getSnapshot().error).toBeTruthy();
+  await session.refresh(false,true);
+  expect(session.getSnapshot()).toMatchObject({blocked:false,error:''});
+  let fail!: () => void;
+  request.mockImplementationOnce(() => new Promise((_,reject) => { fail = () => reject(new Error()); }));
+  const stale = session.refresh(false,true);
+  const retry = session.recover();
+  expect(session.getSnapshot().recovering).toBe(true);
+  await retry;
+  fail(); await stale;
+  expect(session.getSnapshot()).toMatchObject({recovering:false,blocked:false,error:''});
+});
+
+it('restores outstanding send feedback after a failed poll and manual recovery', async () => {
+  await session.refresh();
+  const base = request.getMockImplementation()!;
+  request.mockImplementation((...args) => args[2] === 'POST' ? Promise.reject(new ApiError('network')) : base(...args));
+  const file = new Blob(['aac'],{type:'audio/mp4'});
+  await session.send('',null,file);
+  const {outgoing,error} = session.getSnapshot();
+  expect(outgoing?.file).toBe(file);
+  expect(error).toBeTruthy();
+  request.mockRejectedValueOnce(new ApiError('network'));
+  await session.refresh(false,true);
+  await session.recover();
+  expect(session.getSnapshot().outgoing).toBe(outgoing);
+  expect(session.getSnapshot().error).toBe(error);
+  expect(request.mock.calls.filter(call => call[2] === 'POST')).toHaveLength(1);
+});

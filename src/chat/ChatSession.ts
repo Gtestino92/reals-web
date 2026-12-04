@@ -8,9 +8,10 @@ export type FirstChatClosure = boolean | 'local-expiry';
 export type { Outgoing } from './messageRequest';
 type ExitAction = 'mutual' | 'acceptance' | 'rejection' | 'timeout';
 const finishedMatchStates = ['VISUAL_PHASE','VISUAL_APPROVED','CHAT_REJECTED','VISUAL_REJECTED','EXPIRED'];
-interface State { exitAction: ExitAction | null; textReady: boolean; foregroundVerified: boolean; pendingReaction: string | null; audioAccess: CounterpartAudioAccess; decisionPending: 'approve' | 'reject' | null; guidancePending: boolean; messageError: boolean; messagePending: boolean; confirmedReply: Reply | null; confirmedFile: Blob | null; reactionFeedback: 'pending' | 'error' | null; chat: Chat | null; messages: Message[]; exits: Exit[]; busy: boolean; error: string; blocked: boolean; outgoing: Outgoing | null; confirmed: string | null; confirmationVersion: number; offset: number; historyLimited: boolean }
+interface State { exitAction: ExitAction | null; textReady: boolean; foregroundVerified: boolean; pendingReaction: string | null; audioAccess: CounterpartAudioAccess; decisionPending: 'approve' | 'reject' | null; guidancePending: boolean; messageError: boolean; messagePending: boolean; confirmedReply: Reply | null; confirmedFile: Blob | null; reactionFeedback: 'pending' | 'error' | null; chat: Chat | null; messages: Message[]; exits: Exit[]; transientReadFailure: boolean; connectionError: string; recovering: boolean; busy: boolean; error: string; blocked: boolean; outgoing: Outgoing | null; confirmed: string | null; confirmationVersion: number; offset: number; historyLimited: boolean }
 export class ChatSession {
-  private state: State = { exitAction: null, textReady: false, foregroundVerified: false, pendingReaction: null, audioAccess: 'UNKNOWN', decisionPending: null, guidancePending: false, messageError: false, messagePending: false, confirmedReply: null, confirmedFile: null, reactionFeedback: null, chat: null, messages: [], exits: [], busy: false, error: '', blocked: true, outgoing: null, confirmed: null, confirmationVersion: 0, offset: 0, historyLimited: false };
+  private mutationError = '';
+  private state: State = { exitAction: null, textReady: false, foregroundVerified: false, pendingReaction: null, audioAccess: 'UNKNOWN', decisionPending: null, guidancePending: false, messageError: false, messagePending: false, confirmedReply: null, confirmedFile: null, reactionFeedback: null, chat: null, messages: [], exits: [], recovering: false, transientReadFailure: false, connectionError: '', busy: false, error: '', blocked: true, outgoing: null, confirmed: null, confirmationVersion: 0, offset: 0, historyLimited: false };
   private readonly history: ParticipantHistory;
   get eligible() { return this.history.eligible; }
   private observeAccess = (access: CounterpartAudioAccess) => {
@@ -72,7 +73,7 @@ export class ChatSession {
     try {
       const failed = (error: unknown) => {
         if (ownsSend() && !this.terminalError(error))
-          this.install({ error: 'No pudimos verificar el estado del chat mientras se entrega el mensaje.' });
+          this.install({ connectionError: 'No pudimos verificar el estado del chat mientras se entrega el mensaje.' });
       };
       // Either read can establish closure before the other response arrives.
       await Promise.all([
@@ -101,7 +102,13 @@ export class ChatSession {
   constructor(private controller: SessionController, readonly matchId: string, readonly chatId: string, readonly me: string, private onTerminal: (message: string, closed: FirstChatClosure) => void) { this.history = new ParticipantHistory(me); }
   subscribe = (fn: () => void) => { this.listeners.add(fn); return () => { this.listeners.delete(fn); }; };
   getSnapshot = () => this.state;
-  private install(patch: Partial<State>) { if (!this.lifetime.signal.aborted) { this.state = { ...this.state, ...patch }; this.listeners.forEach(fn => fn()); } }
+  private install(patch: Partial<State>) {
+    if (this.lifetime.signal.aborted) return;
+    if (patch.error !== undefined) this.mutationError = patch.error;
+    const connectionError = patch.connectionError ?? this.state.connectionError;
+    this.state = { ...this.state, ...patch, error: connectionError || this.mutationError };
+    this.listeners.forEach(notify => notify());
+  }
   start() { if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.read = null; this.writing = false; this.serial++; } }
   dispose() { this.sendCheck?.abort(); this.sendCheck = null;this.postWriteRead?.abort(); this.postWriteRead = null; this.interruptedCursor = null; this.lastTextRefresh = 0; this.hideContactRange(); this.history.clear(); this.install({ textReady: false, foregroundVerified: false, pendingReaction: null, messages: [], blocked: true }); this.lifetime.abort(); this.read?.abort(); }
   private hideContactRange(background = false) {
@@ -157,7 +164,7 @@ export class ChatSession {
       } else throw new ApiError('invalid');
     } catch (error) {
       if (this.current(serial) && !this.terminalError(error))
-        this.install({ error: 'No pudimos verificar el plazo de inactividad. Revisá tu conexión.' });
+        this.install({ connectionError: 'No pudimos verificar el plazo de inactividad. Revisá tu conexión.' });
     } finally { this.checkingInactivity = false; }
   }
   private terminalError(error: unknown) {
@@ -320,7 +327,7 @@ export class ChatSession {
     this.read?.abort(); this.read = null;
     return this.refresh(false, true);
   };
-  refresh = async (full = false, silent = false) => {
+  refresh = async (full = false, silent = false, recovering = false) => {
     if (this.terminal || this.writing || this.read || !this.current(this.serial)) return;
     const read = new AbortController(); this.read = read;
     const signal = AbortSignal.any([read.signal, this.lifetime.signal]), serial = ++this.serial;
@@ -329,18 +336,19 @@ export class ChatSession {
     const deadline = initial ? setTimeout(() => {
       if (!this.current(serial) || this.read !== read) return;
       read.abort(); this.read = null; this.serial++;
-      this.install({ busy: false, blocked: true, error: 'La conversación está tardando en responder. Reintentá la conexión.' });
+      this.install({ busy: false, recovering: false, blocked: true, connectionError: 'La conversación está tardando en responder. Reintentá la conexión.' });
     }, 30000) : undefined;
     read.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true });
-    this.install({ busy: !this.state.chat });
-    try { await this.load(signal, serial, full || this.state.blocked); if (this.current(serial) && (initial || !silent)) this.install({ error: '', reactionFeedback: null, messageError: false }); }
+    this.install({ recovering, busy: !this.state.chat });
+    try { await this.load(signal, serial, full || this.state.blocked); if (this.current(serial)) this.install({ transientReadFailure: false, connectionError: '', ...(!this.state.outgoing && (!silent || !this.mutationError) ? { error: '', reactionFeedback: null, messageError: false } : {}) }); }
     catch (error) {
       if (this.current(serial) && !signal.aborted && !this.terminalError(error)) {
         this.hideContactRange();
-        this.install({ blocked: true, error: 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar conexión.' });
+        const transientReadFailure = error instanceof ApiError && (error.kind === 'network' || error.status >= 500 || error.status === 429 || error.status === 408);
+        this.install({ blocked: true, transientReadFailure, connectionError: 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar conexión.' });
       }
     }
-    finally { clearTimeout(deadline); if (this.current(serial)) { this.read = null; this.install({ busy: false }); } }
+    finally { clearTimeout(deadline); if (this.current(serial)) { this.read = null; this.install({ recovering: false, busy: false }); } }
   };
   private get acknowledgedExitRead() {
     return this.postWriteRead !== null && (this.state.exitAction === 'mutual' ||
@@ -359,7 +367,7 @@ export class ChatSession {
     const reconciliation = new AbortController();
     let accepted = false;
     this.decisionStarted = Date.now();
-    this.install({ exitAction, textReady: false, pendingReaction: reactionId, busy: true, decisionPending: path.endsWith('/chat-decision') && object(body) ? body.decision==='APPROVED'?'approve':body.decision==='REJECTED'?'reject':null : null, guidancePending: path.endsWith('/guidance/next-request'), messageError: false, messagePending: !!outgoing, reactionFeedback: method === 'PUT' ? 'pending' : null, error: '', ...(outgoing ? { outgoing: { ...outgoing, phase: 'pending' } } : {}) });
+    this.install({ exitAction, textReady: false, pendingReaction: reactionId, recovering: false, transientReadFailure: false, connectionError: '', busy: true, decisionPending: path.endsWith('/chat-decision') && object(body) ? body.decision==='APPROVED'?'approve':body.decision==='REJECTED'?'reject':null : null, guidancePending: path.endsWith('/guidance/next-request'), messageError: false, messagePending: !!outgoing, reactionFeedback: method === 'PUT' ? 'pending' : null, error: '', ...(outgoing ? { outgoing: { ...outgoing, phase: 'pending' } } : {}) });
     try {
       let result: unknown;
       try { result = await this.request(path, signal, method, body); }
@@ -407,7 +415,7 @@ export class ChatSession {
     } catch (error) {
       if (!this.current(serial)) return;
       if (this.terminalError(error)) return;
-      if (accepted) { this.hideContactRange(); this.install({ pendingReaction: null, blocked: true, messageError: !!outgoing, reactionFeedback: method === 'PUT' ? 'error' : null, error: 'La acción fue confirmada, pero no pudimos actualizar el chat. Usá Reintentar conexión; no hace falta repetirla.' }); return; }
+      if (accepted) { this.hideContactRange(); this.install({ pendingReaction: null, blocked: true, messageError: !!outgoing, reactionFeedback: method === 'PUT' ? 'error' : null, connectionError: 'La acción fue confirmada, pero no pudimos actualizar el chat. Usá Reintentar conexión; no hace falta repetirla.' }); return; }
       const ambiguous = !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || error.kind === 'invalid';
       const code = error instanceof ApiError ? error.code : '';
       this.install({ pendingReaction: null, blocked: true, messageError: !!outgoing, reactionFeedback: method === 'PUT' ? 'error' : null, error: outgoing && ambiguous ? 'Envío sin confirmar. Actualizá antes de reintentar; conservamos el mismo mensaje.' : code === 'CHAT_APPROVAL_TOO_EARLY' || code.includes('PARTICIPATION') || code.includes('APPROVAL') ? 'Todavía no se cumplen los requisitos para aprobar. Seguí conversando y actualizá el estado.' : 'No pudimos completar la acción. Actualizá el estado antes de volver a intentar.',
@@ -475,9 +483,10 @@ export class ChatSession {
     return this.write(`/chats/${this.chatId}/exit-requests/${encodeURIComponent(pending.id)}/timeout`, 'POST', undefined, undefined, null, 'timeout');
   };
   recover = async () => {
-    if (this.writing || this.read) return;
+    if (this.writing || this.state.recovering) return;
+    this.read?.abort(); this.read = null;
     const attempt = this.timeoutAttempt;
-    const task = this.refresh(true), serial = this.serial;
+    const task = this.refresh(true, false, true), serial = this.serial;
     await task;
     if (attempt && this.timeoutAttempt === attempt && this.current(serial) && !this.state.blocked && this.rules.pending?.id === attempt.id) {
       if (attempt.recoverable) this.timeoutAttempt = null;
