@@ -133,7 +133,7 @@ Local regression evidence includes both chat sessions, real response headers, au
 - Calendar stores a bounded opened flag keyed by date, account and connection, with a bounded in-memory fallback. Notifications store switches, seen IDs and presentation metadata under the account ID. These flags intentionally survive reload; they contain no message text or signed media URLs. Calendar and notification tests cover account isolation.
 - The app has no custom sessionStorage, IndexedDB, Cache Storage or service worker. Firebase owns authentication and App Check persistence. The email remember-me choice, Google session default and legacy restoration remain supported.
 - Private snapshots live under session and tab ownership. Ownership transfer, sign-out and account replacement retire the mounted session and abort its work. Chat teardown releases playback and recorder tracks and revokes preview blob URLs. Existing same-owner resume behavior preserves mounted content and drafts.
-- Low-severity defense in depth in `src/auth/api.ts`: some authenticated endpoints, such as profile photo metadata, previously used the browser's default HTTP cache mode. The transport now requests `no-store` for authenticated API traffic so account data and signed URLs bypass cache even if response directives are absent. The backend already applies cache protections. No hosted cross-account cache disclosure was observed or reproduced.
+- Listed authenticated GETs in `src/auth/api.ts` use Fetch's `default` mode. Their storage boundary is the Backend's `Cache-Control: no-store` on successes and errors, verified for representative private routes in Backend commit `33d1732`. Preserve that directive through every intermediary. Chromium may reuse permission for the origin, URL, method and header names while each GET still reaches authorization with the current credentials. Unlisted authenticated reads, administrative traffic and authenticated mutations retain request-side `no-store`. The Web manifest contains installation metadata. Source inspection found no service worker registration or application Cache Storage reads or writes.
 
 | Request path | Reviewed invariant |
 | --- | --- |
@@ -170,7 +170,7 @@ mounted retired profile. Visual review preserves its existing terminal outcome.
 | Images / retries | Unmount discards retained request state. Callback state updates compare request identity. Successful same-session signature renewal remains pinned without another image request. |
 | Account / sign-out | App ready tree is keyed by account/profile; visual disposal clears profile/message and aborts requests. Existing session/ownership tests remain the evidence for tab transfer. |
 
-Bounded source audit: visual profile/message API GETs use `cache: no-store`.
+Bounded source audit: authenticated visual profile/message GETs rely on the Backend response directive above.
 Image elements rely on object response headers; application retirement is not
 HTTP cache eviction. `photoIdentity`, `ProfileImage`, `PublicProfileView` and
 own-profile `PhotoSlot` keep their existing signature-insensitive identity and

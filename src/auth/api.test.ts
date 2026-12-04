@@ -35,24 +35,43 @@ it('delivers only history access on success after token refresh and keeps the JS
   await expect(client.request('/chats/c/messages?limit=500',signal,user,'GET',undefined,undefined,true,undefined,observe)).resolves.toEqual([]);
   expect(observe).toHaveBeenCalledExactlyOnceWith('RESTRICTED');
   expect(user.getIdToken).toHaveBeenLastCalledWith(true);
-  expect(fetcher.mock.calls.map(([,init]) => init?.cache)).toEqual(['no-store','no-store']);
+  expect(fetcher.mock.calls.map(([,init]) => init?.cache)).toEqual(['default','default']);
   await expect(client.request('/me',signal,user)).resolves.toEqual(account);
-  expect(fetcher.mock.lastCall?.[1]?.cache).toBe('no-store');
+  expect(fetcher.mock.lastCall?.[1]?.cache).toBe('default');
 });
-it('bypasses the HTTP cache for the same private resource across accounts while preserving public requests', async () => {
+it('refreshes credentials for the same private resource across accounts while preserving public requests', async () => {
   const { api, user, fetcher, signal } = harness(response([]), response([]), response({}));
   const next = { ...user, uid: 'firebase-2', getIdToken: vi.fn().mockResolvedValue('next-token') };
   await api.request('/me/profile/photos', signal, user);
   await api.request('/me/profile/photos', signal, next);
   await api.request('/ping', signal);
   expect(fetcher.mock.calls.map(([, init]) => [init?.cache, new Headers(init?.headers).get('Authorization')])).toEqual([
-    ['no-store', 'Bearer fake-token'], ['no-store', 'Bearer next-token'], [undefined, null],
+    ['default', 'Bearer fake-token'], ['default', 'Bearer next-token'], [undefined, null],
   ]);
 });
-it('fetches the scheduling snapshot once with private caching disabled', async () => {
+it('fetches the scheduling snapshot once with default request caching', async () => {
   const { api, user, fetcher, signal } = harness(response({}));
   await api.request('/connections/c/scheduling-snapshot',signal,user);
-  expect(fetcher).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/api\/connections\/c\/scheduling-snapshot$/),expect.objectContaining({method:'GET',cache:'no-store'}));
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/\/api\/connections\/c\/scheduling-snapshot$/),expect.objectContaining({method:'GET',cache:'default'}));
+});
+it.each([
+  ['/me/home/status', 'GET', 'default'],
+  ['/matchmaking/queue', 'GET', 'default'],
+  ['/me/legal-status', 'GET', 'default'],
+  ['/matches/m/visual-profile', 'GET', 'default'],
+  ['/matches/m/chat', 'GET', 'default'],
+  ['/connections/c/second-chat/status', 'GET', 'default'],
+  ['/chats/c', 'GET', 'default'],
+  ['/chats/c/messages/m/audio-url', 'GET', 'default'],
+  ['/me/shared-contacts', 'GET', 'default'],
+  ['/me/home', 'POST', 'no-store'],
+  ['/admin/status', 'GET', 'no-store'],
+  ['/me/local-dev/status', 'GET', 'no-store'],
+  ['/me/unknown', 'GET', 'no-store'],
+] as const)('selects the cache policy for %s %s', async (path, method, cache) => {
+  const { api, fetcher, user, signal } = harness(response({}));
+  await api.request(path, signal, user, method);
+  expect(fetcher.mock.lastCall?.[1]?.cache).toBe(cache);
 });
 describe('remote API routing', () => {
   const railwayOrigin = 'https://reals-backend-dev.up.railway.app';
