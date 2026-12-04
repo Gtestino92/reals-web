@@ -442,9 +442,11 @@ it('does not enter questions during profile writes or a photo crop', async () =>
 });
 it('shares one history owner with the existing DRAFT interaction Home', async () => {
   installQuestions(); profile = { ...initialProfile }; const base = fetcher.getMockImplementation()!;
+  const home = { ...emptyHome(), profileStatus: profile.status,
+    activeInteractionsSummary: { ...emptyHome().activeInteractionsSummary, activeInitialCount: 1 } };
   fetcher.mockImplementation(async (path, options) => {
-    if (path === '/api/me/home/snapshot') return json(snapshotSample({ ...emptyHome(), profileStatus:profile?.status ?? null }, profile, homeStatus()));
-    if (path === '/api/me/home') return json({ ...emptyHome(), profileStatus: 'DRAFT', activeInteractionsSummary: { activeInitialCount: 1, activeConnectionCount: 0, actionableConnectionCount: 0, hasPendingSchedulingConnection: false } });
+    if (path === '/api/me/home/snapshot') return json(snapshotSample(home, profile, homeStatus()));
+    if (path === '/api/me/home') return json(home);
     return base(path, options);
   });
   mount(); await screen.findByRole('heading', { name: 'Inicio: interacciones vigentes' }); await waitFor(() => expect(screen.getByRole('button', { name: 'Responder o editar' })).toBeEnabled());
@@ -1057,8 +1059,14 @@ it('blocks malformed backend responses and permits retry without losing Firebase
 });
 it('routes an empty legal catalog directly to creation', async () => {
   const original = fetcher.getMockImplementation()!;
-  fetcher.mockImplementation((input,options) => String(input).endsWith('/legal-status') ? Promise.resolve(json({ requirementsSatisfied:true,documents:[] })) : String(input).endsWith('/documents/current') ? Promise.resolve(json({ documents:[] })) : original(input,options));
+  fetcher.mockImplementation((input, options) => input === '/api/me/bootstrap'
+    ? Promise.resolve(json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, null, { requirementsSatisfied: true, documents: [] }, { documents: [] })))
+    : original(input, options));
   mount(); await screen.findByRole('heading',{ name:'Crear perfil' }); expect(screen.queryByRole('heading',{ name:'Antes de continuar' })).not.toBeInTheDocument();
+  const paths = fetcher.mock.calls.map(([path]) => path);
+  expect(paths.filter(path => path === '/api/me/bootstrap')).toHaveLength(1);
+  expect(paths).not.toContain('/api/me/legal-status');
+  expect(paths).not.toContain('/api/legal/documents/current');
 });
 it('rejects stale catalog metadata in bootstrap and recovers on explicit retry', async () => {
   satisfied = false;

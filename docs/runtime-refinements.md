@@ -157,7 +157,7 @@ Deploy Backend 903c90b before this Web revision. Ordinary startup reads `/me/boo
 
 Measure cold and warm DEV navigation through Home response completion, recording time before the first API request separately. The previous deployed baseline was approximately 4.5 seconds including 1.6 seconds before the first request.
 
-The controlled Windows Chromium fixture at 390?844 and 1440?900 observed exactly one bootstrap and one Home snapshot, in sequence, with zero intermediate Home frames. With 160 ms synthetic HTTP latency the loading boundary lasted 751 ms and 701 ms respectively. Admin eligibility and affinity reads were accessory requests.
+The controlled Windows Chromium fixture at 390×844 and 1440×900 observed exactly one bootstrap and one Home snapshot, in sequence, with zero intermediate Home frames. With 160 ms synthetic HTTP latency the loading boundary lasted 751 ms and 701 ms respectively. Admin eligibility and affinity reads were accessory requests.
 
 Resource Timing in the final fixture run (milliseconds since navigation, rounded) shows the two stages directly.
 

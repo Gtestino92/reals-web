@@ -990,6 +990,8 @@ it('returns to the same first chat draft and safety controls after deferring a r
   const doc = { type: 'TERMS_OF_USE', version: 'v1', requiredAction: 'ACCEPTED', url: 'https://example.com/terms' };
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (path, options) => {
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, profile,
+      { requirementsSatisfied: !pending, documents: [{ ...doc, satisfied: !pending }] }, { documents: [doc] }));
     if (path === '/api/me/legal-status') return json({ requirementsSatisfied: !pending, documents: [{ ...doc, satisfied: !pending }] });
     if (path === '/api/legal/documents/current') return json({ documents: [doc] });
     if (path === '/api/matches/m/chat-decision') { pending = true; return json({ code: 'LEGAL_ACTION_REQUIRED' }, 409); }
@@ -1016,6 +1018,8 @@ it('reconciles a rejected queue admission and gates the next explicit search fro
   const doc = { type: 'PRIVACY_NOTICE', version: 'v1', requiredAction: 'ACKNOWLEDGED', url: 'https://reals-web.pages.dev/legal/privacy/v1/document.html' };
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (path, options) => {
+    if (path === '/api/me/bootstrap') return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, profile,
+      { requirementsSatisfied: !pending, documents: [{ ...doc, satisfied: !pending }] }, { documents: [doc] }));
     if (path === '/api/me/legal-status') return json({ requirementsSatisfied: !pending, documents: [{ ...doc, satisfied: !pending }] });
     if (path === '/api/legal/documents/current') return json({ documents: [doc] });
     if (path === '/api/matchmaking/queue' && options?.method === 'POST') {

@@ -27,10 +27,10 @@ function setup(provider = 'google.com', login = false, draft = false) {
     if (path.startsWith('/api/admin/')) expect(new Headers(options?.headers).get('X-Reals-Admin-Grant')).toBe(grant);
     switch (path) {
       case '/api/me/bootstrap': return json(bootstrapSample({ id: 'u', status: 'ACTIVE' }, profile));
-      case '/api/me/home/snapshot': return json(snapshotSample(emptyHome(), profile, homeStatus()));
+      case '/api/me/home/snapshot': return json(snapshotSample({ ...emptyHome(), profileStatus: profile.status }, profile, homeStatus()));
       case '/api/me': return json({ id: 'u', status: 'ACTIVE' });
       case '/api/me/profile': return json(profile);
-      case '/api/me/home': return json(emptyHome());
+      case '/api/me/home': return json({ ...emptyHome(), profileStatus: profile.status });
       case '/api/me/home/status': return json(homeStatus());
       case '/api/matchmaking/queue': return json({ userId: 'u', inQueue: false });
       case '/api/reference/affinity-questions': return json({ catalogVersion: 'empty', categories: [], questions: [] });
@@ -270,6 +270,7 @@ it.each(['queue', 'first chat', 'second chat', 'changed version', 'failed read']
       projection.nextSteps = [chat];
     }
     h.fetcher.mockImplementation(async (path, options) => {
+      if (path === '/api/me/home/snapshot') return json(snapshotSample(projection, h.profile, homeStatus()));
       if (path === '/api/me/home') return json(projection);
       if (outcome === 'first chat') {
         if (path === '/api/matches/m') return json({ id: 'm', userAId: 'u', userBId: 'them', state: 'CHAT_ACTIVE' });
