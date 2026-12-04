@@ -299,3 +299,44 @@ it('blocks sending immediately offline and keeps the draft until online reconcil
   await waitFor(() => expect(send).toBeEnabled());
   expect(input).toHaveValue('Mi borrador');
 });
+
+it('opens safety immediately and rejects a cancelled verification after reopening', async () => {
+  const h = secondHarness();
+  render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
+  await screen.findByRole('textbox',{name:'Mensaje'});
+  const first = delay(), second = delay();
+  const base = h.request.getMockImplementation()!;
+  let reads = 0;
+  h.request.mockImplementation(async (...args) => {
+    if (args[0].endsWith('/status')) await (++reads === 1 ? first : second).until;
+    return base(...args);
+  });
+  const open = () => {
+    fireEvent.click(screen.getByRole('button',{name:'Opciones del chat'}));
+    fireEvent.click(screen.getByRole('menuitem',{name:'Reportar por seguridad'}));
+    fireEvent.change(screen.getByRole('textbox',{name:'Detalle'}),{target:{value:'Detalle del reporte'}});
+  };
+  open();
+  expect(screen.getByRole('button',{name:'Verificando…'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Volver'}));
+  open();
+  await act(async () => first.release());
+  expect(screen.getByRole('button',{name:'Verificando…'})).toBeDisabled();
+  await act(async () => second.release());
+  expect(await screen.findByRole('button',{name:'Confirmar'})).toBeEnabled();
+  expect(h.request.mock.calls.some(call => call[2] === 'POST')).toBe(false);
+});
+
+it('retries a failed block verification without submitting the block', async () => {
+  const h = secondHarness();
+  render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
+  await screen.findByRole('textbox',{name:'Mensaje'});
+  h.request.mockRejectedValueOnce(new ApiError('network'));
+  fireEvent.click(screen.getByRole('button',{name:'Opciones del chat'}));
+  fireEvent.click(screen.getByRole('menuitem',{name:'Bloquear'}));
+  const retry = await screen.findByRole('button',{name:'Reintentar verificación'});
+  expect(screen.getByRole('button',{name:'Confirmar'})).toBeDisabled();
+  fireEvent.click(retry);
+  expect(await screen.findByRole('button',{name:'Confirmar'})).toBeEnabled();
+  expect(h.request.mock.calls.some(call => call[2] === 'POST')).toBe(false);
+});

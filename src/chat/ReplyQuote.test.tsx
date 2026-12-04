@@ -1,6 +1,6 @@
 import { render, screen } from '@testing-library/react';
 import { expect, it } from 'vitest';
-import { replyPreview, ReplyQuote } from './ReplyQuote';
+import { replyPreview, revealCitation, ReplyQuote } from './ReplyQuote';
 import type { Message } from './contracts';
 
 it.each([
@@ -31,4 +31,18 @@ it('labels question and audio explicitly and renders unsafe-looking text safely'
   expect(replyPreview({type:'GUIDANCE_QUESTION',targetId:'q',previewText:'¿Qué te inspira?'},'me','them','María').label).toBe('Pregunta');
   expect(replyPreview({type:'MESSAGE',targetId:'a',previewText:null,messageType:'AUDIO'},'me','them','María').text).toBe('Mensaje de audio');
   render(<ReplyQuote label="María" text="<img src=x onerror=bad>"/>);expect(screen.getByText('<img src=x onerror=bad>')).toBeVisible();expect(document.querySelector('img')).toBeNull();
+});
+
+it('finds the typed target inside this chat and scrolls only its timeline', () => {
+  const view = render(<section><aside data-question-id="same"/><ol><li data-message-id="same"><audio/></li></ol></section>);
+  const root = view.container, list = screen.getByRole('list'), target = screen.getByRole('listitem');
+  const following = {current:true};
+  Object.defineProperty(list,'scrollHeight',{value:1000});
+  Object.defineProperty(list,'clientHeight',{value:100});
+  expect(revealCitation(root,list,following,{type:'MESSAGE',targetId:'same'})).toBe(true);
+  expect(target).toHaveClass('chat-citation-highlight');
+  expect(following.current).toBe(false);
+  expect(revealCitation(root,list,following,{type:'GUIDANCE_QUESTION',targetId:'same'})).toBe(true);
+  expect(screen.getByRole('complementary')).toHaveClass('chat-citation-highlight');
+  expect(revealCitation(root,list,following,{type:'MESSAGE',targetId:'missing'})).toBe(false);
 });

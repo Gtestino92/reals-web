@@ -641,3 +641,19 @@ it('rejects audio after offline, a late poll, and failed online reconciliation',
   await session.recover();
   expect(session.getSnapshot()).toMatchObject({blocked:false,error:'',outgoing:null});
 });
+
+it('holds mutation ownership while a heart permits local reply selection', async () => {
+  await session.refresh();
+  let release!: () => void;
+  const base = request.getMockImplementation()!;
+  request.mockImplementation(async (...args) => {
+    if (args[2] === 'PUT') await new Promise<void>(resolve => { release = resolve; });
+    return base(...args);
+  });
+  const pending = session.react('1');
+  expect(session.canSelectReply).toBe(true);
+  expect(session.send('En espera', null)).toBeUndefined();
+  release();
+  await pending;
+  expect(writes()).toHaveLength(1);
+});

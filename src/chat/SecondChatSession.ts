@@ -115,7 +115,7 @@ export class SecondChatSession {
     this.listeners.forEach(notify => notify());
   }
   start() { if (this.retired || !this.identityCurrent()) return; if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.generation++; this.read = null; this.writing = false; this.entering = false; this.install({ partnerName: this.homePartnerName }); } }
-  dispose() { this.postWriteRead?.abort(); this.postWriteRead = null; this.interruptedCursor = null; this.lastTextRefresh = 0; this.history.clear(); this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, textReady: false, pendingReaction: null, returnHome: null, status: null, partnerId: '', partnerName: '', outgoing: null, confirmed: null, messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
+  dispose() { this.safetyOpening++; this.postWriteRead?.abort(); this.postWriteRead = null; this.interruptedCursor = null; this.lastTextRefresh = 0; this.history.clear(); this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, textReady: false, pendingReaction: null, returnHome: null, status: null, partnerId: '', partnerName: '', outgoing: null, confirmed: null, messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
   get now() { return this.state.status ? Date.parse(this.state.status.serverTime) + Math.max(0, Date.now() - this.state.receivedAt) : Date.now(); }
   get rules() {
     const status = this.state.status;
@@ -320,12 +320,12 @@ export class SecondChatSession {
       if (outgoing || method === 'PUT') {
         const message = parseMessage(result,this.state.status?.chatId ?? '',[this.me,this.state.partnerId]);
         if (outgoing && !confirmsOutgoing(message, outgoing, this.me)) throw new ApiError('invalid');
-        this.install({ pendingReaction: null, messages: outgoing ? this.history.merge([message]) : this.history.mergeReaction(path, message), ...(outgoing ? { outgoing: null, confirmed: outgoing, confirmationVersion: this.state.confirmationVersion + 1 } : {}) });
+        this.install({ messages: outgoing ? this.history.merge([message]) : this.history.mergeReaction(path, message), ...(outgoing ? { outgoing: null, confirmed: outgoing, confirmationVersion: this.state.confirmationVersion + 1 } : {}) });
       }
     } catch (e) {
       if (!this.current(g,signal)) return;
       if (pairBlocked(e)) this.observeAccess('RESTRICTED');
-      this.install({ pendingReaction: null, diagnostic: diagnostic(e) });
+      this.install({ diagnostic: diagnostic(e) });
       if (outgoing?.file) this.audioLifecycleConflict = e instanceof ApiError && e.status === 409 && audioConflictCodes.has(e.code);
       const ambiguous = !(e instanceof ApiError) || e.status === 0 || e.status >= 500 || e.kind === 'invalid';
       errorText = 'No pudimos confirmar la acción. Actualizamos el estado antes de permitir otro intento.';
@@ -340,7 +340,7 @@ export class SecondChatSession {
       if (safety && this.current(g,signal) && ['CANCELLED','CLOSED'].includes(this.state.status?.chatStatus ?? '')) this.returnToHome('La interacci\u00f3n ya no est\u00e1 disponible. Actualizamos Inicio.');
     }
     catch (error) { if (this.current(g,signal) && !this.withdrawDeniedHistory(error,safety)) this.install({ blocked: true, diagnostic: diagnostic(error), connectionError: 'No pudimos reconciliar la acción. Reintentá la conexión antes de continuar.' }); }
-    finally { if (this.current(g,signal)) { this.postWriteRead = null; this.interruptedCursor = null; this.writing = false; this.install({ textReady: false, busy: false, pendingAction: null, error: terminal(this.state.status) && this.state.notice ? '' : errorText }); } }
+    finally { if (this.current(g,signal)) { this.postWriteRead = null; this.interruptedCursor = null; this.writing = false; this.install({ pendingReaction: null, textReady: false, busy: false, pendingAction: null, error: terminal(this.state.status) && this.state.notice ? '' : errorText }); } }
   }
   private withdrawDeniedHistory(error: unknown, safety = false) {
     if (!(safety || this.state.status?.chatId) || ![403,404].includes(diagnostic(error).httpStatus)) return false;
@@ -358,13 +358,25 @@ export class SecondChatSession {
     const acknowledgedText = !!this.postWriteRead && !!this.state.confirmed && !this.state.confirmed.file;
     if (this.expiryPending && !this.state.outgoing && (!this.state.busy || acknowledgedText)) this.returnToHome('El segundo chat venci\u00f3.');
   };
+  private safetyOpening = 0;
+  cancelSafetyVerification() {
+    if (this.state.pendingAction !== 'prepare-safety') return;
+    this.safetyOpening++;
+    this.read?.abort();
+    this.read = null;
+    this.readTask = null;
+    this.generation++;
+    this.entering = false;
+    this.install({ busy: false, pendingAction: null });
+  }
   prepareSafety = async () => {
     if (this.retired || this.writing || this.entering || this.lifetime.signal.aborted || !this.identityCurrent()) return false;
+    const opening = ++this.safetyOpening;
     // Reconciliation only: a safety request never retries or replaces the retained UUID.
     this.entering = true; this.install({ busy: true, pendingAction: 'prepare-safety' }); this.read?.abort(); this.read = null;
     try { await this.refresh(true); }
-    finally { this.entering = false; if (!this.retired) this.install({ busy: false, pendingAction: null }); }
-    return this.allowed && this.rules.active && !this.rules.expired;
+    finally { if (opening === this.safetyOpening) { this.entering = false; if (!this.retired) this.install({ busy: false, pendingAction: null }); } }
+    return opening === this.safetyOpening && this.allowed && this.rules.active && !this.rules.expired;
   };
   private get allowed() { return !this.retired && this.identityCurrent() && !this.entering && !this.writing && !this.state.blocked && !this.lifetime.signal.aborted; }
   openFromUserAction = (intent: SecondChatEntryIntent) => {
@@ -386,10 +398,13 @@ export class SecondChatSession {
       if (lifetime === this.lifetime && !lifetime.signal.aborted && this.identityCurrent()) { this.entering = false; if (!this.writing) this.install({ busy: false, entryPending: false }); }
     }
   }
-  get canSendText() {
+  get canSelectReply() {
     return this.identityCurrent() && !this.retired && !this.entering && !this.lifetime.signal.aborted &&
       !this.state.blocked && !this.state.outgoing && this.history.access !== 'RESTRICTED' && this.rules.writable &&
-      ((!this.writing && !this.state.busy) || this.state.textReady);
+      ((!this.writing && !this.state.busy) || this.state.textReady || !!this.state.pendingReaction);
+  }
+  get canSendText() {
+    return this.canSelectReply && !this.state.pendingReaction;
   }
   replyAvailable(replyTo: Reply | null) {
     return !replyTo || (replyTo.type === 'MESSAGE' && this.state.messages.some(m =>

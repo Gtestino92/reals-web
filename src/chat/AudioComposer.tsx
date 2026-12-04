@@ -12,9 +12,9 @@ type Draft = {
   duration: number;
   directSend: boolean;
 };
-export function AudioComposer({ policy, disabled, writeUnverified = false, onSend, onDirtyChange, payloadLocked = false, confirmedFile, children, textDraft, textConfirmationVersion = 0 }: {
+export function AudioComposer({ policy, disabled, writeUnverified = false, onSend, onDirtyChange, payloadLocked = false, deliveryPending = false, confirmedFile, children, textDraft, textConfirmationVersion = 0 }: {
   policy: AudioPolicy | null; disabled: boolean; writeUnverified?: boolean; onSend: (file: Blob) => Promise<void> | void;
-  onDirtyChange: (dirty: boolean) => void; payloadLocked?: boolean; confirmedFile?: Blob | null;
+  onDirtyChange: (dirty: boolean) => void; payloadLocked?: boolean; deliveryPending?: boolean; confirmedFile?: Blob | null;
   children?: (microphone: ReactNode) => ReactNode;
   textDraft?: RefObject<HTMLTextAreaElement | null>;
   textConfirmationVersion?: number;
@@ -138,6 +138,8 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
       }, 100);
     } catch { if (r.alive && generation === r.generation) { cancel(); setError('No pudimos acceder al micrófono. Permití su uso en el navegador y volvé a intentar.'); } }
   };
+  const preparingDirect = phase === 'checking' && !!stopIntent.current;
+  const submittingDirect = draft?.directSend && (sending || deliveryPending) && confirmedFile !== draft.file;
   const compatible = !!recordingMime() && !!navigator.mediaDevices?.getUserMedia;
   const locked = payloadLocked || sending;
   const reasons: Record<string, string> = { GUIDANCE_REQUIRED: 'Avancen en las preguntas guiadas para habilitar audios.', LIMIT_REACHED: 'Alcanzaste el límite de audios.', GUIDANCE_NOT_AVAILABLE: 'Los audios se habilitarán al avanzar en las preguntas.', WAITING_FOR_BOTH: 'El audio se habilita cuando ambas personas hayan ingresado.', WAITING_DELAY: 'El audio todavía no está disponible.', CHAT_NOT_WRITABLE: 'Este chat no admite nuevos audios.' };
@@ -167,6 +169,8 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
       </div>
     }
     {phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled} onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
+      : preparingDirect || submittingDirect
+        ? <div className="chat-composer-row chat-direct-status" role="status">{preparingDirect ? 'Preparando audio…' : 'Enviando audio…'}</div>
       : phase === 'checking' ? <div className="chat-composer-row"><p role="status">Comprobando formato…</p><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close"/></button></div>
         : draft && !(draft.directSend &&
           (sending || confirmedFile === draft.file))

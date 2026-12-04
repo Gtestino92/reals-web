@@ -432,7 +432,7 @@ export class ChatSession {
         }
         throw new ApiError('invalid');
       } else if (method === 'PUT') {
-        this.install({ pendingReaction: null, messages: this.history.mergeReaction(path, this.parseMessage(result)) });
+        this.install({ messages: this.history.mergeReaction(path, this.parseMessage(result)) });
       }
       accepted = true;
       if (path.endsWith('/block') || path.endsWith('/safety-cancellations') && object(body) && body.blockUser === true) this.observeAccess('RESTRICTED');
@@ -467,13 +467,16 @@ export class ChatSession {
       } catch (readError) {
         if (this.current(serial)) this.terminalError(readError);
       }
-    } finally { reconciliation.abort(); if (this.current(serial)) { this.postWriteRead = null; this.interruptedCursor = null; this.writing = false; this.install({ textReady: false, busy: false, exitAction: null, decisionPending: null, guidancePending: false, messagePending: false, reactionFeedback: this.state.reactionFeedback === 'pending' ? null : this.state.reactionFeedback }); } }
+    } finally { reconciliation.abort(); if (this.current(serial)) { this.postWriteRead = null; this.interruptedCursor = null; this.writing = false; this.install({ pendingReaction: null, textReady: false, busy: false, exitAction: null, decisionPending: null, guidancePending: false, messagePending: false, reactionFeedback: this.state.reactionFeedback === 'pending' ? null : this.state.reactionFeedback }); } }
   }
   private get rules() { return policy(this.state.chat, this.state.exits, Date.now() + this.state.offset); }
-  get canSendText() {
+  get canSelectReply() {
     return !this.terminal && this.current(this.serial) && !this.state.blocked && !this.state.outgoing &&
       this.history.access !== 'RESTRICTED' && this.state.chat?.myDecision === 'PENDING' && this.rules.ordinary &&
-      ((!this.writing && !this.state.busy) || this.state.textReady);
+      ((!this.writing && !this.state.busy) || this.state.textReady || !!this.state.pendingReaction);
+  }
+  get canSendText() {
+    return this.canSelectReply && !this.state.pendingReaction;
   }
   replyAvailable(replyTo: Reply | null) {
     if (!replyTo) return true;

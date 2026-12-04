@@ -33,8 +33,8 @@ export function TextSendButton({ draft, disabled, className, children }: {
   </span>;
 }
 
-export function ConfirmDialog({ kind, busy, pending = busy, disabled = false, feedback, close, confirm }: {
-  kind: DialogAction; busy: boolean; pending?: boolean; disabled?: boolean; feedback?: ReactNode; close: () => void; confirm: (body?: unknown) => void;
+export function ConfirmDialog({ kind, verifying = false, busy, pending = busy, disabled = false, feedback, close, confirm }: {
+  kind: DialogAction; verifying?: boolean; busy: boolean; pending?: boolean; disabled?: boolean; feedback?: ReactNode; close: () => void; confirm: (body?: unknown) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null), [details,setDetails] = useState(''), [reason,setReason] = useState('INAPPROPRIATE_BEHAVIOR'), [block,setBlock] = useState(false);
   useEffect(() => { const d = ref.current; d?.showModal(); return () => d?.close(); }, []);
@@ -43,18 +43,18 @@ export function ConfirmDialog({ kind, busy, pending = busy, disabled = false, fe
     <h3 id="chat-dialog-title">{safety ? 'Reportar y cerrar chat' : kind === 'block' ? 'Bloquear a esta persona' : 'Solicitar salida consensuada'}</h3>
     <p>{safety ? 'Describí qué pasó. Este reporte cerrará el chat por seguridad y será revisado.' : kind === 'block' ? 'Se cerrará la interacción y esta persona quedará bloqueada.' : 'La conversación se pausa hasta resolver la solicitud. Tanto aceptar como rechazar la salida cierran el chat.'}</p>
     {safety && <div className="chat-confirm-fields"><label>Motivo<select value={reason} onChange={e => setReason(e.target.value)} disabled={busy}><option value="INAPPROPRIATE_BEHAVIOR">Comportamiento inapropiado</option><option value="HARASSMENT">Acoso</option><option value="CHILD_SAFETY_CONCERN">Seguridad de menores</option><option value="OTHER">Otro</option></select></label><label>Detalle<textarea value={details} maxLength={1000} onChange={e => setDetails(e.target.value)} disabled={busy}/></label><label className="chat-confirm-checkbox"><input type="checkbox" checked={block} onChange={e => setBlock(e.target.checked)} disabled={busy}/>Bloquear también a esta persona</label></div>}
-    <ConfirmDialogActions busy={busy} disabled={disabled || (safety && !plainText(details.trim()))} feedback={feedback} close={close} confirm={() => confirm(safety ? { reason, details: details.trim(), blockUser: block } : undefined)} label={kind === 'mutual' && pending ? 'Solicitando salida…' : 'Confirmar'} pendingLabel={pending && kind !== 'mutual' ? safety ? 'Enviando reporte…' : kind === 'block' ? 'Bloqueando…' : 'Confirmando…' : undefined}/>
+    <ConfirmDialogActions verifying={verifying} busy={busy} disabled={disabled || (safety && !plainText(details.trim()))} feedback={feedback} close={close} confirm={() => confirm(safety ? { reason, details: details.trim(), blockUser: block } : undefined)} label={verifying ? 'Verificando…' : kind === 'mutual' && pending ? 'Solicitando salida…' : 'Confirmar'} pendingLabel={pending && kind !== 'mutual' ? safety ? 'Enviando reporte…' : kind === 'block' ? 'Bloqueando…' : 'Confirmando…' : undefined}/>
   </dialog>;
 }
 
-export function ConfirmDialogActions({ busy, disabled, feedback, close, confirm, label, pendingLabel, backLabel = 'Volver' }: {
-  busy: boolean; disabled?: boolean; feedback?: ReactNode; close: () => void; confirm: () => void; label: string; pendingLabel?: string | undefined; backLabel?: string;
+export function ConfirmDialogActions({ verifying = false, busy, disabled, feedback, close, confirm, label, pendingLabel, backLabel = 'Volver' }: {
+  verifying?: boolean; busy: boolean; disabled?: boolean; feedback?: ReactNode; close: () => void; confirm: () => void; label: string; pendingLabel?: string | undefined; backLabel?: string;
 }) {
   return <>
     {feedback}
     <div className="chat-confirm-actions">
       <button type="button" disabled={busy} onClick={close}>{backLabel}</button>
-      <button type="button" className="chat-confirm-primary" aria-live="polite" aria-busy={busy} disabled={busy || disabled} onClick={confirm}>{label}</button>
+      <button type="button" className="chat-confirm-primary" aria-live="polite" aria-busy={busy || verifying} disabled={busy || disabled} onClick={confirm}>{label}</button>
     </div>
     {pendingLabel && <p role="status">{pendingLabel}</p>}
   </>;
