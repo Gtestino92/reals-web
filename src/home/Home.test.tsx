@@ -227,7 +227,7 @@ beforeEach(() => {
   auth = { observe: vi.fn(next => { observer = next; next(user); return vi.fn(); }), signIn: vi.fn(), signUp: vi.fn(), google: vi.fn(), verify: vi.fn(), signOut: vi.fn().mockResolvedValue(undefined) };
   geo = vi.fn<Geolocation['getCurrentPosition']>().mockImplementation(success => success(position()));
   vi.stubGlobal('isSecureContext', true);
-  vi.stubGlobal('navigator', { userAgent: navigator.userAgent, platform: navigator.platform, vendor: navigator.vendor, geolocation: { getCurrentPosition: geo } });
+  vi.stubGlobal('navigator', { onLine: true, userAgent: navigator.userAgent, platform: navigator.platform, vendor: navigator.vendor, geolocation: { getCurrentPosition: geo } });
   fetcher = vi.fn<typeof fetch>().mockImplementation(async (url, o) => {
     switch (String(url)) {
       case '/api/reference/affinity-questions': return json({ catalogVersion: 'empty', categories: [], questions: [] });
