@@ -245,3 +245,7 @@ Keep real providers and shared Backend processing disabled in hosted environment
 Review Google API Services User Data Policy, applicable Workspace Limited Use rules, user-facing disclosure, least privilege, onward transfer, and whether ranking in a dating product and disclosure to a counterpart qualify as permitted uses. Obtain provider-policy approval for these specific purposes and complete applicable OAuth verification before enabling Google. A successful grant demonstrates technical authorization only. If the purposes fail policy review, Google imports must stay off. Browser imports need independent platform/privacy review. [Google user data policy](https://developers.google.com/terms/api-services-user-data-policy) · [Workspace developer policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy)
 
 Future verified owner phone numbers and contact-based exclusions require separate consent, abuse controls, ownership verification, lifecycle and migration design. This integration uses shared numbers solely for positive ranking and grouped context.
+
+## Deferred phone ownership and contact exclusions
+
+Telegram Login/OIDC is the preferred low-cost verification candidate, with Firebase SMS as a potential fallback. Provider selection, ownership proof, reverification, abuse prevention, privacy requirements and independent matchmaking exclusion semantics require dedicated design. Importing a phone supplies no ownership or identity evidence.

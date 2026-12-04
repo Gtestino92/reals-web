@@ -8,7 +8,7 @@ export function ContactInvitation({ controller, open, disabled = false }: { disa
   const [visible, setVisible] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   useEffect(() => {
-    if (dismissed || (!providers.google && !providers.picker)) return;
+    if (dismissed || (!providers.vcard && !providers.google && !providers.picker)) return;
     try { if (localStorage.getItem(key)) return; } catch { /* Storage is optional. */ }
     let request: AbortController | undefined;
     const check = async () => {
@@ -16,7 +16,7 @@ export function ContactInvitation({ controller, open, disabled = false }: { disa
       const task = new AbortController();
       request = task;
       try {
-        if (!providers.google && !(await providers.picker?.())) return;
+        if (!providers.vcard && !providers.google && !(await providers.picker?.())) return;
         task.signal.throwIfAborted();
         const status = contactStatus(await controller.request(ownerPath, task.signal));
         if (!task.signal.aborted) setVisible(status.importAvailable && status.acceptedConsentVersion === null);

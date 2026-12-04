@@ -1,3 +1,4 @@
+import { parseVCard } from './vcard';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { it, expect, vi } from 'vitest';
 import { Selection } from './Selection';
@@ -61,4 +62,13 @@ it('locks the region and bulk controls during submission', () => {
     mode="REPLACE" initial={false} confirm={vi.fn()} cancel={vi.fn()}/>);
   expect(button(/País de los números locales/)).toBeDisabled();
   expect(screen.getByRole('checkbox', { name: /Deseleccionar todos/ })).toBeDisabled();
+});
+
+it('reviews local and international vCard aliases and excludes invalid telephone URIs', () => {
+  const confirm = vi.fn();
+  const rows = parseVCard('BEGIN:VCARD\nVERSION:4.0\nTEL:tel:+12025550100\nTEL:2025550100\nTEL:tel:+12025550101;ext=2\nEND:VCARD');
+  render(<Selection countryCode="US" rows={rows} mode="ADD" initial={false} disabled={false} confirm={confirm} cancel={vi.fn()}/>);
+  expect(screen.getByText('Teléfonos sin incluir (1)')).toBeVisible();
+  fireEvent.click(button('Agregar contactos'));
+  expect(confirm).toHaveBeenCalledWith(['+12025550100']);
 });

@@ -1,3 +1,4 @@
+import { parseVCard, readVCard } from './vcard';
 import { afterEach, expect, it, vi } from 'vitest';
 import { contactsScope, peopleRows, prepareGoogle, preparePicker, providers } from './providers';
 
@@ -85,4 +86,27 @@ it('requests another gesture when transient activation is absent', async () => {
   vi.stubGlobal('navigator', { userActivation: { isActive: false }, contacts: { getProperties: async () => ['tel'], select } });
   await expect((await preparePicker())!(signal())).rejects.toThrow(/Volvé a tocar/);
   expect(select).not.toHaveBeenCalled();
+});
+
+const card = (fields: string, version = '3.0') => ['BEGIN:VCARD', 'VERSION:' + version, fields, 'END:VCARD'].join('\n');
+it('reads grouped iCloud and Android telephone rows without loading external properties', () => {
+  const network = vi.fn();
+  vi.stubGlobal('fetch', network);
+  const apple = card('FN:Zoë\\, Ex\n ample\nitem1.TEL;TYPE="home:voice":tel:+12025550100\nPHOTO;VALUE=uri:https://example.invalid/img\nNOTE:Private\nTEL:2025550101', '4.0');
+  const android = card('N:Example;José;;;\nTEL;CELL:+541143211234', '2.1');
+  expect(parseVCard('\uFEFF' + [apple, android].join('\n').replaceAll('\n', '\r\n'))).toEqual([
+    { name: 'Zoë, Example', number: '+12025550100' }, { name: 'Zoë, Example', number: '2025550101' },
+    { name: 'José Example', number: '+541143211234' },
+  ]);
+  expect(network).not.toHaveBeenCalled();
+});
+it.each(['', 'not a card', card('EMAIL:test@example.invalid'), card('TEL;ENCODING=BASE64:MTIz'),
+  card('TEL:' + '1'.repeat(65)), card('TEL:1\n'.repeat(4001)), card('FN:' + 'A'.repeat(201)), card('TEL:123').replace('END:VCARD', '')])('rejects incomplete or unsupported import %#', value => {
+  expect(() => parseVCard(value)).toThrow();
+});
+it('rejects oversized files before reading and rejects corrupt UTF-8', async () => {
+  const oversized = new File([], 'example.vcf');
+  Object.defineProperty(oversized, 'size', { value: 4194305 });
+  await expect(readVCard(oversized, signal())).rejects.toThrow(/4 MiB/);
+  await expect(readVCard(new File([new Uint8Array([255])], 'example.vcf'), signal())).rejects.toThrow(/UTF-8/);
 });

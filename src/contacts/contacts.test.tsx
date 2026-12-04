@@ -4,7 +4,8 @@ import Contacts from './Contacts';
 import { ApiClient, ApiError } from '../auth/api';
 import { controllerFixture } from '../chat/fixtures';
 import { additionResult, contactStatus, importResult, ownerPath } from './contracts';
-import type { ContactRow } from './providers';
+import { ContactInvitation } from './ContactInvitation';
+import { providers, type ContactRow } from './providers';
 
 const initial = { mutationRevision: crypto.randomUUID(), requiredConsentVersion: 3, acceptedConsentVersion: null,
   acceptedAt: null, state: 'NOT_CONFIGURED', syncedAt: null, importAvailable: true };
@@ -542,4 +543,94 @@ it('locks an additive write and rejects its late result after session retirement
   expect(screen.queryByText(/Agregaste/)).toBeNull();
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(request).toHaveBeenCalledTimes(2);
+});
+const fileAction = 'Importar archivo de contactos (.vcf)';
+const exampleFile = () => new File(['BEGIN:VCARD\nVERSION:3.0\nFN:Ejemplo\nTEL:+12025550100\nTEL:+12025550101\nEND:VCARD'], 'example.vcf');
+const selectFile = () => fireEvent.change(screen.getByLabelText('Archivo de contactos'), { target: { files: [exampleFile()] } });
+it.each(['ADD', 'REPLACE'])('requires consent and reviews a local file before %s', async mode => {
+  const controller = controllerFixture();
+  const request = vi.spyOn(controller, 'request').mockResolvedValueOnce(initial).mockResolvedValueOnce(synced)
+    .mockResolvedValue({ status: synced, submittedCount: 1, addedDistinctCount: 0, totalDistinctCount: 2, distinctCount: 1 });
+  render(<Contacts controller={controller} onBack={vi.fn()} sources={{ vcard: true, picker: async () => new Promise(() => {}) }}/>);
+  await screen.findByRole('button', { name: 'Acepto participar' });
+  expect(screen.queryByLabelText('Archivo de contactos')).toBeNull();
+  await click('Acepto participar');
+  const action = mode === 'ADD' ? 'Agregar contactos' : 'Reemplazar selección';
+  await click(action);
+  await click(fileAction);
+  selectFile();
+  fireEvent.click(await screen.findByRole('checkbox', { name: /12025550101/ }));
+  expect(request).toHaveBeenCalledTimes(2);
+  await click(action);
+  expect(request.mock.calls[2]?.slice(2)).toEqual(['PUT', { numbers: ['+12025550100'] }, undefined, synced.mutationRevision]);
+  expect(request.mock.calls[2]?.[0]).toBe(ownerPath + (mode === 'ADD' ? '/selection/additions' : '/selection'));
+});
+it.each(['cancel', 'revision', 'account'])('retires an in-flight local file after %s', async reason => {
+  const controller = controllerFixture();
+  const request = vi.spyOn(controller, 'request').mockResolvedValue(accepted);
+  const sources = { vcard: true };
+  const view = render(<Contacts controller={controller} sources={sources} onBack={vi.fn()}/>);
+  await click(fileAction);
+  // Delay completion past retirement, even if the underlying reader receives abort.
+  let finish!: () => void;
+  const start = vi.spyOn(FileReader.prototype, 'readAsArrayBuffer').mockImplementation(function (this: FileReader) {
+    finish = () => {
+      Object.defineProperty(this, 'result', { value: new TextEncoder().encode('BEGIN:VCARD\nVERSION:3.0\nTEL:+12025550100\nEND:VCARD').buffer });
+      this.dispatchEvent(new Event('loadend'));
+    };
+  });
+  try {
+    selectFile();
+    if (reason === 'cancel') await click('Cancelar');
+    if (reason === 'revision') {
+      request.mockResolvedValue({ ...accepted, mutationRevision: crypto.randomUUID() });
+      await act(async () => window.dispatchEvent(new Event('pageshow')));
+    }
+    if (reason === 'account') {
+      const other = controllerFixture();
+      vi.spyOn(other, 'request').mockResolvedValue(initial);
+      view.rerender(<Contacts controller={other} sources={sources} onBack={vi.fn()}/>);
+    }
+    await act(async () => finish());
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(request.mock.calls.every(call => call[0] === ownerPath)).toBe(true);
+  } finally { start.mockRestore(); }
+});
+it('keeps both sources available and reopens the same file after cancellation', async () => {
+  const controller = controllerFixture();
+  vi.spyOn(controller, 'request').mockResolvedValue(synced);
+  render(<Contacts controller={controller} sources={{ vcard: true, picker: async () => async () => rows }} onBack={vi.fn()}/>);
+  await click('Agregar contactos');
+  expect(await screen.findByRole('button', { name: 'Elegir del dispositivo' })).toBeEnabled();
+  const file = exampleFile();
+  for (let i = 0; i < 2; i++) {
+    await click(fileAction);
+    fireEvent.change(screen.getByLabelText('Archivo de contactos'), { target: { files: [file] } });
+    await click('Cancelar selección');
+    await click('Agregar contactos');
+  }
+});
+it('offers the Home invitation when only local file import is configured', async () => {
+  const controller = controllerFixture();
+  vi.spyOn(controller, 'request').mockResolvedValue(initial);
+  providers.vcard = true;
+  try {
+    render(<ContactInvitation controller={controller} open={vi.fn()}/>);
+    expect(await screen.findByRole('button', { name: 'Importar mis contactos' })).toBeEnabled();
+  } finally { delete providers.vcard; }
+});
+it('reports a duplicate-only file addition after importing from the device', async () => {
+  const controller = controllerFixture();
+  const request = vi.spyOn(controller, 'request').mockResolvedValueOnce(accepted)
+    .mockResolvedValueOnce({ status: synced, submittedCount: 2, distinctCount: 2 })
+    .mockResolvedValueOnce({ status: synced, submittedCount: 2, addedDistinctCount: 0, totalDistinctCount: 2 });
+  render(<Contacts controller={controller} sources={{ vcard: true, picker: async () => async () => rows }} onBack={vi.fn()}/>);
+  await click('Elegir del dispositivo');
+  await click('Importar contactos');
+  await click('Agregar contactos');
+  selectFile();
+  await screen.findByRole('checkbox', { name: /12025550101/ });
+  await click('Agregar contactos');
+  expect(await screen.findByText('Todos los contactos seleccionados ya estaban sincronizados.')).toBeVisible();
+  expect(request.mock.calls[2]?.[3]).toEqual(request.mock.calls[1]?.[3]);
 });

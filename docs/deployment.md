@@ -121,6 +121,7 @@ The public catalog omits the canonical SHA-256. The reader can check the destina
 
 | Source | Public Web setting | Additional requirement |
 |---|---|---|
+| Local vCard | `VITE_VCARD_CONTACTS_ENABLED=true` | Enables a local file picker after consent. Supports UTF-8 vCard 3.0/4.0 and basic 2.1 text telephone fields, including grouped properties, folded lines and simple tel: URIs. Encoded name/telephone fields and legacy charsets require re-export. Extensions and URI parameters are excluded by telephone review. Limits per file are 4 MiB, 80,000 physical lines, 2,048 characters per property header, 4,000 phones, 200 characters per name and 64 per number. |
 | Synthetic local | `VITE_CONTACTS_SYNTHETIC=true` | Loopback Vite DEV with local environment. Supplies two fictional numbers, taking precedence over real providers. Normal authentication, owner consent and Backend import controls still apply. |
 | Device picker | `VITE_CONTACT_PICKER_ENABLED=true` | Secure top-level window, telephone support and direct user activation. Optional name property. |
 | Google Contacts | `VITE_GOOGLE_CONTACTS_ENABLED=true` and `VITE_GOOGLE_CONTACTS_CLIENT_ID` | Separate public Web OAuth client, People API and explicit grant in the selected Google account. Works independently of the Reals login method. |
@@ -161,7 +162,7 @@ $contactOverride = Join-Path $env:TEMP 'reals-contacts-local.yaml'
 docker compose -f docker-compose.yml -f $contactOverride up -d --build --no-deps --force-recreate backend
 ```
 
-Avoid printing expanded Compose configuration, container environments or request payloads. SHADOW measures ranking without changing admission weights. Use ACTIVE only in an isolated controlled ranking experiment. In Web's ignored .env.local set VITE_REALS_ENVIRONMENT=local and VITE_CONTACTS_SYNTHETIC=true, leaving both real-provider flags false. Restart Vite on loopback. In separate browser profiles, sign in as two disposable active accounts, accept current legal requirements and contact consent, and confirm at least one common fictional number. Start a **new** match between them after both imports. Expect the 1–5 bucket. Withdraw one selection and revalidate the other user's chat. Clean up each participant through Contactos. Restore the ordinary local service without removing PostgreSQL volumes.
+Avoid printing expanded Compose configuration, container environments or request payloads. SHADOW measures ranking without changing admission weights. Use ACTIVE only in an isolated controlled ranking experiment. In Web's ignored .env.local set VITE_REALS_ENVIRONMENT=local and VITE_CONTACTS_SYNTHETIC=true, leaving all real-provider flags false. Restart Vite on loopback. In separate browser profiles, sign in as two disposable active accounts, accept current legal requirements and contact consent, and confirm at least one common fictional number. Start a **new** match between them after both imports. Expect the 1–5 bucket. Withdraw one selection and revalidate the other user's chat. Clean up each participant through Contactos. Restore the ordinary local service without removing PostgreSQL volumes.
 
 ```powershell
 Remove-Item Env:SHARED_CONTACTS_SECRET, Env:SHARED_CONTACTS_KEY_VERSION
