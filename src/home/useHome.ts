@@ -1,5 +1,5 @@
 import { PendingLegalSearch } from '../legal/searchGate';
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError, object, parseProfile } from '../auth/api';
 import type { SessionController } from '../auth/session';
 import { parseHome, parseQueue, parseStatus } from './contracts';
@@ -27,7 +27,8 @@ export function useHome(controller: SessionController, active = true, observer?:
   const [state, setState] = useState<State>({ model: null, busy: true, blocked: true, returning: false, adminRevision: 0, error: '', searchPhase: 'idle', locationFailure: null });
   const foreground = useRef(active); foreground.current = active;
   const owner = useRef<Owner | null>(null), latest = useRef<Model | null>(null);
-  const valid = (r: Owner, serial: number) => owner.current === r && !r.lifetime.signal.aborted && r.serial === serial;
+  const accountId = controller.snapshot.account?.id, profileId = controller.snapshot.profile?.id;
+  const valid = (r: Owner, serial: number) => controller.snapshot.account?.id === accountId && controller.snapshot.profile?.id === profileId && owner.current === r && !r.lifetime.signal.aborted && r.serial === serial;
   const readStatus = async (r: Owner, serial: number, signal: AbortSignal): Promise<StatusSample> => {
     const status = parseStatus(await controller.request('/me/home/status', signal));
     signal.throwIfAborted();
@@ -45,12 +46,12 @@ export function useHome(controller: SessionController, active = true, observer?:
     if (profile.id !== profileId || !object(raw) || typeof raw.displayName !== 'string' || !raw.displayName.trim()) throw new ApiError('invalid');
     return { status: profile.status, name: raw.displayName };
   };
-  const load = async (r: Owner, serial: number, signal: AbortSignal, queue: QueueCheck = false, sample?: StatusSample, profileRead?: Promise<ProfileSample>) => {
+  const load = async (r: Owner, serial: number, signal: AbortSignal, queue: QueueCheck = false, sample?: StatusSample, profileRead?: Promise<ProfileSample>, explicitRecovery = false) => {
     const finish = notificationObserver.current?.beginHomeRead(signal);
-    try { return await loadSnapshot(r, serial, signal, queue, sample, profileRead); }
+    try { return await loadSnapshot(r, serial, signal, queue, sample, profileRead, explicitRecovery); }
     finally { finish?.(); }
   };
-  const loadSnapshot = async (r: Owner, serial: number, signal: AbortSignal, queue: QueueCheck, sample?: StatusSample, profileRead?: Promise<ProfileSample>) => {
+  const loadSnapshot = async (r: Owner, serial: number, signal: AbortSignal, queue: QueueCheck, sample?: StatusSample, profileRead?: Promise<ProfileSample>, explicitRecovery = false) => {
     const account = controller.snapshot.account;
     if (!account) throw new ApiError('invalid');
     // Capture baseline before projection: a concurrent invalidation stays observable.
@@ -72,6 +73,7 @@ export function useHome(controller: SessionController, active = true, observer?:
     if (profile.status !== home.profileStatus) throw new ApiError('invalid');
     if (valid(r, serial)) {
       const model = { home, name: profile.name };
+      if (explicitRecovery) r.uncertain = false;
       r.version = status.version; r.reconcile = false; latest.current = model;
       for (const boundary of r.refreshBoundaries) {
         if (boundary <= serverTime) {
@@ -94,7 +96,7 @@ export function useHome(controller: SessionController, active = true, observer?:
     const read = new AbortController(); r.read = read;
     const signal = AbortSignal.any([read.signal, r.lifetime.signal]), serial = ++r.serial;
     if (returning) setState(s => ({ ...s, returning }));
-    else if (!poll) { r.uncertain = false; r.reconcile = true; setState(s => ({ ...s, busy: true, blocked: true, error: '', locationFailure: null })); }
+    else if (!poll) { r.reconcile = true; setState(s => ({ ...s, busy: true, blocked: true, error: r.uncertain ? s.error : '', locationFailure: null })); }
     const invalidateAdminReturn = () => setState(s => s.returning === 'ordinary'
       ? { ...s, returning: 'mandatory', adminRevision: s.adminRevision + 1 }
       : s);
@@ -127,7 +129,11 @@ export function useHome(controller: SessionController, active = true, observer?:
         }
       }
       r.reconcile = true;
-      return load(r, serial, signal, !poll && r.cancelRequested, sample, profileRead);
+      if (poll && latest.current) {
+        r.foregroundVerified = false;
+        setState(s => ({ ...s, blocked: true }));
+      }
+      return load(r, serial, signal, !poll && r.cancelRequested, sample, profileRead, !poll && !returning);
     };
     try {
       if (!returning) return await reconcile();
@@ -266,7 +272,7 @@ export function useHome(controller: SessionController, active = true, observer?:
       }
     }
   };
-  useEffect(() => {
+  useLayoutEffect(() => {
     const r: Owner = { lifetime: new AbortController(), read: null, location: null, serial: 0, mutation: false, cancelRequested: false, version: null, uncertain: false, reconcile: true, foregroundVerified: false, refreshBoundaries: new Set(), consumedBoundaries: new Set() };
     owner.current = r; latest.current = null;
     setState({ model: null, busy: true, blocked: true, returning: false, adminRevision: 0, error: '', searchPhase: 'idle', locationFailure: null });
@@ -289,7 +295,7 @@ export function useHome(controller: SessionController, active = true, observer?:
     return () => { r.lifetime.abort(); r.read?.abort(); clearInterval(timer); document.removeEventListener('visibilitychange', resume); window.removeEventListener('online', resume); if (owner.current === r) { owner.current = null; latest.current = null; } };
     // The authenticated/profile mount owns all callbacks and resources.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controller]);
+  }, [controller, accountId, profileId]);
   useLayoutEffect(() => {
     const r = owner.current;
     if (!active && r && !r.mutation) {

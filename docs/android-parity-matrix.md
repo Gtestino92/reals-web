@@ -2328,3 +2328,35 @@ Physical keyboards on mobile, device screen readers and visual comparison on a p
 | --- | --- | --- |
 | One recovery attempt for a failed remote audio | ChatAudioSession.kt, ChatAudioPlaybackController.kt, RealsRootViewModel.refreshFirstChatAudioUrl / refreshSecondChatAudioUrl | COMPLETE in simulated playback and session tests. MessageAudio initiates recovery. ParticipantHistory renews the individual URL using the backend endpoint. Both sessions discard obsolete results and honor counterpart withdrawal. See MessageAudio.test.tsx and postBlockMedia.security.test.ts. Physical-device playback remains unverified. |
 | Literal message text | ChatScreen.kt and ChatChrome.kt composer, quote and message rows | COMPLETE for the tested Web text paths. Both composers and sessions use chatMessageText. FirstChat.test.tsx, SecondChat.test.tsx, ReplyQuote.test.tsx and contracts.test.ts cover literal text, quotes, focus and validation. |
+
+
+### P2 localized updates, entry and lifecycle
+
+| Flow and Android reference | Web ownership and reconciliation | Parity and focused evidence |
+|---|---|---|
+| Discovery · VisualApprovalCoordinator | VisualSession applies the write-once acknowledgement and read flags to the current profile. A lost save response takes the existing reconciliation path. Foreground access checks can withdraw the profile while a message request is pending. VisualReview keeps the draft, photo elements and editorial sections under their profile owner. | COMPLETE for simulated acknowledgement, conflict, block, identity and image cases in VisualReview.test.tsx. |
+| Home and Activity · HomeCoordinator, MatchmakingHomeScreen | useHome keeps a same-owner projection through explicit refresh and status polling. A changed version or elapsed boundary gates actions until the projection arrives. Interrupted cancellation recovery retains uncertainty. Activity keys follow the interaction and the contact invitation retains its mount during refresh. | COMPLETE for focused state and navigation cases in useHome.polling.test.tsx and Home.test.tsx. PLATFORM-LIMITED for a browser pull gesture that reloads the document and destroys its DOM. |
+| Second Chat entry · SecondChatCoordinator.openFromStatus | Fresh match and connection status reads start together. The validated explicit join response supplies attendance and lifecycle for the chat identity and protected history reads. A lost or invalid join response still requires status reconciliation. Passive restoration transfers its session into the screen. | COMPLETE for simulated entry and restoration in SecondChatSession.test.ts, SecondChat.contract.test.tsx, Home.test.tsx and Home.secondRestoration.test.tsx. |
+| Foreground and terminal chats · FirstChatCoordinator, FirstChatRules, SecondChatTimingPresentation | Both views update their deadline clock on foreground return. First Chat checks the absolute deadline at the shared mutation boundary and can act on a terminal chat response before exit history finishes. Second Chat preserves unresolved text ownership and displays terminal delivery uncertainty. Acknowledged text and pending audio retain separate reconciliation paths. | COMPLETE for the focused terminal and read-only cases in ChatSession.test.ts, SecondChat.review.test.tsx and SecondChatSession.terminalAudio.test.ts. First Chat releases private session data on terminal navigation. A lost acknowledgement at that boundary can leave delivery unknown. |
+
+Measured session requests with one history page, before and after. Fresh explicit entry went from 6 to 5 (match, status, join, chat and history). Confirmed re-entry, passive active-session loading and opening retained read-only history each used 4 (match, status, chat and history) in both versions. Counts exclude Home discovery, transport retries and token acquisition. No deployed latency or device scroll measurements were taken.
+
+Validation on the review branch passed 643 tests in 16 files, TypeScript checks and the architecture check (115 production modules, zero runtime cycles).
+
+```sh
+npm run test:focused -- src/visual/VisualReview.test.tsx src/home/Home.test.tsx src/home/useHome.polling.test.tsx src/home/Home.secondRestoration.test.tsx src/chat/ChatSession.test.ts src/chat/FirstChat.test.tsx src/chat/SecondChatSession.test.ts src/chat/SecondChat.contract.test.tsx src/chat/SecondChat.test.tsx src/chat/SecondChat.review.test.tsx src/chat/SecondChatSession.terminalAudio.test.ts src/chat/SecondChatSession.media.test.ts src/chat/postBlockMedia.security.test.ts src/chat/textSend.test.tsx src/chat/AudioComposer.test.tsx src/chat/MessageAudio.test.tsx
+npm run typecheck
+npm run check:architecture
+git diff --check
+```
+
+Second Chat entry follow-up. Web now timestamps status on receipt, as Android does in SecondChatCoordinator.receivedNow. Match verification still precedes publication. Chat detail that contradicts status triggers one fresh status read. Access to retained history requires compatible participant, chat and lifecycle evidence. Forced access withdrawal carries unresolved delivery feedback to Home. Focused regressions advance the clock ten minutes while match verification is pending, cover closure after JOIN and check the five-request normal path.
+
+```sh
+npm run test:focused -- src/chat/SecondChatSession.test.ts src/chat/SecondChat.contract.test.tsx src/chat/SecondChatSession.terminalAudio.test.ts src/chat/SecondChatSession.media.test.ts
+npm run test:focused -- src/home/Home.test.tsx -t 'joins Second Chat directly'
+npm run typecheck
+git diff --check
+```
+
+The four Second Chat suites passed 82 tests. Both selected Home entry tests passed. Typecheck and diff checks passed.

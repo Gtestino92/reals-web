@@ -150,10 +150,12 @@ export class ChatSession {
   }
   private finish(message: string, closed: FirstChatClosure = true) {
     if (this.terminal) return;
+    const unresolved = this.state.outgoing;
     this.terminal = true;
     this.install({ busy: false, decisionPending: null, exitAction: null, guidancePending: false, messagePending: false, outgoing: null, confirmedFile: null, chat: null, exits: [] });
     this.dispose();
-    this.onTerminal(this.terminalNotice ?? message, closed);
+    const notice = this.terminalNotice ?? message;
+    this.onTerminal(unresolved ? (notice + ' No pudimos confirmar la entrega del mensaje.').trim() : notice, closed);
   }
   private checkAbsoluteDeadline = () => {
     if (this.terminal || !this.current(this.serial)) return true;
@@ -248,12 +250,12 @@ export class ChatSession {
       updateTextLane();
     });
     page?.catch(() => {}); // Awaited after lifecycle validation.
-    const parallel = sent && Promise.all([
+    const parallel = sent && [
       this.request(chatPath, signal).then(raw => ({ raw, received: Date.now() })),
       this.request(exitsPath, signal),
-    ] as const);
+    ] as const;
     // The match can terminate before we consume the other responses.
-    parallel?.catch(() => {});
+    parallel?.forEach(task => task.catch(() => {}));
     const match = await this.request(`/matches/${this.matchId}`, signal);
     if (!object(match) || match.id !== this.matchId || (match.userAId !== this.me && match.userBId !== this.me)) throw new ApiError('invalid');
     if (!this.current(serial)) return;
@@ -262,11 +264,16 @@ export class ChatSession {
     this.partner = partner;
     if (match.state !== 'CHAT_ACTIVE' && !finishedMatchStates.includes(str(match.state))) throw new ApiError('invalid');
     if (match.state !== 'CHAT_ACTIVE') { this.hideContactRange(); await this.presentDecision(signal); if (this.current(serial)) this.finish(this.state.decisionPending && match.state !== 'EXPIRED' ? '' : 'El chat terminó.'); return; }
+    const pendingExits = parallel?.[1].then(raw => {
+      if (!this.current(serial) || signal.aborted) return [];
+      return this.readExits(raw);
+    });
+    pendingExits?.catch(() => {}); // A terminal chat response can retire this read first.
     const snapshotStarted = parallel ? started : Date.now();
-    const prefetched = await parallel;
-    const raw = prefetched ? prefetched[0].raw : await this.request(chatPath, signal);
+    const prefetched = parallel ? await parallel[0] : undefined;
+    const raw = prefetched ? prefetched.raw : await this.request(chatPath, signal);
     if (!this.current(serial)) return;
-    const received = prefetched?.[0].received ?? Date.now();
+    const received = prefetched?.received ?? Date.now();
     const chat = parseChat(raw, this.matchId, this.chatId, this.partner);
     if (chat.status !== 'ACTIVE' && !['CANCELLED','EXPIRED','ABANDONED','CLOSED','FINISHED'].includes(chat.status)) throw new ApiError('invalid');
     if (chat.status !== 'ACTIVE') { if (this.current(serial)) this.finish(chat.status === 'ABANDONED' ? 'El chat se cerró por inactividad.' : 'El chat terminó. Actualizamos Inicio.'); return; }
@@ -282,8 +289,9 @@ export class ChatSession {
       if (this.current(serial)) this.finish('', false);
       return;
     }
-    if (prefetched) {
-      const exits = this.readExits(prefetched[1]);
+    if (pendingExits) {
+      const exits = await pendingExits;
+      if (!this.current(serial) || signal.aborted || this.checkAbsoluteDeadline()) return;
       const foregroundVerified = epoch === this.disclosureEpoch && document.visibilityState === 'visible';
       const provisional = { ...chat };
       if (!headerAllowed || !foregroundVerified || this.history.access !== 'ALLOWED') delete provisional.sharedContactRange;
@@ -378,7 +386,7 @@ export class ChatSession {
       (this.state.messagePending && !this.state.outgoing && !!this.rules.pending));
   }
   private async write(path: string, method: string, body: unknown, outgoing?: Outgoing, reactionId: string | null = null, exitAction: ExitAction | null = null) {
-    if (this.terminal || (this.writing && !(outgoing && !outgoing.file && this.state.textReady) && !(exitAction === 'timeout' && this.acknowledgedExitRead)) || !this.current(this.serial)) return;
+    if (this.checkAbsoluteDeadline() || (this.writing && !(outgoing && !outgoing.file && this.state.textReady) && !(exitAction === 'timeout' && this.acknowledgedExitRead)) || !this.current(this.serial)) return;
     const interrupted = this.state.textReady ? this.interruptedCursor : null;
     this.postWriteRead?.abort();
     this.postWriteRead = null;

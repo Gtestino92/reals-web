@@ -336,7 +336,7 @@ it.each(['POST','history'])('retires at the absolute deadline during a stalled %
   await vi.waitFor(() => expect(release).toBeDefined());
   now += 6000;
   await session.checkExitTimeout();
-  expect(home).toHaveBeenCalledWith('El plazo del chat terminó.', 'local-expiry');
+  expect(home).toHaveBeenCalledWith(delayed === 'POST' ? 'El plazo del chat terminó. No pudimos confirmar la entrega del mensaje.' : 'El plazo del chat terminó.', 'local-expiry');
   const retired = session.getSnapshot();
   release();
   await sending;
@@ -396,7 +396,7 @@ it('checks an inactivity extension and then an authoritative abandonment during 
   now += 5000;
   chat.status = 'ABANDONED';
   await session.poll();
-  expect(home).toHaveBeenCalledWith('El chat se cerró por inactividad.',true);
+  expect(home).toHaveBeenCalledWith('El chat se cerró por inactividad. No pudimos confirmar la entrega del mensaje.',true);
   release();
   await send;
   expect(session.getSnapshot().confirmed).toBeNull();
@@ -556,7 +556,7 @@ it('verifies inactivity while an earlier stalled-send check is still pending', a
     await session.poll();
 
     expect(home).toHaveBeenCalledWith(
-      'El chat se cerró por inactividad.',
+      'El chat se cerró por inactividad. No pudimos confirmar la entrega del mensaje.',
       true,
     );
 

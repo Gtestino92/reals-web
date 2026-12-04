@@ -218,3 +218,93 @@ it('rejects audio after offline, a late poll, and failed online reconciliation',
   await session.recover();
   expect(session.getSnapshot()).toMatchObject({blocked:false,error:'',outgoing:null});
 });
+it.each(['entry','re-entry','restoration','read-only'] as const)('measures the owned %s request sequence',async path=>{
+ const h=entryHarness();
+ if(path!=='entry') Object.assign(h.status,{myAttendanceStatus:'ON_TIME',canJoin:false});
+ if(path==='read-only') Object.assign(h.status,{chatStatus:'FINISHED',readOnlyUntil:h.status.absoluteExpiresAt});
+ if(path==='restoration'||path==='read-only') await h.session.refresh();
+ else await h.session.openFromUserAction(h.intent);
+ const status='/connections/connection/second-chat/status';
+ expect(h.request.mock.calls.map(([url])=>url)).toEqual(['/matches/m',status,...(path==='entry'?['/connections/connection/second-chat/join']:[]),'/chats/c','/chats/c/messages?limit=500']);
+});
+it('keeps an unresolved text owned when terminal history cannot confirm its delivery',async()=>{
+ const h=harness();
+ await h.session.refresh();
+ const base=h.request.getMockImplementation()!;
+ h.request.mockImplementation(async(...args)=>{
+   if(args[2]==='POST'){
+     Object.assign(h.status,{chatStatus:'FINISHED',readOnlyUntil:h.status.absoluteExpiresAt});
+     throw new ApiError('network');
+   }
+   return base(...args);
+ });
+ await h.session.send('Hola',null);
+ expect(h.session.rules.writable).toBe(false);
+ expect(h.session.rules.readable).toBe(true);
+ expect(h.session.getSnapshot()).toMatchObject({outgoing:{content:'Hola',phase:'uncertain'},error:''});
+ expect(h.session.getSnapshot().notice).toContain('No pudimos confirmar la entrega');
+ expect(writes(h)).toHaveLength(1);
+});
+it('returns once on foreground expiry after text acknowledgement while history is stalled',async()=>{
+ const h=harness();
+ await h.session.refresh();
+ const base=h.request.getMockImplementation()!;
+ let release!:()=>void;
+ h.request.mockImplementation(async(...args)=>{
+   if(args[0].includes('/messages?'))await new Promise<void>(resolve=>{release=resolve;});
+   return base(...args);
+ });
+ const sending=h.session.send('Hola',null);
+ await vi.waitFor(()=>expect(release).toBeDefined());
+ expect(h.session.getSnapshot().outgoing).toBeNull();
+ const stamped=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(stamped+2*60*60*1000);
+ try {
+   await h.session.resume();
+   const retired=h.session.getSnapshot();
+   expect(retired.returnHome).toContain('venció');
+   expect(h.session.canSendText).toBe(false);
+   release();await sending;await h.session.resume();
+   expect(h.session.getSnapshot()).toBe(retired);
+ } finally {clock.mockRestore();}
+});
+it.each(['absolute','attendance','inactivity','retention'] as const)('accounts for a slow participant check at the %s deadline',async boundary=>{
+ const h=harness(), base=h.request.getMockImplementation()!;
+ const receipt=Date.now(), clock=vi.spyOn(Date,'now').mockReturnValue(receipt);
+ const cutoff=new Date(Date.parse(h.status.serverTime)+10*60_000).toISOString();
+ if(boundary==='attendance') Object.assign(h.status,{myAttendanceStatus:'PENDING',canJoin:true,entryClosesAt:cutoff});
+ if(boundary==='absolute') h.status.absoluteExpiresAt=cutoff;
+ if(boundary==='inactivity') h.status.inactivityClosesAt=cutoff;
+ if(boundary==='retention') Object.assign(h.status,{chatStatus:'FINISHED',readOnlyUntil:cutoff});
+ let release!:()=>void;
+ const held=new Promise<void>(resolve=>{release=resolve;});
+ h.request.mockImplementation(async(...args)=>{
+   if(args[0]==='/matches/m')await held;
+   return base(...args);
+ });
+ try {
+   const entry=h.session.openFromUserAction(new SecondChatEntryIntent(h.controller,'connection','m'));
+   await new Promise(resolve=>setTimeout(resolve,0));
+   expect(h.session.getSnapshot().status).toBeNull();
+   clock.mockReturnValue(receipt+10*60_000);
+   release();await entry;
+   expect(h.session.getSnapshot().receivedAt).toBe(receipt);
+   expect(h.session.now).toBe(Date.parse(cutoff));
+   expect(h.session.canSendText).toBe(false);
+   expect(writes(h)).toHaveLength(0);
+   if(boundary!=='inactivity')expect(h.request.mock.calls.some(([url])=>url.includes('/messages?'))).toBe(false);
+ } finally {release();clock.mockRestore();}
+});
+it('carries delivery uncertainty to Home when access is withdrawn during send reconciliation',async()=>{
+ const h=harness(), base=h.request.getMockImplementation()!;
+ await h.session.refresh();
+ h.request.mockImplementation(async(...args)=>{
+   if(args[2]==='POST')throw new ApiError('network');
+   if(args[0].endsWith('/status'))throw new ApiError('backend',403);
+   return base(...args);
+ });
+ await h.session.send('Hola',null);
+ expect(h.session.getSnapshot().returnHome).toContain('No pudimos confirmar la entrega del mensaje');
+ expect(h.session.getSnapshot().messages).toEqual([]);
+ expect(writes(h)).toHaveLength(1);
+});
