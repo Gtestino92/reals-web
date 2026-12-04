@@ -111,7 +111,7 @@ it('installs the exact confirmed reply and file with the confirmation version, r
   expect(session.getSnapshot()).toMatchObject({busy:true,messagePending:true,confirmedReply:reply,confirmedFile:file,outgoing:null});
   release?.();await pending;expect(session.getSnapshot()).toMatchObject({busy:false,messagePending:false,confirmedReply:reply,confirmedFile:file});
 });
-it.each(['','<b>hola</b>','a'.repeat(1001),'hola\t'])('rejects invalid text %s',async value=>{await session.refresh();await session.send(value,null);expect(writes()).toHaveLength(0);});
+it.each(['','   ','a'.repeat(1001),'hola\t'])('rejects invalid text %s',async value=>{await session.refresh();await session.send(value,null);expect(writes()).toHaveLength(0);});
 it.each([{type:'MESSAGE' as const,targetId:'1'},{type:'GUIDANCE_QUESTION' as const,targetId:'question-1'}])('preserves direct reply %s',async reply=>{await session.refresh();await session.send('Respuesta',reply);expect(writes()[0]?.[3]).toMatchObject({replyTo:reply});});
 it('rejects obsolete guidance reply identities',async()=>{await session.refresh();await session.send('Respuesta',{type:'GUIDANCE_QUESTION',targetId:'old'});expect(writes()).toHaveLength(0);});
 it('reconciles a committed send after a lost response without replay',async()=>{const base=request.getMockImplementation()!;request.mockImplementation(async(...args)=>{const value=await base(...args);if(args[2]==='POST')throw new ApiError('network');return value;});await session.refresh();await session.send('Hola',null);expect(session.getSnapshot().outgoing).toBeNull();await session.retry();expect(writes()).toHaveLength(1);});
@@ -163,6 +163,7 @@ it('refreshes signed URLs only through authorized reads',async()=>{
   const audio:Message={...messageFixture(),messageType:'AUDIO',audio:{url:'https://media.example/a?signature=one',durationMillis:2000,sizeBytes:100,contentType:'audio/mp4'}};
   const base=request.getMockImplementation()!;
   request.mockImplementation(async (...args)=>{
+    if (args[0].endsWith('/audio-url')) { args[4]?.('ALLOWED'); return {chatId:'c',messageId:audio.id,url:audio.audio?.url}; }
     if (!args[0].startsWith('/chats/c/messages?')) return base(...args);
     args[4]?.('ALLOWED');
     return [audio];

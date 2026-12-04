@@ -233,7 +233,7 @@ it('tracks IME composition until it ends',async()=>{
   fireEvent.compositionStart(input);expect(enter(input)).toBe(true);expect(vi.mocked(controller.request).mock.calls.some(c=>c[2]==='POST')).toBe(false);
   fireEvent.compositionEnd(input);enter(input);await waitFor(()=>expect(vi.mocked(controller.request).mock.calls.some(c=>c[2]==='POST')).toBe(true));
 });
-it.each(['','   ','<invalid>'])('does not submit empty or invalid text %j',async value=>{
+it.each(['','   ','invalid\t'])('does not submit empty or invalid text %j',async value=>{
   mount();await ready();const input=screen.getByRole('textbox',{name:'Mensaje'});fireEvent.change(input,{target:{value}});enter(input);
   expect(vi.mocked(controller.request).mock.calls.some(c=>c[2]==='POST')).toBe(false);
 });
@@ -273,8 +273,8 @@ it('labels history citations by quoted author, never by the replying author',asy
 it('preserves the text and quoted target when delivery is uncertain',async()=>{
   const original=vi.mocked(controller.request).getMockImplementation()!;
   vi.mocked(controller.request).mockImplementation((path,signal,method,body)=>path==='/chats/c/messages'&&method==='POST'?Promise.reject(new TypeError('Synthetic failure')):original(path,signal,method,body));
-  mount();await ready();fireEvent.click(screen.getByRole('button',{name:'Responder pregunta'}));const input=screen.getByRole('textbox',{name:'Mensaje'});fireEvent.change(input,{target:{value:'Respuesta pendiente'}});enter(input);
-  await screen.findByText('Sin confirmar');expect(input).toHaveValue('Respuesta pendiente');expect(screen.getByRole('complementary',{name:'Respuesta seleccionada'})).toHaveTextContent('Pregunta');expect(screen.getByRole('button',{name:'Quitar respuesta'})).toBeDisabled();
+  mount();await ready();fireEvent.click(screen.getByRole('button',{name:'Responder pregunta'}));const input=screen.getByRole('textbox',{name:'Mensaje'});fireEvent.change(input,{target:{value:'<Respuesta pendiente>'}});enter(input);
+  await screen.findByText('Sin confirmar');expect(input).toHaveValue('<Respuesta pendiente>');expect(screen.getByRole('complementary',{name:'Respuesta seleccionada'})).toHaveTextContent('Pregunta');expect(screen.getByRole('button',{name:'Quitar respuesta'})).toBeDisabled();
 });
 
 it.each(['guidance','reaction','message'] as const)('keeps global presentation stable during %s writes',async kind=>{
@@ -632,7 +632,7 @@ it('renders invalid text feedback before the composer row', async () => {
   const input = screen.getByRole('textbox', { name: 'Mensaje' });
 
   fireEvent.change(input, {
-    target: { value: '<invalid>' }
+    target: { value: 'invalid\t' }
   });
 
   const warning = screen.getByText(/Usá texto sin/);

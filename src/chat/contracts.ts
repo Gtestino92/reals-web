@@ -104,6 +104,7 @@ export function reactionCursor(messages: Message[]): string | undefined {
   }
   return undefined;
 }
+export function chatMessageText(s: string): boolean { return s.trim().length > 0 && s.length <= 1000 && !/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f]/.test(s); }
 export function plainText(s: string): boolean { return s.trim().length > 0 && s.length <= 1000 && !/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f<>]/.test(s); }
 export function mutualExitDeadline(exit: Exit) {
   return Date.parse(exit.createdAt) + 20_000;

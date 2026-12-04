@@ -80,11 +80,11 @@ it.each(['Nombre <seguro>',null,'   '])('keeps Home name as React text through S
   expect(await screen.findByRole('textbox',{name:'Mensaje'})).toBeEnabled();expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('shows safe stage/kind/HTTP diagnostics without exception text or private data', async () => {
+it('shows a connection error and enables retry after a 503 without disclosing private data', async () => {
   const h=secondHarness(),base=h.request.getMockImplementation()!;
   h.request.mockImplementation(async (...args) => { if(args[0]==='/chats/c')throw new ApiError('backend',503,'SECRET_CODE',{message:'private message, token or URL'});return base(...args); });
   render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
-  const alert=await screen.findByRole('alert');expect(alert).toHaveTextContent('second-chat/chat/backend/503');
+  const alert=await screen.findByRole('alert');expect(alert).toHaveTextContent('No pudimos actualizar el chat. Revisá tu conexión y reintentá.');
   expect(alert).not.toHaveTextContent(/SECRET_CODE|private message|token|URL/);
   expect(screen.getByRole('button',{name:'Reintentar conexión'})).toBeEnabled();
 });

@@ -1,7 +1,7 @@
 import { ParticipantHistory, pairBlocked } from './participantHistory';
 import { ApiError, object, type CounterpartAudioAccess } from '../auth/api';
 import type { SessionController } from '../auth/session';
-import { mergeMessages, parseMessage, plainText, str, type Message, type Reply } from './contracts';
+import { mergeMessages, parseMessage, chatMessageText, plainText, str, type Message, type Reply } from './contracts';
 import { confirmsOutgoing, messageRequest, type Outgoing } from './messageRequest';
 import { parseSecondStatus, secondPolicy, type SecondStatus } from './secondContracts';
 /** Memory-only capability created by a successful explicit navigation; never persisted in history. */
@@ -201,20 +201,14 @@ export class SecondChatSession {
     return this.refresh(true, true, true);
   };
   renewAudio = async (id: string) => {
-    const lifetime = this.lifetime;
-    const previous = this.state.messages.find(row => row.id === id);
-    if (!previous?.audio || !this.current(this.generation, lifetime.signal) || !this.rules.readable) return null;
-    if (this.read && this.readTask) {
-      const generation = this.generation;
-      try { await this.readTask; } catch { return null; }
-      if (!this.current(generation, lifetime.signal) || !this.state.messages.some(row => row.id === id && row.audio)) return null;
-    }
-    const task = this.refresh(true);
-    const generation = this.generation;
-    await task;
-    if (!this.current(generation, lifetime.signal) || !this.rules.readable || this.state.busy || this.state.blocked) return null;
-    const fresh = this.state.messages.find(row => row.id === id);
-    return fresh !== previous ? fresh?.audio?.url ?? null : null;
+    const epoch = this.foregroundEpoch;
+    const { signal } = this.lifetime;
+    const status = this.state.status;
+    if (!status?.chatId) return null;
+    const current = () => epoch === this.foregroundEpoch && this.current(this.generation, signal) && this.rules.readable &&
+      this.state.status?.chatId === status.chatId && this.state.status.chatStatus === status.chatStatus;
+    return this.history.renew(this.controller, status.chatId, id, signal, current, this.observeAccess,
+      messages => this.install({ messages }));
   };
   resume = () => { if (this.writing || this.entering) return; this.read?.abort(); this.read = null; return this.refresh(); };
   private async write(path: string, method: string, body?: unknown, outgoing?: Outgoing, pendingAction: ChatAction | null = null, reactionId: string | null = null) {
@@ -331,7 +325,7 @@ export class SecondChatSession {
     if (file) {
       if (!this.allowed || !this.rules.writable || this.state.outgoing ||
           !a?.enabled || a.remainingMessages === 0 || file.size > a.maxFileSizeBytes || file.type !== 'audio/mp4') return;
-    } else if (!this.canSendText || !plainText(content)) return;
+    } else if (!this.canSendText || !chatMessageText(content)) return;
     if (!this.replyAvailable(replyTo)) return;
     return this.sendOutgoing({ content: file ? null : content, file, replyTo, clientMessageId: crypto.randomUUID(), phase: 'pending' });
   }

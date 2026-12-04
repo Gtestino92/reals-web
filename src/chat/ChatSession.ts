@@ -1,7 +1,7 @@
 import { ParticipantHistory, pairBlocked } from './participantHistory';
 import { ApiError, object, type CounterpartAudioAccess } from '../auth/api';
 import type { SessionController } from '../auth/session';
-import { mergeMessages, parseChat, parseGuidance, parseExits, parseMutualExitAcknowledgement, parseMessage, plainText, policy, mutualExitDeadline, str } from './contracts';
+import { mergeMessages, parseChat, parseGuidance, parseExits, parseMutualExitAcknowledgement, parseMessage, chatMessageText, plainText, policy, mutualExitDeadline, str } from './contracts';
 import type { Chat, Exit, Message, Reply } from './contracts';
 import { confirmsOutgoing, messageRequest, type Outgoing } from './messageRequest';
 export type FirstChatClosure = boolean | 'local-expiry';
@@ -297,17 +297,13 @@ export class ChatSession {
     return owner.phase === 'ready' && owner.account?.id === this.me && !this.lifetime.signal.aborted && serial === this.serial;
   }
   renewAudio = async (id: string) => {
-    const lifetime = this.lifetime;
-    const previous = this.state.messages.find(row => row.id === id);
-    if (!previous?.audio || !this.current(this.serial) || this.terminal) return null;
-    this.read?.abort();
-    this.read = null;
-    const task = this.refresh(true);
-    const serial = this.serial;
-    await task;
-    if (lifetime !== this.lifetime || !this.current(serial) || this.terminal || this.state.busy || this.state.blocked) return null;
-    const fresh = this.state.messages.find(row => row.id === id);
-    return fresh !== previous ? fresh?.audio?.url ?? null : null;
+    const epoch = this.disclosureEpoch;
+    const { signal } = this.lifetime;
+    const status = this.state.chat?.status;
+    const current = () => epoch === this.disclosureEpoch && !signal.aborted && this.current(this.serial) && !this.terminal &&
+      this.state.chat?.status === status && Date.now() < this.absoluteDeadline;
+    return this.history.renew(this.controller, this.chatId, id, signal, current, this.observeAccess,
+      messages => this.install({ messages }));
   };
   concealContacts = () => {
     this.disclosureEpoch++;
@@ -454,7 +450,7 @@ export class ChatSession {
     if (file) {
       if (this.writing || this.state.busy || this.state.blocked || this.state.outgoing || !this.rules.ordinary ||
           !a?.enabled || a.remainingMessages === 0 || file.size > a.maxFileSizeBytes || file.type !== 'audio/mp4') return;
-    } else if (!this.canSendText || !plainText(content)) return;
+    } else if (!this.canSendText || !chatMessageText(content)) return;
     if (!this.replyAvailable(replyTo)) {
       this.install({ error: 'El destino de la respuesta cambió. Quitá la respuesta o seleccioná una pregunta o mensaje vigente. Conservamos tu borrador.' }); return;
     }
