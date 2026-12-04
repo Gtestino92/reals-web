@@ -299,3 +299,73 @@ it('blocks sending immediately offline and keeps the draft until online reconcil
   await waitFor(() => expect(send).toBeEnabled());
   expect(input).toHaveValue('Mi borrador');
 });
+
+it('opens safety immediately and rejects a cancelled verification after reopening', async () => {
+  const h = secondHarness();
+  render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
+  await screen.findByRole('textbox',{name:'Mensaje'});
+  const first = delay(), second = delay();
+  const base = h.request.getMockImplementation()!;
+  let reads = 0;
+  h.request.mockImplementation(async (...args) => {
+    if (args[0].endsWith('/status')) await (++reads === 1 ? first : second).until;
+    return base(...args);
+  });
+  const open = () => {
+    fireEvent.click(screen.getByRole('button',{name:'Opciones del chat'}));
+    fireEvent.click(screen.getByRole('menuitem',{name:'Reportar por seguridad'}));
+    fireEvent.change(screen.getByRole('textbox',{name:'Detalle'}),{target:{value:'Detalle del reporte'}});
+  };
+  open();
+  expect(screen.getByRole('button',{name:'Verificando…'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Volver'}));
+  open();
+  await act(async () => first.release());
+  expect(screen.getByRole('button',{name:'Verificando…'})).toBeDisabled();
+  await act(async () => second.release());
+  expect(await screen.findByRole('button',{name:'Confirmar'})).toBeEnabled();
+  expect(h.request.mock.calls.some(call => call[2] === 'POST')).toBe(false);
+});
+
+it('retries a failed block verification without submitting the block', async () => {
+  const h = secondHarness();
+  render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
+  await screen.findByRole('textbox',{name:'Mensaje'});
+  h.request.mockRejectedValueOnce(new ApiError('network'));
+  fireEvent.click(screen.getByRole('button',{name:'Opciones del chat'}));
+  fireEvent.click(screen.getByRole('menuitem',{name:'Bloquear'}));
+  const retry = await screen.findByRole('button',{name:'Reintentar verificación'});
+  expect(screen.getByRole('button',{name:'Confirmar'})).toBeDisabled();
+  fireEvent.click(retry);
+  expect(await screen.findByRole('button',{name:'Confirmar'})).toBeEnabled();
+  expect(h.request.mock.calls.some(call => call[2] === 'POST')).toBe(false);
+});
+
+it('returns home at expiry while safety verification is stalled and ignores its late response', async () => {
+  const h = secondHarness(), stalled = delay(), home = vi.fn();
+  const clock = vi.spyOn(Date,'now').mockReturnValue(100000);
+  try {
+    const chat = () => <SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={home}/>;
+    const view = render(chat());
+    await screen.findByRole('textbox',{name:'Mensaje'});
+    const base = h.request.getMockImplementation()!;
+    h.request.mockImplementation(async (...args) => {
+      if (args[0].endsWith('/status')) await stalled.until;
+      return base(...args);
+    });
+    fireEvent.click(screen.getByRole('button',{name:'Opciones del chat'}));
+    fireEvent.click(screen.getByRole('menuitem',{name:'Bloquear'}));
+    await waitFor(() => expect(h.request.mock.calls.filter(([path]) => path.endsWith('/status')).length).toBeGreaterThan(1));
+    const verification = h.request.mock.calls.filter(([path]) => path.endsWith('/status')).at(-1)?.[1];
+    expect(screen.getByRole('button',{name:'Verificando…'})).toBeDisabled();
+    expect(screen.queryByText('Verificando el estado del chat…')).toBeNull();
+    clock.mockReturnValue(100000 + Date.parse(h.status.absoluteExpiresAt) - Date.parse(h.status.serverTime));
+    view.rerender(chat());
+    await waitFor(() => expect(home).toHaveBeenCalledWith('El segundo chat venció.'));
+    expect(verification?.aborted).toBe(true);
+    await act(async () => stalled.release());
+    expect(home).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(h.request.mock.calls.some(call => call[2] === 'POST')).toBe(false);
+  } finally { clock.mockRestore(); }
+});

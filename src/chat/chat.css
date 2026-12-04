@@ -316,3 +316,9 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.chat-quote-link { user-select: text; border-block: 0; border-inline-end: 0; text-align: start; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+.chat-recording, .chat-direct-status { min-height: 4.75rem; }
+.chat-direct-status { align-items: center; }
+.chat-citation-highlight { animation: chat-citation-highlight 1s ease-out; }
+@keyframes chat-citation-highlight { from { outline: 2px solid var(--color-primary); } to { outline: 2px solid transparent; } }
+@media (prefers-reduced-motion: reduce) { .chat-citation-highlight { animation-timing-function: step-end; } }

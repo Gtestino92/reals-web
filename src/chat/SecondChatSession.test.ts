@@ -111,6 +111,8 @@ it.each(['confirmed', 'malformed', 'rejected', 'ambiguous', 'disposed'])('owns o
   expect(h.session.react('missing')).toBeUndefined();
   const flight = h.session.react('1');
   expect(h.session.getSnapshot().pendingReaction).toBe('1');
+  expect(h.session.canSelectReply).toBe(true);
+  expect(h.session.send('En espera',null)).toBeUndefined();
   expect(h.session.getSnapshot().messages[0]?.reactionType).toBeNull();
   expect(h.session.react('1')).toBeUndefined();
   if (outcome === 'disposed') h.session.dispose();

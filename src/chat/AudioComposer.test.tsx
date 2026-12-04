@@ -168,6 +168,7 @@ it('hides direct-send preview while retaining the audio for recovery', async () 
     .toBeNull();
 
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  expect(screen.getByRole('status')).toHaveTextContent('Enviando audio…');
 
   await act(async () => finish());
 
@@ -206,5 +207,24 @@ it('keeps the limit-stop result as a draft while offline', async () => {
   vi.useRealTimers();
   expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();
   view.rerender(<AudioComposer {...props}/>);
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('retires direct-send intent when the connection drops during byte preparation', async () => {
+  const bytes = admittedAudioFixture();
+  let finish!: () => void;
+  vi.spyOn(Blob.prototype,'arrayBuffer').mockImplementation(() => new Promise(resolve => {
+    finish = () => resolve(bytes);
+  }));
+  const props = {policy:chatFixture().audioPolicy, disabled:false, onSend:send, onDirtyChange:()=>{}};
+  const view = render(<AudioComposer {...props}/>);
+  fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));
+  await screen.findByRole('timer');
+  fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));
+  expect(screen.getByRole('status')).toHaveTextContent('Preparando audio');
+  view.rerender(<AudioComposer {...props} writeUnverified/>);
+  view.rerender(<AudioComposer {...props}/>);
+  await act(async () => finish());
+  expect(screen.getByLabelText('Vista previa del audio')).toBeVisible();
   expect(send).not.toHaveBeenCalled();
 });

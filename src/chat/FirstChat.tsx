@@ -12,7 +12,7 @@ import './chat.css';
 import { ReplySwipe } from './ReplySwipe';
 import { ReactionLane } from './ReactionLane';
 import { ChatIcon } from './ChatIcon';
-import { replyPreview, ReplyQuote } from './ReplyQuote';
+import { replyPreview, revealCitation, ReplyQuote } from './ReplyQuote';
 
 import {
   ConfirmDialog,
@@ -45,8 +45,17 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     } : null);
   }, [preparing, session, state.error, state.busy, onPreparationFailure]);
   const [draft,setDraft] = useState(''), [reply,setReply] = useState<NonNullable<Message['replyTo']> | null>(null), [dialog,setDialog] = useState<DialogAction | null>(null), [now,setNow] = useState(Date.now()), [unseen,setUnseen] = useState(false);
+  const guidanceKey = `reals.guidance.completed.${encodeURIComponent(session.me)}`;
+  const readDismissals = (): string[] => {
+    try {
+      const stored: unknown = JSON.parse(localStorage.getItem(guidanceKey) ?? '[]');
+      return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === 'string').slice(-32) : [];
+    } catch { return []; }
+  };
   const [dismissedGuidanceChat, setDismissedGuidanceChat] =
-    useState<string | null>(null);
+    useState<string | null>(() => {
+      return readDismissals().includes(chatId) ? chatId : null;
+    });
 
   const guidanceInfoDialog = useRef<HTMLDialogElement>(null);
   const root = useRef<HTMLElement>(null), timeline = useRef<HTMLOListElement>(null), nearBottom = useRef(true), text = useRef<HTMLTextAreaElement>(null), heading = useRef<HTMLHeadingElement>(null);
@@ -137,6 +146,9 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     (g.progressionAction === 'COMPLETE' || g.progressionAction === 'NEXT_QUESTION' || (g.progressionAction === null && g.questionOrdinal < g.maxQuestions));
   const deadline = chat ? Math.min(Date.parse(chat.timeoutAt), !p.decisionOnly && chat.inactivityExpiresAt ? Date.parse(chat.inactivityExpiresAt) : Infinity) : Infinity;
   const remaining = Math.max(0,Math.ceil((deadline-now-state.offset)/1000));
+  const navigateQuote = (citation: { type: string; targetId: string } | null | undefined) => {
+    return revealCitation(root.current, timeline.current, nearBottom, citation);
+  };
   const beginReply = (target: Omit<NonNullable<Message['replyTo']>, 'previewText'>, previewText: string) => { setReply({ ...target,previewText }); text.current?.focus({ preventScroll: true }); };
   dirty.current = !!draft || !!state.outgoing || audioDirty;
   const exitSeconds = p.pending ? Math.max(0, Math.ceil((mutualExitDeadline(p.pending) - Math.max(now, Date.now()) - state.offset) / 1000)) : 0;
@@ -169,7 +181,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
           <ReplySwipe
             mouseDoubleClick
             key={g.question.instanceId ?? g.question.text}
-            enabled={textEnabled && !!g.question.instanceId}
+            enabled={session.canSelectReply && !audioDirty && !!g.question.instanceId}
             label="Responder pregunta"
             onReply={() => g.question.instanceId && beginReply(
               {
@@ -180,7 +192,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
             )}
           >
             <aside
-              className="chat-panel chat-guidance"
+              data-question-id={g.question.instanceId} className="chat-panel chat-guidance"
               aria-label="Conversación guiada"
               onPointerDown={event => {
                 if (
@@ -272,6 +284,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
                   onClick={() => {
                     heading.current?.focus({ preventScroll: true });
                     setDismissedGuidanceChat(chatId);
+                    try { localStorage.setItem(guidanceKey, JSON.stringify([...readDismissals().filter(id => id !== chatId), chatId].slice(-32))); } catch { /* Retain this view’s preference. */ }
                   }}
                 >
                   <ChatIcon name="close"/>
@@ -297,15 +310,15 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     </div>
     <div className="chat-history">
     <ol className="chat-timeline" aria-label="Mensajes" ref={timeline} onScroll={() => { const l = timeline.current; if (l && (observedHeight.current === 0 || observedHeight.current === l.clientHeight)) nearBottom.current = l.scrollHeight-l.scrollTop-l.clientHeight < 100; if (nearBottom.current) setUnseen(false); }}>
-      {state.messages.map((m, index, messages) => <li key={m.id} className={`chat-message-row ${m.senderId === me ? 'outgoing' : 'incoming'}${messages[index - 1]?.senderId === m.senderId ? ' chat-message-continuation' : ''}`}>
-        <ReplySwipe enabled={textEnabled && m.senderId !== me && ((m.messageType === 'TEXT' && !!m.content) || (m.messageType === 'AUDIO' && !!m.audio))} label={`Responder mensaje de ${chat?.partner.displayName ?? 'tu match'}`} onReply={() => beginReply({ type: 'MESSAGE', targetId: m.id, senderId: m.senderId, messageType: m.messageType, audioDurationMillis: m.audio?.durationMillis ?? null }, m.messageType === 'AUDIO' ? 'Mensaje de audio' : m.content ?? '')}><article className={m.senderId === me ? 'chat-message outgoing' : 'chat-message incoming'}>
-        {m.replyTo && <blockquote className="chat-quote"><ReplyQuote {...replyPreview(m.replyTo,me,chat?.partner.userId,chat?.partner.displayName)}/></blockquote>}
+      {state.messages.map((m, index, messages) => <li data-message-id={m.id} key={m.id} className={`chat-message-row ${m.senderId === me ? 'outgoing' : 'incoming'}${messages[index - 1]?.senderId === m.senderId ? ' chat-message-continuation' : ''}`}>
+        <ReplySwipe enabled={session.canSelectReply && !audioDirty && m.senderId !== me && ((m.messageType === 'TEXT' && !!m.content) || (m.messageType === 'AUDIO' && !!m.audio))} label={`Responder mensaje de ${chat?.partner.displayName ?? 'tu match'}`} onReply={() => beginReply({ type: 'MESSAGE', targetId: m.id, senderId: m.senderId, messageType: m.messageType, audioDurationMillis: m.audio?.durationMillis ?? null }, m.messageType === 'AUDIO' ? 'Mensaje de audio' : m.content ?? '')}><article className={m.senderId === me ? 'chat-message outgoing' : 'chat-message incoming'}>
+        {m.replyTo && <blockquote className="chat-quote"><ReplyQuote navigate={() => navigateQuote(m.replyTo)} {...replyPreview(m.replyTo,me,chat?.partner.userId,chat?.partner.displayName)}/></blockquote>}
         {m.messageType === 'TEXT' && m.content ? <p>{m.content}</p> : m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)}/> : <p>Mensaje no compatible.</p>}
         <time dateTime={m.sentAt}>{new Date(m.sentAt).toLocaleTimeString('es-AR',{ hour: '2-digit',minute:'2-digit' })}</time>
         </article></ReplySwipe>
         {m.senderId === me ? m.reactionType && <span className="chat-received-heart" role="img" aria-label={(partner || 'La otra persona') + ' reaccionó con corazón'}><ChatIcon name="heart"/></span> : <ReactionLane pending={state.pendingReaction === m.id} confirmed={m.reactionType === 'HEART'} eligible={eligible.has(m.id)} disabled={!ordinary || audioDirty} react={() => session.react(m.id)}/>}
       </li>)}
-      {state.outgoing && <OutgoingMessage message={state.outgoing} continuation={state.messages.at(-1)?.senderId === me} quote={reply && state.outgoing.replyTo?.targetId === reply.targetId ? replyPreview(reply,me,chat?.partner.userId,partner) : null}>{state.outgoing.phase !== 'pending' && <button disabled={disabled || !p.ordinary} onClick={() => void session.retry()}>Reconciliar y reintentar el mismo envío</button>}{state.outgoing.phase === 'failed' && <button disabled={disabled} onClick={session.editFailed}>Editar borrador</button>}</OutgoingMessage>}
+      {state.outgoing && <OutgoingMessage navigate={() => navigateQuote(state.outgoing?.replyTo)} message={state.outgoing} continuation={state.messages.at(-1)?.senderId === me} quote={reply && state.outgoing.replyTo?.targetId === reply.targetId ? replyPreview(reply,me,chat?.partner.userId,partner) : null}>{state.outgoing.phase !== 'pending' && <button disabled={disabled || !p.ordinary} onClick={() => void session.retry()}>Reconciliar y reintentar el mismo envío</button>}{state.outgoing.phase === 'failed' && <button disabled={disabled} onClick={session.editFailed}>Editar borrador</button>}</OutgoingMessage>}
     </ol>
     {unseen && <button className="chat-new-messages" onClick={() => { const l = timeline.current; if (l) l.scrollTop=l.scrollHeight; nearBottom.current=true; setUnseen(false); }}>Ver mensajes nuevos</button>}
     </div>
@@ -313,7 +326,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     <form hidden={p.decisionOnly || !!p.pending} className="chat-composer" aria-busy={state.messagePending} onSubmit={e => { e.preventDefault(); if (textEnabled && !composing.current && chatMessageText(draft)) sendText(); }}>
       {state.error && state.messageError && !dialog && <p className="chat-composer-error" role="alert">{state.error} <button type="button" disabled={state.busy || state.recovering} onClick={() => void session.recover()}>{state.recovering ? 'Reconectando…' : 'Reintentar conexión'}</button></p>}
       {reply && state.outgoing?.phase !== 'pending' && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,chat?.partner.userId,chat?.partner.displayName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" disabled={!!state.outgoing} onMouseDown={event => preserveTextDraftFocus(event, text.current)} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
-      <AudioComposer key={audioEpoch} textDraft={text} textConfirmationVersion={state.confirmed !== null && state.confirmedFile === null ? state.confirmationVersion : 0} policy={chat?.audioPolicy ?? null} writeUnverified={state.blocked || state.recovering} disabled={state.blocked && !state.transientReadFailure || !p.ordinary || state.busy || dialog !== null} payloadLocked={!!state.outgoing} confirmedFile={state.confirmedFile} onDirtyChange={setAudioDirty} onSend={file => { submittedRevision.current = -1; submittedReply.current = reply; const task = session.send('',reply ? { type:reply.type,targetId:reply.targetId } : null,file); if (task && session.getSnapshot().outgoing?.file === file) jumpToLatest(); return task; }}>{microphone => <>
+      <AudioComposer key={audioEpoch} textDraft={text} textConfirmationVersion={state.confirmed !== null && state.confirmedFile === null ? state.confirmationVersion : 0} policy={chat?.audioPolicy ?? null} writeUnverified={state.blocked || state.recovering || !!state.pendingReaction} disabled={state.blocked && !state.transientReadFailure || !p.ordinary || (state.busy && !state.pendingReaction) || dialog !== null} deliveryPending={state.outgoing?.phase === 'pending'} payloadLocked={!!state.outgoing} confirmedFile={state.confirmedFile} onDirtyChange={setAudioDirty} onSend={file => { submittedRevision.current = -1; submittedReply.current = reply; const task = session.send('',reply ? { type:reply.type,targetId:reply.targetId } : null,file); if (task && session.getSnapshot().outgoing?.file === file) jumpToLatest(); return task; }}>{microphone => <>
         {!!draft && !chatMessageText(draft) && <p>Usá texto sin caracteres de control. Máximo 1000 caracteres.</p>}
         <div className="chat-composer-row">
       <label className="chat-visually-hidden" htmlFor="chat-draft">Mensaje</label><textarea placeholder="Mensaje" id="chat-draft" ref={setText} maxLength={1000} value={draft} onChange={e => { draftRevision.current++; setDraft(e.target.value); }} disabled={!p.ordinary || state.blocked || audioDirty} rows={1}

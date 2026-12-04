@@ -146,6 +146,12 @@ it('locks a pending reaction and installs only the confirmed HEART response',asy
   expect(heart.closest('.chat-message')).toBeNull();fireEvent.click(heart);fireEvent.click(heart);
   expect(screen.getByRole('img',{name:'Guardando corazón'})).toHaveAttribute('aria-busy','true');
   expect(vi.mocked(controller.request).mock.calls.filter(c=>c[0].endsWith('/reaction'))).toHaveLength(1);
+  const draft = screen.getByRole('textbox',{name:'Mensaje'});
+  fireEvent.change(draft,{target:{value:'Mi borrador'}});
+  fireEvent.click(screen.getByRole('button',{name:'Responder pregunta'}));
+  expect(screen.getByLabelText('Respuesta seleccionada')).toBeVisible();
+  expect(draft).toHaveFocus();
+  expect(draft).toHaveValue('Mi borrador');
   messages[0]={...messages[0]!,reactionType:'HEART'};await act(async()=>resolve?.(messages[0]));
   expect(await screen.findByRole('img',{name:'Reaccionaste con corazón'})).toBeVisible();
 });
@@ -538,7 +544,7 @@ it('explains guidance completion without submitting an action', async () => {
 it('dismisses completed guidance without changing chat state', async () => {
   chat.guidance.completed = true;
 
-  mount();
+  const view = mount();
   await ready();
 
   fireEvent.click(screen.getByRole('button', {
@@ -560,6 +566,11 @@ it('dismisses completed guidance without changing chat state', async () => {
   expect(screen.queryByRole('complementary', {
     name: 'Conversación guiada',
   })).toBeNull();
+  view.unmount();
+  mount();
+  await ready();
+  expect(screen.queryByRole('complementary', {name:'Conversación guiada'})).toBeNull();
+  localStorage.removeItem('reals.guidance.completed.me');
 });
 
 it('hides the composer quote during delivery but preserves it on the outgoing message', async () => {
@@ -670,4 +681,23 @@ it('blocks sending immediately offline and keeps the draft until online reconcil
   await act(async () => release());
   await waitFor(() => expect(send).toBeEnabled());
   expect(input).toHaveValue('Mi borrador');
+});
+
+it('activates a loaded citation by ID and retains the selected reply and draft', async () => {
+  const target = messageFixture('1');
+  messages = [target, {...messageFixture('2','me'),replyTo:{
+    type:'MESSAGE',targetId:'1',senderId:'them',previewText:'Vista previa'
+  }}];
+  mount();
+  await ready();
+  const input = screen.getByRole('textbox',{name:'Mensaje'});
+  fireEvent.click(screen.getByRole('button',{name:'Responder pregunta'}));
+  fireEvent.change(input,{target:{value:'Todavía escribiendo'}});
+  const citation = screen.getByRole('button',{name:/Ir a la cita/});
+  fireEvent.mouseDown(citation);
+  fireEvent.click(citation);
+  expect(screen.getByRole('list',{name:'Mensajes'}).querySelector('[data-message-id="1"]')).toHaveClass('chat-citation-highlight');
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue('Todavía escribiendo');
+  expect(screen.getByLabelText('Respuesta seleccionada')).toBeVisible();
 });
