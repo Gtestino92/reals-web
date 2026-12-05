@@ -107,21 +107,25 @@ it.each(['retained','unavailable','conflicting','ended-active'] as const)('recon
    if(detailSeen && args[0].endsWith('/status'))await held;
    return base(...args);
  });
+ const historyReads=()=>h.request.mock.calls.filter(([url])=>url.includes('/messages?'));
  const entry=session.openFromUserAction(new SecondChatEntryIntent(h.controller,'connection','m'));
- await vi.waitFor(()=>expect(detailSeen).toBe(true));
+ await vi.waitFor(()=>expect(historyReads()[0]?.[1]?.aborted).toBe(true));
  expect(session.canSendText).toBe(false);
  expect(session.getSnapshot().historyReady).toBe(false);
- expect(h.request.mock.calls.some(([url])=>url.includes('/messages?'))).toBe(false);
+ expect(historyReads()).toHaveLength(1);
+ expect(session.getSnapshot().messages).toEqual([]);
+ h.messages.splice(0,1,messageFixture('8','them'));
  release();await entry;
  expect(joins(h)).toHaveLength(1);
  expect(h.request.mock.calls.filter(([url])=>url.endsWith('/status'))).toHaveLength(2);
  expect(session.canSendText).toBe(false);
  expect(session.getSnapshot().status?.myAttendanceStatus).toBe('LATE');
  if(outcome==='retained'){
-   expect(session.getSnapshot()).toMatchObject({blocked:false,status:{chatStatus:'FINISHED'},messages:[message]});
+   expect(historyReads()).toHaveLength(2);
+   expect(session.getSnapshot()).toMatchObject({blocked:false,status:{chatStatus:'FINISHED'},messages:[messageFixture('8','them')]});
  }else{
    expect(session.getSnapshot()).toMatchObject({historyReady:false,blocked:outcome!=='unavailable',messages:[]});
-   expect(h.request.mock.calls.some(([url])=>url.includes('/messages?'))).toBe(false);
+   expect(historyReads()).toHaveLength(1);
  }
 });
 it('keeps terminal-unavailable delivery until the user explicitly leaves with uncertainty feedback',async()=>{
