@@ -137,6 +137,8 @@ export class SecondChatSession {
     return readable;
   }
   private async load(signal: AbortSignal, g: number, full = false, sent?: { allowOverlap: boolean; foregroundEpoch: number; chatId: string; cursor: string | undefined }, joinedStatus?: SecondStatus) {
+    const entryRead = !!joinedStatus || (!this.state.status && !this.writing);
+    let speculative: AbortController | undefined;
     let stage: ReadStage = 'match';
     try {
       let partnerId = this.state.partnerId;
@@ -167,11 +169,31 @@ export class SecondChatSession {
       if (!installReadStatus(status,sample?.receivedAt ?? this.state.receivedAt)) return;
       stage = 'chat';
       const sameChat = sent && sent.chatId === status.chatId && this.state.historyReady && !terminal(status);
+      let firstPage: Promise<unknown> | undefined;
+      let pageAccess: CounterpartAudioAccess = 'UNKNOWN';
+      let firstCursor: string | undefined;
       if (!sameChat) {
-        const raw = await this.request(`/chats/${status.chatId}`,signal);
+        const metadata = this.request(`/chats/${status.chatId}`,signal);
+        if (entryRead && this.rules.readable && this.current(g,signal)) {
+          firstCursor = full ? undefined : this.history.cursor(!this.alternate);
+          speculative = new AbortController();
+          const pageSignal = AbortSignal.any([signal,speculative.signal]);
+          const path = `/chats/${status.chatId}/messages?limit=500${firstCursor ? `&after=${encodeURIComponent(firstCursor)}` : ''}`;
+          firstPage = this.history.page(this.controller,path,pageSignal,() => this.current(g,pageSignal),access => {
+            pageAccess = access;
+            if (access !== 'ALLOWED') this.observeAccess(access);
+          });
+          // Metadata may still be pending when the history endpoint withdraws access.
+          void firstPage.catch(error => {
+            if (this.current(g,pageSignal)) this.withdrawDeniedHistory(new ReadFailure('messages',error));
+          });
+        }
+        const raw = await metadata;
         if (!object(raw) || raw.id !== status.chatId || raw.matchId !== this.matchId || raw.connectionId !== this.connectionId || raw.chatType !== 'SECOND_CHAT') throw new ApiError('invalid');
         if (!this.current(g,signal)) return;
         if (!matchesLifecycle(raw,status)) {
+          speculative?.abort();
+          firstPage = undefined;
           this.install({ blocked: true, textReady: false, historyReady: false });
           stage = 'status';
           const updated = await this.readStatus(signal);
@@ -188,12 +210,12 @@ export class SecondChatSession {
       stage = 'messages';
       const terminalAudio = terminal(status) && !!(this.state.outgoing?.file || this.state.confirmed?.file);
       if (!sameChat) this.alternate = !this.alternate;
-      let cursor = sameChat ? sent.cursor : full || terminalAudio ? undefined : this.history.cursor(this.alternate);
+      let cursor = firstPage ? firstCursor : sameChat ? sent.cursor : full || terminalAudio ? undefined : this.history.cursor(this.alternate);
       const bounded = !cursor;
       let incoming: Message[] = [], limited = false;
       const seen = new Set<string>();
       for (let page = 0; page < 20; page++) {
-        const value = await this.history.page(this.controller, `/chats/${status.chatId}/messages?limit=500${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`, signal, () => this.current(g,signal), access => {
+        const value = page === 0 && firstPage ? await firstPage : await this.history.page(this.controller, `/chats/${status.chatId}/messages?limit=500${cursor ? `&after=${encodeURIComponent(cursor)}` : ''}`, signal, () => this.current(g,signal), access => {
           this.observeAccess(access);
           if (sameChat && sent.allowOverlap && sent.foregroundEpoch === this.foregroundEpoch) {
             this.interruptedCursor = sent;
@@ -202,6 +224,7 @@ export class SecondChatSession {
           incoming = this.history.scrub(incoming);
         });
         if (!this.current(g,signal)) return;
+        if (page === 0 && firstPage && this.rules.readable) this.observeAccess(pageAccess);
         const rows = Array.isArray(value) ? value : object(value) && Array.isArray(value.messages) && typeof value.hasMore === 'boolean' ? value.messages : null;
         if (!rows) throw new ApiError('invalid');
         const parsed = rows.map(v => parseMessage(v,status.chatId ?? '',[this.me,partnerId]));
@@ -231,7 +254,7 @@ export class SecondChatSession {
     } catch (error) {
       if (this.current(g,signal) && pairBlocked(error)) this.observeAccess('RESTRICTED');
       throw new ReadFailure(stage,error);
-    }
+    } finally { speculative?.abort(); }
   }
   refresh = async (full = false, silent = false, recovering = false): Promise<void> => {
     if (this.network === 'offline') return;

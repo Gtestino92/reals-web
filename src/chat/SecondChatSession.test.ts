@@ -310,3 +310,29 @@ it('carries delivery uncertainty to Home when access is withdrawn during send re
  expect(h.session.getSnapshot().messages).toEqual([]);
  expect(writes(h)).toHaveLength(1);
 });
+
+it.each(['compatible','join','mismatch','denied','disposed'] as const)('gates overlapping entry history on metadata and ownership (%s)', async outcome => {
+  const h = entryHarness();
+  if (outcome !== 'join') Object.assign(h.status,{myAttendanceStatus:'ON_TIME',canJoin:false});
+  const base = h.request.getMockImplementation()!;
+  h.messages.push(messageFixture('1','them'));
+  let release!: () => void;
+  h.request.mockImplementation(async (...args) => {
+    if (args[0] === '/chats/c') {
+      await new Promise<void>(resolve => { release = resolve; });
+      if (outcome === 'mismatch') return {id:'c',matchId:'m',connectionId:'connection',chatType:'SECOND_CHAT',status:'CLOSED'};
+    }
+    if (args[0].includes('/messages?') && outcome === 'denied') throw new ApiError('backend',403);
+    return base(...args);
+  });
+  const read = outcome === 'join' ? h.session.openFromUserAction(h.intent) : h.session.refresh();
+  await vi.waitFor(() => expect(h.request.mock.calls.some(([path]) => path.includes('/messages?'))).toBe(true));
+  expect(h.session.getSnapshot()).toMatchObject({messages:[],historyReady:false,audioAccess:'UNKNOWN'});
+  expect(h.session.canSelectReply).toBe(false);
+  if (outcome === 'denied') expect(h.session.getSnapshot().returnHome).toBeTruthy();
+  if (outcome === 'disposed') h.session.dispose();
+  release();
+  await read;
+  expect(h.session.getSnapshot().messages).toHaveLength(outcome === 'compatible' || outcome === 'join' ? 1 : 0);
+  if (outcome === 'mismatch') expect(h.request.mock.calls.filter(([path]) => path.endsWith('/status'))).toHaveLength(2);
+});
