@@ -4,7 +4,7 @@ import { controllerFixture, messageFixture } from './fixtures';
 import type { Message } from './contracts';
 import type { SecondStatus } from './secondContracts';
 export const secondFixture = (): SecondStatus => ({
-  connectionId:'connection',chatId:'c',scheduledAt:'2026-11-13T12:00:00Z',onTimeUntil:'2026-11-13T12:05:00Z',entryClosesAt:'2026-11-13T12:15:00Z',absoluteExpiresAt:'2026-11-13T14:00:00Z',serverTime:'2026-11-13T12:12:00Z',
+  connectionId:'connection',chatId:'c',chatMetadata:null,scheduledAt:'2026-11-13T12:00:00Z',onTimeUntil:'2026-11-13T12:05:00Z',entryClosesAt:'2026-11-13T12:15:00Z',absoluteExpiresAt:'2026-11-13T14:00:00Z',serverTime:'2026-11-13T12:12:00Z',
   myAttendanceStatus:'ON_TIME',partnerAttendanceStatus:'ON_TIME',myJoinedAt:'2026-11-13T12:00:00Z',partnerJoinedAt:'2026-11-13T12:01:00Z',canJoin:false,canClaimPartnerNoShow:false,
   activeNoShowClaim:null,activeResolutionRequest:null,chatStatus:'ACTIVE',conversationStartedAt:'2026-11-13T12:01:00Z',readOnlyUntil:null,endedAt:null,endedReason:null,
   mutualCompletionEligibleAt:'2026-11-13T12:11:00Z',canRequestMutualCompletion:true,mutualCompletionCooldownUntil:null,inactivityClaimableAt:null,inactivityClosesAt:null,canClaimPartnerInactivity:false,mustRespondToPartner:false,lastMessageAt:null,lastMessageSenderId:null,

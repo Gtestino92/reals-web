@@ -25,8 +25,23 @@ function resolution(v: unknown, participants: string[]): Resolution | null {
   if (!object(v) || !participants.includes(str(v.requesterUserId)) || !participants.includes(str(v.responderUserId)) || v.requesterUserId === v.responderUserId) return invalid();
   return { id: str(v.id), type: member(v.type,['PARTNER_NO_SHOW','MUTUAL_COMPLETION','PARTNER_INACTIVITY']), status: member(v.status,['PENDING','CANCELLED','COMPLETED','ACCEPTED','REJECTED','TIMED_OUT']), requesterUserId: str(v.requesterUserId), responderUserId: str(v.responderUserId), referenceMessageId: optional(v.referenceMessageId), createdAt: date(v.createdAt), expiresAt: date(v.expiresAt) };
 }
+export const chatTypes = ['FIRST_CHAT','SECOND_CHAT'] as const;
+/** Chat identity/lifecycle projected by GET second-chat/status. Not a transactional snapshot with attendance. */
+export type StatusChatMetadata = {
+  id: string; matchId: string; connectionId: string | null; chatType: typeof chatTypes[number]; status: typeof chatStates[number];
+  timeoutAt: string; expiresAt: string; endedAt: string | null; readOnlyUntil: string | null;
+};
+// Absent (omitted/null) metadata keeps the independent chat read; present metadata must be fully valid.
+function chatMetadata(v: unknown, chatId: string | null): StatusChatMetadata | null {
+  if (v == null) return null;
+  if (!object(v)) return invalid();
+  const result: StatusChatMetadata = { id: str(v.id), matchId: str(v.matchId), connectionId: optional(v.connectionId), chatType: member(v.chatType,chatTypes), status: member(v.status,chatStates),
+    timeoutAt: date(v.timeoutAt), expiresAt: date(v.expiresAt), endedAt: optionalDate(v.endedAt), readOnlyUntil: optionalDate(v.readOnlyUntil) };
+  // One response cannot name two chats.
+  return result.id === chatId ? result : invalid();
+}
 export interface SecondStatus {
-  connectionId: string; chatId: string | null; scheduledAt: string; onTimeUntil: string; entryClosesAt: string; absoluteExpiresAt: string; serverTime: string;
+  connectionId: string; chatId: string | null; chatMetadata: StatusChatMetadata | null; scheduledAt: string; onTimeUntil: string; entryClosesAt: string; absoluteExpiresAt: string; serverTime: string;
   myAttendanceStatus: Attendance; partnerAttendanceStatus: Attendance; myJoinedAt: string | null; partnerJoinedAt: string | null;
   canJoin: boolean; canClaimPartnerNoShow: boolean; activeNoShowClaim: Resolution | null; activeResolutionRequest: Resolution | null;
   chatStatus: typeof chatStates[number] | null; conversationStartedAt: string | null; readOnlyUntil: string | null; endedAt: string | null; endedReason: string | null;
@@ -36,8 +51,9 @@ export interface SecondStatus {
 }
 export function parseSecondStatus(v: unknown, connectionId: string, participants: string[]): SecondStatus {
   if (!object(v) || v.connectionId !== connectionId) return invalid();
+  const chatId = optional(v.chatId);
   const result: SecondStatus = {
-    connectionId, chatId: optional(v.chatId), scheduledAt: date(v.scheduledAt), onTimeUntil: date(v.onTimeUntil), entryClosesAt: date(v.entryClosesAt), absoluteExpiresAt: date(v.absoluteExpiresAt), serverTime: date(v.serverTime),
+    connectionId, chatId, chatMetadata: chatMetadata(v.chatMetadata,chatId), scheduledAt: date(v.scheduledAt), onTimeUntil: date(v.onTimeUntil), entryClosesAt: date(v.entryClosesAt), absoluteExpiresAt: date(v.absoluteExpiresAt), serverTime: date(v.serverTime),
     myAttendanceStatus: member(v.myAttendanceStatus,attendanceStates), partnerAttendanceStatus: member(v.partnerAttendanceStatus,attendanceStates), myJoinedAt: optionalDate(v.myJoinedAt), partnerJoinedAt: optionalDate(v.partnerJoinedAt),
     canJoin: bool(v.canJoin), canClaimPartnerNoShow: bool(v.canClaimPartnerNoShow), activeNoShowClaim: resolution(v.activeNoShowClaim,participants), activeResolutionRequest: resolution(v.activeResolutionRequest,participants),
     chatStatus: v.chatStatus == null ? null : member(v.chatStatus,chatStates), conversationStartedAt: optionalDate(v.conversationStartedAt), readOnlyUntil: optionalDate(v.readOnlyUntil), endedAt: optionalDate(v.endedAt), endedReason: optional(v.endedReason),

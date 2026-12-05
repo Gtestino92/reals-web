@@ -125,6 +125,9 @@ export class SecondChatSession {
   get canReturnHome() { return !this.state.busy && !this.attendanceUncertain && (this.state.status ? this.rules.canReturn : !!this.state.diagnostic && [403,404].includes(this.state.diagnostic.httpStatus)); }
   private current(g: number, signal: AbortSignal) { return this.identityCurrent() && !this.retired && g === this.generation && !signal.aborted && !this.lifetime.signal.aborted; }
   private request(path: string, signal: AbortSignal, method = 'GET', body?: unknown) { return this.controller.request(path,signal,method,body); }
+  private ownChat(chat: unknown, chatId: string | null): chat is Record<string, unknown> {
+    return object(chat) && chat.id === chatId && chat.matchId === this.matchId && chat.connectionId === this.connectionId && chat.chatType === 'SECOND_CHAT';
+  }
   private async readStatus(signal: AbortSignal) {
     const raw = await this.request(`/connections/${this.connectionId}/second-chat/status`,signal);
     return { raw, receivedAt: Date.now() };
@@ -173,8 +176,10 @@ export class SecondChatSession {
       let pageAccess: CounterpartAudioAccess = 'UNKNOWN';
       let firstCursor: string | undefined;
       if (!sameChat) {
-        const metadata = this.request(`/chats/${status.chatId}`,signal);
-        if (entryRead && this.rules.readable && this.current(g,signal)) {
+        // Status metadata belongs only to this sample; absent metadata keeps the independent detail read.
+        const consolidated = status.chatMetadata;
+        const metadata = consolidated ? null : this.request(`/chats/${status.chatId}`,signal);
+        if (metadata && entryRead && this.rules.readable && this.current(g,signal)) {
           firstCursor = full ? undefined : this.history.cursor(!this.alternate);
           speculative = new AbortController();
           const pageSignal = AbortSignal.any([signal,speculative.signal]);
@@ -188,8 +193,8 @@ export class SecondChatSession {
             if (this.current(g,pageSignal)) this.withdrawDeniedHistory(new ReadFailure('messages',error));
           });
         }
-        const raw = await metadata;
-        if (!object(raw) || raw.id !== status.chatId || raw.matchId !== this.matchId || raw.connectionId !== this.connectionId || raw.chatType !== 'SECOND_CHAT') throw new ApiError('invalid');
+        const raw = consolidated ?? await metadata;
+        if (!this.ownChat(raw,status.chatId)) throw new ApiError('invalid');
         if (!this.current(g,signal)) return;
         if (!matchesLifecycle(raw,status)) {
           speculative?.abort();
@@ -199,7 +204,9 @@ export class SecondChatSession {
           const updated = await this.readStatus(signal);
           if (!this.current(g,signal)) return;
           status = parseSecondStatus(updated.raw,this.connectionId,[this.me,partnerId]);
-          const compatible = matchesLifecycle(raw,status);
+          // Prefer the refreshed sample's own metadata. Metadata from an earlier status sample is never reused.
+          const detail = status.chatMetadata ?? (consolidated ? null : raw);
+          const compatible = !!detail && this.ownChat(detail,status.chatId) && matchesLifecycle(detail,status);
           if (status.chatId !== raw.id || (!compatible && !terminal(status))) throw new ApiError('invalid');
           // A later terminal result can withdraw access immediately. Readable history
           // still requires agreement with the identity and lifecycle of this detail.
