@@ -128,6 +128,12 @@ export class SecondChatSession {
   private ownChat(chat: unknown, chatId: string | null): chat is Record<string, unknown> {
     return object(chat) && chat.id === chatId && chat.matchId === this.matchId && chat.connectionId === this.connectionId && chat.chatType === 'SECOND_CHAT';
   }
+  /** Status metadata with a foreign identity rejects the whole sample, before any early return can install it. */
+  private parseStatus(raw: unknown, partnerId: string) {
+    const status = parseSecondStatus(raw,this.connectionId,[this.me,partnerId]);
+    if (status.chatMetadata && !this.ownChat(status.chatMetadata,status.chatId)) throw new ApiError('invalid');
+    return status;
+  }
   private async readStatus(signal: AbortSignal) {
     const raw = await this.request(`/connections/${this.connectionId}/second-chat/status`,signal);
     return { raw, receivedAt: Date.now() };
@@ -159,7 +165,7 @@ export class SecondChatSession {
       stage = 'status';
       const sample = await statusRead;
       if (!this.current(g,signal)) return;
-      let status = joinedStatus ?? parseSecondStatus(sample?.raw,this.connectionId,[this.me,partnerId]);
+      let status = joinedStatus ?? this.parseStatus(sample?.raw,partnerId);
       const installReadStatus = (snapshot: SecondStatus, receivedAt: number) => {
         this.attendanceUncertain = false;
         const readable = this.installStatus(snapshot,receivedAt,partnerId);
@@ -171,7 +177,10 @@ export class SecondChatSession {
       };
       if (!installReadStatus(status,sample?.receivedAt ?? this.state.receivedAt)) return;
       stage = 'chat';
-      const sameChat = sent && sent.chatId === status.chatId && this.state.historyReady && !terminal(status);
+      // The text fast path also requires this sample's own metadata, when present, to agree with its lifecycle.
+      // A disagreement takes the general path below: no overlap, bounded reconciliation before any history read.
+      const sameChat = sent && sent.chatId === status.chatId && this.state.historyReady && !terminal(status) &&
+        (!status.chatMetadata || matchesLifecycle(status.chatMetadata,status));
       let firstPage: Promise<unknown> | undefined;
       let pageAccess: CounterpartAudioAccess = 'UNKNOWN';
       let firstCursor: string | undefined;
@@ -203,7 +212,7 @@ export class SecondChatSession {
           stage = 'status';
           const updated = await this.readStatus(signal);
           if (!this.current(g,signal)) return;
-          status = parseSecondStatus(updated.raw,this.connectionId,[this.me,partnerId]);
+          status = this.parseStatus(updated.raw,partnerId);
           // Prefer the refreshed sample's own metadata. Metadata from an earlier status sample is never reused.
           const detail = status.chatMetadata ?? (consolidated ? null : raw);
           const compatible = !!detail && this.ownChat(detail,status.chatId) && matchesLifecycle(detail,status);
@@ -332,7 +341,7 @@ export class SecondChatSession {
       const result = await this.request(path,signal,method,body);
       if (!this.current(g,signal)) return;
       if (path.startsWith(`/connections/${this.connectionId}/second-chat/`)) {
-        const status = parseSecondStatus(result,this.connectionId,[this.me,this.state.partnerId]);
+        const status = this.parseStatus(result,this.state.partnerId);
         if (path.endsWith('/join') && !['ON_TIME','LATE'].includes(status.myAttendanceStatus)) throw new ApiError('invalid');
         if (path.endsWith('/join')) joinedStatus = status;
         // Preserve confirmed attendance even if the following chat/message read fails.

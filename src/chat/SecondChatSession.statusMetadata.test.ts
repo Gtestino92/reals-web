@@ -153,11 +153,12 @@ it.each(['retention-expired', 'cancelled'] as const)('does not read history when
 });
 
 it.each([
+  // Identity is rejected while parsing the status sample, before it can be installed.
   ['chat', { id: 'other' }, 'status'],
-  ['match', { matchId: 'other' }, 'chat'],
-  ['connection', { connectionId: 'other' }, 'chat'],
-  ['missing connection', { connectionId: null }, 'chat'],
-  ['chat type', { chatType: 'FIRST_CHAT' }, 'chat'],
+  ['match', { matchId: 'other' }, 'status'],
+  ['connection', { connectionId: 'other' }, 'status'],
+  ['missing connection', { connectionId: null }, 'status'],
+  ['chat type', { chatType: 'FIRST_CHAT' }, 'status'],
 ] as const)('rejects consolidated metadata for the wrong %s without a fallback read', async (_, patch, stage) => {
   const h = consolidatedHarness();
   h.control.metadata = status => ({ ...metadataFor(status), ...patch });
@@ -313,4 +314,92 @@ it('keeps safety cancellation validation with consolidated metadata', async () =
   await h.session.action('safety', { reason: 'HARASSMENT', details: 'Detalle', blockUser: false });
   expect(h.writes().map(([path]) => path)).toEqual(['/chats/c/safety-cancellations']);
   expect(h.session.getSnapshot().returnHome).toContain('seguridad');
+});
+async function afterTextSend(metadata: Metadata) {
+  const h = consolidatedHarness();
+  h.messages.push(messageFixture('1', 'them'));
+  await h.session.refresh();
+  h.control.metadata = metadata;
+  h.request.mockClear();
+  await h.session.send('Hola', null);
+  return h;
+}
+const sentConfirmed = (h: ReturnType<typeof consolidatedHarness>) =>
+  expect(h.session.getSnapshot()).toMatchObject({ outgoing: null, confirmed: { content: 'Hola' }, confirmationVersion: 1 });
+
+it('post-text-send fast path keeps Status and Messages with valid consolidated metadata', async () => {
+  const h = await afterTextSend(status => metadataFor(status));
+  expect(h.paths()).toEqual(['/chats/c/messages', statusPath, `${firstPage}&after=1`]);
+  sentConfirmed(h);
+  expect(h.session.getSnapshot().messages.map(m => m.id)).toEqual(['1', '2']);
+  expect(h.session.canSendText).toBe(true);
+});
+
+it.each([
+  ['match', { matchId: 'other' }],
+  ['connection', { connectionId: 'other' }],
+  ['chat type', { chatType: 'FIRST_CHAT' }],
+] as const)('post-text-send rejects consolidated metadata for the wrong %s', async (_, patch) => {
+  const h = await afterTextSend(status => ({ ...metadataFor(status), ...patch }));
+  expect(h.paths()).toEqual(['/chats/c/messages', statusPath]);
+  sentConfirmed(h);
+  expect(h.session.getSnapshot()).toMatchObject({ blocked: true, diagnostic: { stage: 'status', kind: 'invalid' } });
+  expect(h.session.canSendText).toBe(false);
+});
+
+it('post-text-send reconciles ACTIVE attendance against terminal metadata and withdraws history', async () => {
+  const h = await afterTextSend((status, sample) => {
+    if (sample !== 2) return metadataFor(status);
+    // The chat closed between the two backend reads; the next sample observes it consistently.
+    Object.assign(status, { chatStatus: 'CLOSED', endedAt: status.serverTime });
+    return metadataFor(status);
+  });
+  expect(h.paths()).toEqual(['/chats/c/messages', statusPath, statusPath]);
+  sentConfirmed(h);
+  expect(h.session.getSnapshot()).toMatchObject({ messages: [], historyReady: false });
+  expect(h.session.getSnapshot().status?.chatStatus).toBe('CLOSED');
+  expect(h.session.rules.writable).toBe(false);
+  expect(h.session.canSendText).toBe(false);
+});
+
+it('post-text-send takes bounded reconciliation, without overlap, before reading history', async () => {
+  const h = await afterTextSend((status, sample) => sample === 2 ? { ...metadataFor(status), timeoutAt: '2026-11-13T13:00:00Z' } : metadataFor(status));
+  // The general path reads full history after reconciliation instead of the overlapped incremental page.
+  expect(h.paths()).toEqual(['/chats/c/messages', statusPath, statusPath, firstPage]);
+  sentConfirmed(h);
+  expect(h.session.getSnapshot()).toMatchObject({ blocked: false, historyReady: true });
+  expect(h.session.getSnapshot().messages.map(m => m.id)).toEqual(['1', '2']);
+  expect(h.session.canSendText).toBe(true);
+});
+
+it('post-text-send persistent lifecycle disagreement neither reads history nor restores writes', async () => {
+  const h = await afterTextSend(status => ({ ...metadataFor(status), endedAt: status.serverTime }));
+  expect(h.paths()).toEqual(['/chats/c/messages', statusPath, statusPath]);
+  sentConfirmed(h);
+  expect(h.session.getSnapshot()).toMatchObject({ blocked: true, historyReady: false, diagnostic: { kind: 'invalid' } });
+  expect(h.session.canSendText).toBe(false);
+  h.messages.push(messageFixture('3', 'them'));
+  await h.session.poll();
+  expect(h.count(isHistoryRead)).toBe(0);
+  expect(h.session.getSnapshot().messages.map(m => m.id)).not.toContain('3');
+  expect(h.session.canSendText).toBe(false);
+  expect(h.writes()).toHaveLength(1);
+});
+
+it.each([
+  ['match', { matchId: 'other' }],
+  ['connection', { connectionId: 'other' }],
+  ['missing connection', { connectionId: null }],
+  ['chat type', { chatType: 'FIRST_CHAT' }],
+] as const)('pre-entry metadata for the wrong %s cannot authorize Join', async (_, patch) => {
+  const h = consolidatedHarness();
+  Object.assign(h.status, { canJoin: true, myAttendanceStatus: 'PENDING', myJoinedAt: null });
+  h.control.metadata = status => ({ ...metadataFor(status), ...patch });
+  await h.session.openFromUserAction(new SecondChatEntryIntent(h.controller, 'connection', 'm'));
+  expect(h.paths()).toEqual(['/matches/m', statusPath]);
+  expect(h.writes()).toHaveLength(0);
+  expect(h.session.getSnapshot()).toMatchObject({ status: null, blocked: true, diagnostic: { stage: 'status', kind: 'invalid' } });
+  expect(h.session.rules.canJoin).toBe(false);
+  await h.session.join();
+  expect(h.writes()).toHaveLength(0);
 });
