@@ -12,6 +12,11 @@ names, aliases and raw/canonical phone formats without changing selection,
 deduplication, submission order, consent or API contracts. Bulk selection
 remains global. Search state is component-local and is not persisted.
 
+Excluded phone rows display the original name and number separately,
+with guidance for unsupported formats, missing reference countries,
+invalid local numbers and invalid international numbers. The existing
+phone validation and submission rules are unchanged.
+
 Focused regression coverage is defined in `Selection.test.tsx`.
 Physical browser, mobile keyboard and provider-import QA remain pending.
 

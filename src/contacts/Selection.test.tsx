@@ -160,6 +160,41 @@ it('locks the region and bulk controls during submission', () => {
   expect(screen.getByRole('checkbox', { name: /Deseleccionar todos/ })).toBeDisabled();
 });
 
+it('explains excluded phone formats and missing reference countries without relaxing validation', async () => {
+  const confirm = vi.fn();
+  render(<Selection countryCode={undefined} rows={[
+    { name: 'Local', number: '2025550100' },
+    { name: 'Formato', number: '123-ABC' },
+    { name: 'Internacional', number: '+1202555010' },
+    { name: 'Válido', number: '+12025550101' },
+  ]} mode="REPLACE" initial disabled={false}
+    confirm={confirm} cancel={() => {}}/>);
+
+  expect(screen.getByText('Teléfonos sin incluir (3)')).toBeVisible();
+  expect(screen.getByText('Elegí un país para interpretar este número.')).toBeInTheDocument();
+  expect(screen.getByText('Revisá el formato del teléfono en tu agenda.')).toBeInTheDocument();
+  expect(screen.getByText('Revisá el prefijo internacional y el número.')).toBeInTheDocument();
+
+  fireEvent.click(button('Importar contactos'));
+  expect(confirm).toHaveBeenCalledWith(['+12025550101']);
+
+  await choose('Estados Unidos');
+
+  expect(screen.getByText('Teléfonos sin incluir (2)')).toBeVisible();
+  expect(screen.queryByText('Elegí un país para interpretar este número.')).toBeNull();
+  expect(screen.getByText('2 teléfonos seleccionados')).toBeVisible();
+});
+
+it('explains invalid local numbers separately from unsupported formats', () => {
+  const confirm = mount('US', ['1234', '123-ABC', '+12025550101']);
+
+  expect(screen.getByText('Número no válido para el país seleccionado.')).toBeInTheDocument();
+  expect(screen.getByText('Revisá el formato del teléfono en tu agenda.')).toBeInTheDocument();
+
+  fireEvent.click(button('Importar contactos'));
+  expect(confirm).toHaveBeenCalledWith(['+12025550101']);
+});
+
 it('reviews local and international vCard aliases and excludes invalid telephone URIs', () => {
   const confirm = vi.fn();
   const rows = parseVCard('BEGIN:VCARD\nVERSION:4.0\nTEL:tel:+12025550100\nTEL:2025550100\nTEL:tel:+12025550101;ext=2\nEND:VCARD');
