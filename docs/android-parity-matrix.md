@@ -2406,6 +2406,17 @@ Runtime policy is described in [frontend-architecture.md](frontend-architecture.
 | Application-wide audit (C04) | n/a | Management cards no longer disabled by Home's `blocked` | PARTIAL: further findings are listed below. |
 | Draft-state UI (B03) | Android setup/Home ownership | The nested setup Home no longer duplicates the non-active banner or the unusable search card | PARTIAL: the original report was not reproduced exactly. Remaining inline nested-surface findings are listed below. |
 
+Corrective review pass (W2 follow-up):
+
+- **Concealed chat surface.** `.first-chat { display:flex }` overrode `[hidden]`, so the chat stayed rendered while the partner profile was shown. This is fixed with `.first-chat[hidden] { display:none; }` and `inert`.
+  - Real-browser evidence: a temporary, uncommitted harness on the existing Second Chat CDP fixture (headless Chrome, Vite on 5175, synthetic backend) at 390 and 1280 px. Without the rule the "hidden" chat kept `display:flex` at 900 px tall. With it, the chat is `display:none` (0 px) and its textarea cannot take focus.
+  - Same harness, other observations: the profile scrolls with the document. Closing returns page scroll to 0 and the chat to top 0. The same textarea keeps its draft, and the composer is within the viewport.
+  - The profile endpoint was not served by that fixture; profile content and a physical device were not exercised.
+- **Viewport while concealed.** `useChatViewport` is suspended while hidden. Hidden-timeline scroll events cannot flip history reading to at-bottom.
+- **Terminal evidence.** It is no longer derived from a terminal sample whose consolidated metadata contradicts it.
+- **Visual Review save.** The saved-text acknowledgement is recorded only when `VisualSession` actually starts the save. Its measured footprint is dropped on a width or orientation change.
+
+
 Outstanding, prioritized for later batches. These references come from a source-only audit, not from reproduction:
 
 - Nested setup Home (DRAFT/INACTIVE):

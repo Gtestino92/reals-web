@@ -163,7 +163,8 @@ export class SecondChatSession {
   /** Validated terminal evidence for Home, or null when lifecycle termination is not authoritatively known. */
   get terminalEvidence(): SecondChatTerminal | null {
     const status = this.state.status;
-    return this.state.terminalEvidence ?? (terminal(status) && status?.chatId ? { connectionId: this.connectionId, matchId: this.matchId, chatId: status.chatId, account: this.me } : null);
+    // Only a self-consistent terminal sample is evidence: contradictory metadata is ambiguous, not authoritative.
+    return this.state.terminalEvidence ?? (terminal(status) && status?.chatId && (!status.chatMetadata || matchesLifecycle(status.chatMetadata,status)) ? { connectionId: this.connectionId, matchId: this.matchId, chatId: status.chatId, account: this.me } : null);
   }
   private installStatus(status: SecondStatus, receivedAt: number, partnerId: string) {
     const policy = secondPolicy(status, Date.parse(status.serverTime) + Math.max(0, Date.now() - receivedAt)), readable = policy.readable;

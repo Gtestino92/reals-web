@@ -23,10 +23,12 @@ export function useChatViewport(
   observedHeight: RefObject<number>,
   readable: boolean,
   resizeInput: () => void,
+  // A concealed surface has no geometry: observe nothing, and re-measure on return.
+  suspended = false,
 ) {
   useLayoutEffect(() => {
     const chat = root.current;
-    if (!chat) return;
+    if (!chat || suspended) return;
     const viewport = window.visualViewport;
     const list = timeline.current;
     let frame: number | undefined;
@@ -34,7 +36,8 @@ export function useChatViewport(
     let lastHeight: number | undefined;
     let lastTop: number | undefined;
     const preserveReadingPosition = () => {
-      if (!list) return;
+      // Never record a concealed timeline's zero geometry as the reading position.
+      if (!list || chat.hidden) return;
       observedHeight.current = list.clientHeight;
       if (following.current) list.scrollTop = list.scrollHeight;
     };
@@ -79,5 +82,5 @@ export function useChatViewport(
       viewport?.removeEventListener('scroll', schedule);
       window.removeEventListener('resize', schedule);
     };
-  }, [root, timeline, following, observedHeight, readable, resizeInput]);
+  }, [root, timeline, following, observedHeight, readable, resizeInput, suspended]);
 }

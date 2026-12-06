@@ -363,3 +363,55 @@ it('a rejected decision reports its error inside the decision section and leaves
  expect(alert.closest('section')).toHaveTextContent('Tu decisión');
  expect(screen.getAllByRole('alert')).toHaveLength(1);
 });
+
+it('an ignored save activation while another operation is pending produces no request, acknowledgement or pending state',async()=>{
+ const {controller,request}=setup(),pending=deferred();const base=request.getMockImplementation()!;
+ request.mockImplementation(async(...args)=>{if(args[0].endsWith('/personal-messages/partner'))return pending.promise;if(args[0].endsWith('/visual-profile'))return visualProfile({partnerPersonalMessageSubmitted:true});return base(...args);});
+ render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');
+ fireEvent.click(screen.getByRole('button',{name:'Leer mensaje'}));
+ fireEvent.change(screen.getByLabelText('Mensaje personal'),{target:{value:'Ignorado'}});
+ const save=screen.getByRole('button',{name:'Guardar mensaje'});
+ // Mouse, touch and keyboard (Enter/Space) activation of a native button all dispatch this click.
+ fireEvent.click(save);
+ expect(save).toHaveTextContent('Guardar mensaje');
+ await act(async()=>pending.resolve({message:'Hola'}));
+ expect(request.mock.calls.filter(c=>c[2]==='PUT')).toHaveLength(0);
+ expect(screen.getByLabelText('Mensaje personal')).toHaveValue('Ignorado');
+ expect(document.querySelector('.visual-saved-message')).toBeNull();
+ expect(save.closest('section')!.style.minHeight).toBe('');
+});
+
+it('a failed save keeps the editor and draft, reports locally and shows no saved acknowledgement',async()=>{
+ const {controller,request}=setup();const base=request.getMockImplementation()!;
+ request.mockImplementation(async(...args)=>{if(args[2]==='PUT')throw new ApiError('backend',422,'INVALID');return base(...args);});
+ render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');
+ fireEvent.change(screen.getByLabelText('Mensaje personal'),{target:{value:'Mi mensaje'}});
+ fireEvent.click(screen.getByRole('button',{name:'Guardar mensaje'}));
+ const alert=await screen.findByRole('alert');
+ expect(alert.closest('section')).toHaveTextContent('Mi mensaje personal');
+ expect(screen.getByLabelText('Mensaje personal')).toHaveValue('Mi mensaje');
+ expect(document.querySelector('.visual-saved-message')).toBeNull();
+});
+
+it('a delayed acknowledgement shows exactly the accepted submission; the footprint is dropped on a width change',async()=>{
+ const {controller,request}=setup(),pending=deferred();const base=request.getMockImplementation()!;let saved=false;
+ request.mockImplementation(async(...args)=>{if(args[2]==='PUT'){await pending.promise;saved=true;return undefined;}if(args[0].endsWith('/visual-profile'))return visualProfile({myPersonalMessageSubmitted:saved});return base(...args);});
+ const offset=vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(240);
+ render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');
+ const field=screen.getByLabelText('Mensaje personal');
+ fireEvent.change(field,{target:{value:'Primero'}});
+ fireEvent.click(screen.getByRole('button',{name:'Guardar mensaje'}));
+ expect(field).toBeDisabled();
+ await act(async()=>pending.resolve(undefined));
+ offset.mockRestore();
+ expect(await screen.findByText('Primero')).toBeVisible();
+ expect(request.mock.calls.filter(c=>c[2]==='PUT').map(c=>c[3])).toEqual([{message:'Primero'}]);
+ const section=screen.getByText('Primero').closest('section')!;
+ expect(section.style.minHeight).toBe('240px');
+ const width=window.innerWidth;
+ try {
+  act(()=>{window.innerWidth=width+200;window.dispatchEvent(new Event('resize'));});
+  expect(section.style.minHeight).toBe('');
+ } finally { window.innerWidth=width; }
+ expect(screen.getByText('Primero')).toBeVisible();
+});

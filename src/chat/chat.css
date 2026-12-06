@@ -97,6 +97,8 @@
 .first-chat > *, .chat-chrome > * { flex-shrink:0; min-width:0; }
 .chat-chrome { display:contents; }
 .first-chat[data-visual-viewport] { position:fixed; inset:var(--chat-viewport-top) 0 auto; }
+/* A concealed chat surface (Second Chat while the partner profile is shown) must not keep its flex/fixed box. */
+.first-chat[hidden] { display:none; }
 .chat-heading { flex-wrap:nowrap; border-bottom:1px solid var(--color-secondary); padding-bottom:10px; }
 .chat-heading h2 { font-family:var(--font-display); color:var(--color-primary); font-size:2rem; overflow-wrap:anywhere; }
 .chat-heading-actions { display:grid; grid-template-areas:"identity menu" "divider divider" "approve approve"; grid-template-columns:minmax(0,1fr) auto; gap:0 8px; padding:0; border:0; }

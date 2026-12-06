@@ -96,12 +96,15 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   const [profileOpen,setProfileOpen] = useState(false);
   const profileAvailable = p.active && !p.expired && historyVisible && !state.returnHome && state.audioAccess !== 'RESTRICTED';
   const showProfile = profileOpen && profileAvailable;
-  const profileButton = useRef<HTMLButtonElement>(null), timelinePosition = useRef<number | null>(null), profileShown = useRef(false);
+  const profileButton = useRef<HTMLButtonElement>(null), timelinePosition = useRef<number | null>(null), pagePosition = useRef(0), profileShown = useRef(false);
   useEffect(() => { if (profileOpen && !profileAvailable) setProfileOpen(false); },[profileOpen,profileAvailable]);
   useLayoutEffect(() => {
-    if (showProfile) { profileShown.current = true; return; }
+    const page = document.scrollingElement ?? document.documentElement;
+    // The profile scrolls with the document; it starts at the top and never moves the chat's own offset.
+    if (showProfile) { profileShown.current = true; page.scrollTop = 0; return; }
     if (!profileShown.current) return;
     profileShown.current = false;
+    page.scrollTop = pagePosition.current;
     // A hidden timeline loses its scroll offset; restore the reading position and return focus.
     const list = timeline.current, position = timelinePosition.current;
     timelinePosition.current = null;
@@ -174,7 +177,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   const acknowledgeCoachmark = () => { acknowledgeCompletionCoachmark(session.me,coachmark); setCoachmark(null); };
   useLayoutEffect(() => { const list = timeline.current; if (list && atBottom.current) list.scrollTop = list.scrollHeight; else if (list) setUnseen(true); },[state.messages.length + Number(!!state.outgoing),historyVisible]);
   const { attach: setInput, resize: resizeInput } = useChatDraftHeight(input, draft);
-  useChatViewport(root, timeline, atBottom, observedHeight, historyVisible, resizeInput);
+  useChatViewport(root, timeline, atBottom, observedHeight, historyVisible, resizeInput, showProfile);
   const partner = state.partnerName?.trim();
   // Temporary write gates keep the active compose draft mounted. Ending the
   // conversation releases local media; the session owns delivery reconciliation.
@@ -226,6 +229,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   const openProfile = () => {
     if (!profileAvailable || dialog) return;
     timelinePosition.current = timeline.current?.scrollTop ?? null;
+    pagePosition.current = (document.scrollingElement ?? document.documentElement).scrollTop;
     // No background playback while the conversation is concealed.
     stopAudioWithin(root.current);
     setProfileOpen(true);
@@ -237,7 +241,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   ]}/>;
   if (state.returnHome) return null;
   if (loading) return <SecondChatLoading partnerName={state.partnerName}/>;
-  return <><section ref={root} hidden={showProfile} className="first-chat second-chat" aria-label="Segundo chat">
+  return <><section ref={root} hidden={showProfile} inert={showProfile} className="first-chat second-chat" aria-label="Segundo chat">
     <div className="chat-chrome">
     <header className="chat-heading chat-heading-actions second-chat-heading"><div className="chat-identity">{state.partnerName && <p className="chat-phase">SEGUNDO CHAT</p>}<h2 ref={heading} tabIndex={-1}>{state.partnerName || 'Segundo chat'}</h2></div>{profileAvailable && <button ref={profileButton} type="button" className="login-button login-outlined second-chat-profile" aria-label={partner ? `Ver perfil de ${partner}` : 'Ver perfil'} disabled={dialog !== null} onClick={openProfile}>Ver perfil</button>}{historyVisible && p.active && !p.expired && safetyMenu(false)}</header>
     {canHome && <button onClick={home}>Volver a Inicio</button>}
@@ -254,7 +258,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     {historyVisible && state.historyLimited && <p>El historial visible puede estar limitado por el servidor.</p>}
     </div>
     {historyPending && <div className="chat-history second-chat-history-pending"><span className="startup-indicator" aria-hidden="true"/><p role="status">Cargando la conversación…</p></div>}
-    {historyVisible && <div className="chat-history"><ol className={`chat-timeline${presentation === 'terminal-readable' ? ' chat-timeline-retained' : ''}`} aria-label="Mensajes" ref={timeline} onScroll={() => { const l = timeline.current; if (l && (observedHeight.current === 0 || observedHeight.current === l.clientHeight)) { atBottom.current = l.scrollHeight-l.scrollTop-l.clientHeight < 100; if (atBottom.current) setUnseen(false); } }}>
+    {historyVisible && <div className="chat-history"><ol className={`chat-timeline${presentation === 'terminal-readable' ? ' chat-timeline-retained' : ''}`} aria-label="Mensajes" ref={timeline} onScroll={() => { const l = timeline.current; if (l && !root.current?.hidden && (observedHeight.current === 0 || observedHeight.current === l.clientHeight)) { atBottom.current = l.scrollHeight-l.scrollTop-l.clientHeight < 100; if (atBottom.current) setUnseen(false); } }}>
       {state.messages.map((m, index, messages) => <li data-message-id={m.id} key={m.id} className={`chat-message-row ${m.senderId === me ? 'outgoing' : 'incoming'}${messages[index - 1]?.senderId === m.senderId ? ' chat-message-continuation' : ''}`}><ReplySwipe enabled={session.canSelectReply && !audioDirty && m.senderId !== me} label={partner ? `Responder mensaje de ${partner}` : 'Responder mensaje'} onReply={() => { setReply({ type:'MESSAGE',targetId:m.id,previewText:m.messageType === 'AUDIO' ? 'Mensaje de audio' : m.content,senderId:m.senderId,messageType:m.messageType,audioDurationMillis:m.audio?.durationMillis ?? null }); input.current?.focus({ preventScroll: true }); }}><article className={`chat-message ${m.senderId === me ? 'outgoing' : 'incoming'}`}>
       {m.replyTo && <blockquote className="chat-quote"><ReplyQuote navigate={() => navigateQuote(m.replyTo)} {...replyPreview(m.replyTo,me,state.partnerId,state.partnerName)}/></blockquote>}
       {m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)}/> : <p>{m.content ?? 'Mensaje no compatible.'}</p>}<time dateTime={m.sentAt}>{new Date(m.sentAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</time></article></ReplySwipe>

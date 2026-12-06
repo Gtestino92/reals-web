@@ -63,6 +63,19 @@ it('contradictory consolidated metadata is ambiguous: bounded reconciliation ins
   expect(h.session.getSnapshot().returnHome).toBe(MUTUAL_COMPLETION_NOTICE);
 });
 
+it('a terminal sample whose metadata persistently contradicts it never becomes terminal evidence for Home', async () => {
+  const h = harness(); await h.session.refresh(); finish(h, 'SECOND_CHAT_ABSOLUTE_TIMEOUT');
+  const base = h.request.getMockImplementation()!;
+  h.request.mockImplementation(async (...args) => {
+    const value = await base(...args);
+    if (args[0].endsWith('/status')) return { ...(value as object), chatMetadata: { ...secondChatResponse(h.status), status: 'ACTIVE', endedAt: null, readOnlyUntil: null } };
+    return value;
+  });
+  await h.session.refresh(false, true);
+  expect(h.session.getSnapshot().returnHome).toBeNull();
+  expect(h.session.terminalEvidence).toBeNull();
+});
+
 it('an ambiguous acceptance is never repeated; the reconciliation status confirms completion', async () => {
   const h = harness(); pending(h, 'me'); await h.session.refresh();
   const base = h.request.getMockImplementation()!;

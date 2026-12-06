@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { SecondChat } from './SecondChat';
 import { secondHarness } from './secondFixtures';
 import { visualProfile } from '../visual/fixtures';
@@ -74,4 +74,16 @@ it('offers no profile entry for a deliberately opened read-only conversation', a
   await screen.findByRole('list', { name: 'Mensajes' });
   expect(screen.queryByRole('button', { name: 'Ver perfil de Ana' })).toBeNull();
   expect(profileReads(h)).toBe(0);
+});
+
+it('confirmed mutual completion while browsing the profile retires both surfaces and returns Home with evidence', async () => {
+  const h = harness(), onHome = vi.fn(); await mount(h, onHome);
+  fireEvent.click(screen.getByRole('button', { name: 'Ver perfil de Ana' }));
+  await screen.findByRole('heading', { name: 'Ana, 29' });
+  Object.assign(h.status, { chatStatus: 'FINISHED', endedReason: 'SECOND_CHAT_MUTUAL_COMPLETION', endedAt: h.status.serverTime, readOnlyUntil: '2026-11-15T12:12:00Z' });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  await waitFor(() => expect(onHome).toHaveBeenCalledWith('Finalizaron el chat de común acuerdo.', expect.objectContaining({ connectionId: 'connection', matchId: 'm', account: 'me' })));
+  expect(onHome).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('heading', { name: 'Ana, 29' })).toBeNull();
+  expect(h.request.mock.calls.filter(c => String(c[0]).includes('/messages?'))).toHaveLength(1);
 });

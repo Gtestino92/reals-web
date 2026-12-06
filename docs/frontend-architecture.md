@@ -142,8 +142,11 @@ The Second Chat header offers "Ver perfil" while the chat is live and readable a
 
 - **Authorization.** The backend authorizes `GET /matches/{matchId}/visual-profile` for a `VISUAL_APPROVED` match whose connection is `SECOND_CHAT` (or another non-closed state). It denies `CLOSED` connections and blocked pairs (`VisualResourceAccessPolicy`).
 - **Rendering.** The view reuses `PartnerProfile`/`PublicProfileView` in place. The same `SecondChatSession` keeps polling.
-  - The chat section is `hidden`, not unmounted, so the text draft, reply, audio draft and composer DOM survive.
-  - Opening stops chat playback and disables recording. Closing restores the timeline offset and focus.
+  - The chat section is `hidden` and `inert`, not unmounted, so the text draft, reply, validated audio draft and composer DOM survive.
+    - `.first-chat[hidden] { display:none; }` is required: the chat surface's own `display:flex` (and fixed visual-viewport positioning) otherwise overrides the native `[hidden]` presentation.
+    - `useChatViewport` is suspended while the chat is concealed. It observes nothing, never records the hidden timeline's zero geometry and re-measures the viewport and composer on return. Scroll events from the concealed timeline cannot change the at-bottom versus history-reading state.
+  - Opening stops chat playback and disables the composer. An in-progress recording is released, and its late completion cannot send. A validated audio draft is kept.
+  - The profile scrolls with the document from the top. Closing restores the page offset, the timeline offset (or the bottom when following) and focus on the "Ver perfil" button, without focusing the text field.
   - No Join, entry intent or history entry is created. Browser Back closes the profile first, through the Second Chat navigation policy's `back` hook.
   - The profile is fetched only on explicit opening. It is concealed in the same render once the chat stops being live, is retired or becomes restricted. Denials stay inside the profile surface.
   - Safety actions are available from the profile menu and open over the restored chat.

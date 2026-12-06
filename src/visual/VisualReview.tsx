@@ -83,7 +83,11 @@ export function VisualReview({ controller, matchId, onBack, onFinished = onBack,
   // footprint (filled with the saved text) so content below and the scroll position do not jump.
   const ownMessage=useRef<HTMLElement>(null), ownStatus=useRef<HTMLParagraphElement>(null);
   const [saved,setSaved]=useState<{text:string;height:number}|null>(null);
-  const save=()=>{const height=ownMessage.current?.offsetHeight??0;setSaved({text:normalizeMessage(draft),height});void model.act('save',draft);};
+  // The acknowledgement mirrors only a submission VisualSession actually started (it serializes and
+  // may ignore the activation); the textarea is locked while that save is pending.
+  const save=()=>{const height=ownMessage.current?.offsetHeight??0,text=normalizeMessage(draft);const task=model.act('save',draft);if(model.getSnapshot().pending==='save')setSaved({text,height});void task;};
+  // The measured footprint is valid for one layout width only; a width or orientation change drops it.
+  useEffect(()=>{if(!saved?.height)return;const width=window.innerWidth;const resize=()=>{if(window.innerWidth!==width)setSaved(s=>s&&{...s,height:0});};window.addEventListener('resize',resize);return()=>window.removeEventListener('resize',resize);},[saved?.height]);
   const acknowledged=!!saved&&!!profile?.myPersonalMessageSubmitted;
   useLayoutEffect(()=>{if(acknowledged&&ownMessage.current?.contains(document.activeElement)===false&&document.activeElement===document.body)ownStatus.current?.focus({preventScroll:true});},[acknowledged]);
   useEffect(()=>{if(!state.pending&&saved&&!profile?.myPersonalMessageSubmitted)setSaved(null);},[state.pending,saved,profile?.myPersonalMessageSubmitted]);
