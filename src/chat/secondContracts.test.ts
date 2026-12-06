@@ -34,3 +34,20 @@ it('keeps capabilities authoritative and waits for cooldown reconciliation',()=>
   s.canRequestMutualCompletion=true;s.mutualCompletionCooldownUntil='2026-11-13T12:13:00Z';expect(secondPolicy(s,at('12:14:00')).completion).toBe(false);
 });
 it('validates the complete status roundtrip',()=>{const s:SecondStatus=secondFixture();expect(parseSecondStatus(s,'connection',['me','them'])).toEqual(s);});
+const metadata=(s=secondFixture())=>({id:'c',matchId:'m',connectionId:'connection',chatType:'SECOND_CHAT',status:s.chatStatus,timeoutAt:s.absoluteExpiresAt,expiresAt:s.absoluteExpiresAt,endedAt:null,readOnlyUntil:null});
+it('parses optional consolidated chat metadata and distinguishes absence',()=>{
+  expect(parseSecondStatus({...secondFixture(),chatMetadata:metadata()},'connection',['me','them']).chatMetadata).toEqual(metadata());
+  const {chatMetadata:_omitted,...older}=secondFixture();
+  expect(parseSecondStatus(older,'connection',['me','them']).chatMetadata).toBeNull();
+  expect(parseSecondStatus({...secondFixture(),chatMetadata:null},'connection',['me','them']).chatMetadata).toBeNull();
+});
+it.each([
+  ['non-object','c'],['array',[]],['foreign chat',{id:'other'}],['empty id',{id:''}],['missing match',{matchId:undefined}],['unknown type',{chatType:'GROUP'}],
+  ['unknown status',{status:'PAUSED'}],['missing timeout',{timeoutAt:undefined}],['malformed expiry',{expiresAt:'2026-11-13'}],['malformed end',{endedAt:7}],['malformed retention',{readOnlyUntil:'later'}],
+])('rejects malformed consolidated metadata (%s)',(_,patch)=>{
+  const value=Array.isArray(patch)||typeof patch==='string'?patch:{...metadata(),...patch};
+  expect(()=>parseSecondStatus({...secondFixture(),chatMetadata:value},'connection',['me','them'])).toThrow();
+});
+it('rejects metadata for a chat the same status has not materialized',()=>{
+  expect(()=>parseSecondStatus({...secondFixture(),chatId:null,chatStatus:null,chatMetadata:metadata()},'connection',['me','them'])).toThrow();
+});

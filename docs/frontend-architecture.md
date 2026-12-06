@@ -143,6 +143,17 @@ The message transaction can replay a committed clientMessageId before checking m
 | Rejection, unreadable history or failed confirmation | Preserve confirmed bubbles. Retain unresolved payloads and IDs. Explicit recovery checks authoritative history before a user-requested retry. Current owner and generation guard installations and cleanup. |
 | Polling and resume | Skip an interval tick in the first 500 ms after successful text reconciliation. Explicit refresh and foreground revalidation bypass that debounce. |
 
+### Second Chat status metadata
+
+GET second-chat/status may carry optional `chatMetadata` (chat id, match id, connection id, chat type, status, timeout/expiry, ended and read-only deadlines). The backend omits it before the chat exists and from every mutation response, including Join. It is read separately from attendance, so it is not a transactional snapshot. See the [status contract](../../reals-backend/docs/commons/api.md).
+
+| Case | Requests and validation |
+| --- | --- |
+| Readable chat, metadata present | Status, then history. The metadata replaces GET /chats/{id}. Web applies the same chat, match, connection and SECOND_CHAT checks, plus the `matchesLifecycle` check. Ordinary polling makes two requests instead of three. A restore whose participant check is still pending makes three requests instead of four. |
+| Metadata absent (Join, older backend) | The detail GET is unchanged. On entry and restore it still overlaps the first history page. |
+| Malformed or contradictory metadata | Status parsing rejects malformed fields, an unknown type or status, and an id that differs from the response's `chatId`. Wrong match, connection or type is rejected while parsing each status sample, including mutation responses, so it cannot reach an early pre-entry or Join decision. Both block the session with no fallback read. |
+| Lifecycle disagreement | One status re-read. The new sample's own metadata must match both identity and lifecycle. Metadata from an earlier sample is never reused. An unreadable terminal state still withdraws history at once. Otherwise the read fails closed. The post-text-send fast path is used only when present metadata agrees with its sample. A disagreement takes this reconciliation without the overlapped page, then reads full history. |
+
 Deferred technical debt: a bounded in-memory FIFO for text could accept a limited number of drafts, each with its own immutable reply and clientMessageId, while issuing one HTTP write at a time. It needs explicit handling for ambiguous delivery, user-visible recovery and retirement on terminal lifecycle or owner change. The current implementation retains only the submitted mutation.
 
 ### First Chat exit ownership
