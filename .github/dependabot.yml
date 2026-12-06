@@ -1,0 +1,20 @@
+# Conservative npm version updates. Pull requests target development and run the existing CI and
+# dependency-audit workflows; nothing is merged automatically. Minor and patch updates are grouped
+# weekly; major upgrades are never grouped and arrive as individual pull requests for review.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    target-branch: development
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: deps
+    groups:
+      npm-minor-and-patch:
+        applies-to: version-updates
+        update-types:
+          - minor
+          - patch
