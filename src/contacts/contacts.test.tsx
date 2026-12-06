@@ -223,12 +223,12 @@ it('preloads Google without opening OAuth or blocking mode selection', async () 
   await click('Agregar contactos');
 
   const button = screen.getByRole('button', {
-    name: 'Importar desde Google',
+    name: 'Importar desde Google (elegir cuenta)',
   });
 
   expect(button).toBeDisabled();
   expect(screen.getByRole('button', {
-    name: 'Cambiar operación',
+    name: 'Volver a elegir operación',
   })).toBeEnabled();
 
   await act(async () => finish(select));
@@ -258,13 +258,13 @@ it('recovers failed Google preparation without opening OAuth automatically', asy
   await click('Reintentar conexión con Google');
 
   await waitFor(() => expect(screen.getByRole('button', {
-    name: 'Importar desde Google',
+    name: 'Importar desde Google (elegir cuenta)',
   })).toBeEnabled());
 
   expect(prepare).toHaveBeenCalledTimes(2);
   expect(select).not.toHaveBeenCalled();
 
-  await click('Importar desde Google');
+  await click('Importar desde Google (elegir cuenta)');
   await screen.findAllByRole('checkbox');
   expect(select).toHaveBeenCalledTimes(1);
 });
@@ -275,9 +275,9 @@ it('preselects Google numbers and prevents an empty update', async () => {
   render(<Contacts controller={controller} onBack={vi.fn()} sources={{ google: async () => async () => rows }}/>);
   await click('Agregar contactos');
   await waitFor(() => expect(screen.getByRole('button', {
-    name: 'Importar desde Google',
+    name: 'Importar desde Google (elegir cuenta)',
   })).toBeEnabled());
-  await click('Importar desde Google');
+  await click('Importar desde Google (elegir cuenta)');
   expect((await screen.findAllByRole('checkbox'))[0]).toBeChecked();
   fireEvent.click(screen.getByRole('checkbox', { name: /Deseleccionar todos/ }));
   expect(screen.getByRole('button', { name: 'Agregar contactos' })).toBeDisabled();
