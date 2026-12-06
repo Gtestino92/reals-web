@@ -124,15 +124,26 @@ it.each(['confirmed', 'malformed', 'rejected', 'ambiguous', 'disposed'])('owns o
   expect(h.session.getSnapshot().messages[0]?.reactionType ?? null).toBe(outcome === 'confirmed' ? 'HEART' : null);
 });
 
-it.each(['inactivity','completion','absolute'])('observes the %s boundary before the next text', async boundary => {
+it('keeps writing after an elapsed but still PENDING mutual completion request', async () => {
+  const h = harness();
+  await h.session.refresh();
+  h.status.activeResolutionRequest = {
+    id:'resolution',type:'MUTUAL_COMPLETION',status:'PENDING',requesterUserId:'them',responderUserId:'me',
+    referenceMessageId:null,createdAt:h.status.scheduledAt,expiresAt:h.status.serverTime,
+  };
+  await h.session.send('Primero',null);
+  expect(h.session.canSendText).toBe(true);
+  await h.session.send('Segundo',null);
+  expect(writes(h)).toHaveLength(2);
+  // No local outcome is synthesized; the request stays as reported until Backend resolves it.
+  expect(h.session.getSnapshot().status?.activeResolutionRequest?.status).toBe('PENDING');
+  expect(writes(h).some(([path]) => /decision|timeout/.test(path))).toBe(false);
+});
+it.each(['inactivity','absolute'])('observes the %s boundary before the next text', async boundary => {
   const h = harness();
   await h.session.refresh();
   if (boundary === 'absolute') h.status.absoluteExpiresAt = h.status.serverTime;
   if (boundary === 'inactivity') h.status.inactivityClosesAt = h.status.serverTime;
-  if (boundary === 'completion') h.status.activeResolutionRequest = {
-    id:'resolution',type:'MUTUAL_COMPLETION',status:'PENDING',requesterUserId:'them',responderUserId:'me',
-    referenceMessageId:null,createdAt:h.status.scheduledAt,expiresAt:h.status.serverTime,
-  };
   await h.session.send('Primero',null);
   expect(h.session.getSnapshot().messages.some(m => m.content === 'Primero')).toBe(true);
   expect(h.session.getSnapshot().deliveries).toEqual([]);

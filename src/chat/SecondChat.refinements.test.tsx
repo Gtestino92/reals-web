@@ -67,13 +67,17 @@ it('keeps the composer, draft, focus and reply mounted through temporary restric
     fireEvent.keyDown(input, { key: 'Enter' }); fireEvent.submit(input.closest('form')!); fireEvent.click(send);
     expect(posts(h)).toHaveLength(0);
   };
-  // An elapsed completion request waits for authoritative status; its panel already explains the wait.
+  // A persisted PENDING completion request past its deadline is non-blocking (Backend accepts the next
+  // message and times it out): writing stays available and the obsolete decision is withdrawn.
   h.status.activeResolutionRequest = { id: 'r', type: 'MUTUAL_COMPLETION', status: 'PENDING', requesterUserId: 'them', responderUserId: 'me', referenceMessageId: null, createdAt: '2026-11-13T12:10:00Z', expiresAt: '2026-11-13T12:11:00Z' };
   await act(async () => { await session.refresh(); });
-  expectRestricted();
-  expect(screen.getByText('La solicitud venció. Actualizando estado…')).toBeVisible();
+  expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input); expect(input).toHaveValue('Borrador en curso'); expect(input).toHaveFocus();
+  expect(send).toBeEnabled(); expect(input.closest('form')).not.toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByText('La solicitud venció. Pueden seguir conversando.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Finalizar el chat' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Seguir conversando' })).toBeNull();
   expect(screen.queryByText('Verificando el estado del chat…')).toBeNull();
-  // An elapsed no-show claim behaves the same.
+  // An elapsed no-show claim still waits for authoritative status.
   h.status.activeResolutionRequest = null;
   h.status.activeNoShowClaim = { id: 'n', type: 'PARTNER_NO_SHOW', status: 'PENDING', requesterUserId: 'them', responderUserId: 'me', referenceMessageId: null, createdAt: '2026-11-13T12:10:00Z', expiresAt: '2026-11-13T12:11:00Z' };
   await act(async () => { await session.refresh(); });

@@ -518,6 +518,8 @@ export class SecondChatSession {
     // Only a request in flight defers the return; its outcome is otherwise reported as unconfirmed.
     if (this.expiryPending && !this.delivering && !this.state.busy) this.returnToHome('El segundo chat venció.');
   };
+  /** The user dismissed the dialog that presented a lifecycle failure; connection errors stay visible. */
+  dismissMutationError() { if (!this.writing && this.mutationError) this.install({ error: '' }); }
   private safetyOpening = 0;
   private safetyRead: AbortController | null = null;
   cancelSafetyVerification() {

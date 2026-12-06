@@ -23,10 +23,18 @@ it('rejects foreign identities, participants and inverted windows',()=>{
   expect(()=>parseSecondStatus({...secondFixture(),lastMessageSenderId:'intruder'},'connection',['me','them'])).toThrow();
   expect(()=>parseSecondStatus({...secondFixture(),entryClosesAt:'2026-11-13T11:00:00Z'},'connection',['me','them'])).toThrow();
 });
-it.each(['MUTUAL_COMPLETION','PARTNER_INACTIVITY','PARTNER_NO_SHOW'] as const)('fences %s deadline while allowing predeadline messages',type=>{
+it.each(['PARTNER_INACTIVITY','PARTNER_NO_SHOW'] as const)('fences %s deadline while allowing predeadline messages',type=>{
   const s=secondFixture(), request={id:'r',type,requesterUserId:'me',responderUserId:'them',status:'PENDING' as const,createdAt:s.serverTime,expiresAt:'2026-11-13T12:13:00Z',referenceMessageId:null};
   if(type==='PARTNER_NO_SHOW')s.activeNoShowClaim=request;else s.activeResolutionRequest=request;
   expect(secondPolicy(s,at('12:12:59')).writable).toBe(true);expect(secondPolicy(s,at('12:13:00')).writable).toBe(false);
+});
+it('keeps writing permitted after a persisted PENDING mutual completion elapses, without synthesizing its outcome',()=>{
+  // Backend (deployed and upcoming) accepts the next message and times the request out itself.
+  const s=secondFixture(), request={id:'r',type:'MUTUAL_COMPLETION' as const,requesterUserId:'me',responderUserId:'them',status:'PENDING' as const,createdAt:s.serverTime,expiresAt:'2026-11-13T12:13:00Z',referenceMessageId:null};
+  s.activeResolutionRequest=request;s.canRequestMutualCompletion=false;s.canClaimPartnerInactivity=false;
+  expect(secondPolicy(s,at('12:12:59'))).toMatchObject({writable:true,expiredCompletion:false,completion:false});
+  expect(secondPolicy(s,at('12:13:00'))).toMatchObject({writable:true,expiredCompletion:true,completion:false,inactivity:false,pending:{status:'PENDING'}});
+  expect(secondPolicy(s,at('14:00:00'))).toMatchObject({writable:false,expired:true});
 });
 it('keeps capabilities authoritative and waits for cooldown reconciliation',()=>{
   const s=secondFixture(); expect(secondPolicy(s,at('12:12:00')).completion).toBe(true);

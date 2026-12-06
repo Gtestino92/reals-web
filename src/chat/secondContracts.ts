@@ -71,10 +71,13 @@ export function secondPolicy(s: SecondStatus | null, now: number) {
   const pending = s?.activeResolutionRequest?.status === 'PENDING' ? s.activeResolutionRequest : null;
   const claim = s?.activeNoShowClaim?.status === 'PENDING' ? s.activeNoShowClaim : null;
   const elapsedResolution = !!pending && now >= Date.parse(pending.expiresAt);
+  // An elapsed MUTUAL_COMPLETION request is non-terminal and non-blocking: Backend accepts the next
+  // message and times the request out. Elapsed inactivity and no-show claims still fence writes.
+  const expiredCompletion = elapsedResolution && pending?.type === 'MUTUAL_COMPLETION';
   const elapsedInactivity = !!s?.inactivityClosesAt && now >= Date.parse(s.inactivityClosesAt);
   const cutoff = !!s && joined(s.myAttendanceStatus) && !joined(s.partnerAttendanceStatus) && now >= Date.parse(s.entryClosesAt);
   const readable = !!s?.chatId && (active && !expired || !!s?.readOnlyUntil && ['FINISHED','ABANDONED','EXPIRED'].includes(s.chatStatus ?? '') && now < Date.parse(s.readOnlyUntil));
-  return { active, expired, pending, claim, readable, writable: active && !expired && !elapsedResolution && !elapsedInactivity && !(claim && now >= Date.parse(claim.expiresAt)),
+  return { active, expired, pending, claim, readable, expiredCompletion, writable: active && !expired && (!elapsedResolution || expiredCompletion) && !elapsedInactivity && !(claim && now >= Date.parse(claim.expiresAt)),
     canReturn: !s || !active || expired || cutoff, cutoff,
     canJoin: !!s && s.canJoin && now >= Date.parse(s.scheduledAt) && now < Date.parse(s.entryClosesAt) && !expired,
     noShow: active && !expired && !claim && !!s?.canClaimPartnerNoShow && now < Date.parse(s.entryClosesAt),
