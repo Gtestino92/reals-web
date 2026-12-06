@@ -36,6 +36,7 @@ export function Selection({ rows, countryCode, mode, initial, disabled, pending 
   const [region, setRegion] = useState(() => countries.find(code => code === countryCode) ?? '');
   const [adjusting, setAdjusting] = useState(false);
   const [query, setQuery] = useState('');
+  const [contactQuery, setContactQuery] = useState('');
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -58,6 +59,29 @@ export function Selection({ rows, countryCode, mode, initial, disabled, pending 
   const [excluded, setExcluded] = useState({ rows: new Set<number>(), numbers: new Set<string>() });
   const country = countries.find(code => code === region);
   const { groups, invalid } = useMemo(() => review(rows, country), [rows, country]);
+  const sortedGroups = useMemo(() => [...groups].sort((a, b) => {
+    if (!a.name !== !b.name) return a.name ? -1 : 1;
+    return a.name.localeCompare(b.name, 'es', { sensitivity: 'base' }) ||
+      a.number.localeCompare(b.number);
+  }), [groups]);
+
+  const contactSearch = normalize(contactQuery);
+  const phoneSearch = /^[+0-9 ().-]+$/.test(contactSearch)
+    ? contactSearch.replace(/\D/g, '') : '';
+
+  const visibleGroups = sortedGroups.filter(group =>
+    !contactSearch ||
+    normalize(group.name || 'Sin nombre').includes(contactSearch) ||
+    (!!phoneSearch && group.number.replace(/\D/g, '').includes(phoneSearch)) ||
+    group.indices.some(index => {
+      const row = rows[index];
+      return !!row && (
+        normalize(row.name).includes(contactSearch) ||
+        (!!phoneSearch && row.number.replace(/\D/g, '').includes(phoneSearch))
+      );
+    })
+  );
+
   const selected = groups.filter(g => !excluded.numbers.has(g.number) && !g.indices.some(i => excluded.rows.has(i)));
   const numbers = new Set(selected.map(g => g.number));
   function toggle(items: Group[], checked: boolean) {
@@ -91,13 +115,23 @@ export function Selection({ rows, countryCode, mode, initial, disabled, pending 
         </div>
       </dialog>}
     </div>}
+    <input className="contact-search" type="search"
+      aria-label="Buscar contactos"
+      placeholder="Buscar por nombre o teléfono"
+      autoComplete="off"
+      value={contactQuery}
+      onChange={e => setContactQuery(e.target.value)}/>
+    {contactSearch && <p className="contact-hint" role="status">
+      {visibleGroups.length} de {groups.length} resultados. La selección sigue siendo global.
+    </p>}
     <label className="contact-bulk"><input type="checkbox" disabled={!groups.length} checked={!!groups.length && numbers.size === groups.length}
       ref={input => { if (input) input.indeterminate = numbers.size > 0 && numbers.size < groups.length; }}
       onChange={e => { if (e.target.checked) toggle(groups, true);
         else setExcluded({ rows: new Set(rows.map((_, i) => i)), numbers: new Set([...excluded.numbers, ...groups.map(g => g.number)]) }); }}/>
       {groups.length && numbers.size === groups.length ? 'Deseleccionar todos' : 'Seleccionar todos'} <small>{numbers.size}/{groups.length}</small></label>
-    <div className="contact-rows">{groups.map(group => <label key={group.number}><input type="checkbox" checked={numbers.has(group.number)}
+    <div className="contact-rows">{visibleGroups.map(group => <label key={group.number}><input type="checkbox" checked={numbers.has(group.number)}
       onChange={e => toggle([group], e.target.checked)}/><span>{group.name || 'Sin nombre'} · {group.number}</span></label>)}</div>
+    {!!contactSearch && !visibleGroups.length && <p>No se encontraron contactos.</p>}
     {!!invalid.length && <details><summary>Teléfonos sin incluir ({invalid.length})</summary><p>Revisá el país o el formato en tu agenda.</p>
       {invalid.map((row, i) => <p key={i}>{row.name || 'Sin nombre'} · {row.number}</p>)}</details>}
     <p role="status">{numbers.size} {numbers.size === 1 ? 'teléfono seleccionado' : 'teléfonos seleccionados'}{numbers.size > 2000 && ' · Elegí hasta 2000 teléfonos.'}</p>

@@ -1,5 +1,20 @@
 # Android-first migration and First Chat parity
 
+## Shared contacts review search and sorting
+
+No equivalent contact-review surface was found in Android revision
+`83e4ef7` during the repository tree and Home/Account source inspection.
+Web-specific contact review remains PLATFORM-LIMITED for cross-platform parity.
+
+`src/contacts/Selection.tsx` sorts the visible canonical phone groups by
+Spanish name and number, with unnamed contacts last. Local search matches
+names, aliases and raw/canonical phone formats without changing selection,
+deduplication, submission order, consent or API contracts. Bulk selection
+remains global. Search state is component-local and is not persisted.
+
+Focused regression coverage is defined in `Selection.test.tsx`.
+Physical browser, mobile keyboard and provider-import QA remain pending.
+
 ## iOS Safari installation guidance
 
 Android revision `83e4ef7` was audited through
