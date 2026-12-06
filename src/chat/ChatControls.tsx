@@ -74,10 +74,17 @@ export function ChatMenu({ actions, decisionOnly }: { decisionOnly: boolean; act
   const boundary = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const previousMode=useRef(decisionOnly);
   useEffect(()=>{if(previousMode.current!==decisionOnly){previousMode.current=decisionOnly;if(open){setOpen(false);trigger.current?.focus({preventScroll:true});}}},[decisionOnly,open]);
-  const close = () => { setOpen(false); trigger.current?.focus(); };
+  const activeDraft = () => {
+    const draft = boundary.current?.closest('.first-chat')?.querySelector<HTMLTextAreaElement>('.chat-composer textarea');
+    return draft && document.activeElement === draft ? draft : null;
+  };
+  const close = () => {
+    setOpen(false);
+    if (!activeDraft()) trigger.current?.focus({ preventScroll: true });
+  };
   useEffect(() => {
     if (!open) return;
-    menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    if (!activeDraft()) menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !boundary.current?.contains(event.target)) setOpen(false);
     };
@@ -88,7 +95,7 @@ export function ChatMenu({ actions, decisionOnly }: { decisionOnly: boolean; act
     // Trigger and popup share one focus boundary. Pointer focus reaches the
     // trigger before click; closing here would make that click reopen the menu.
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-  }} onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); close(); } }}><button ref={trigger} aria-label="Opciones del chat" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(current => !current)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } }}><ChatIcon name="more"/></button>
+  }} onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); close(); } }}><button ref={trigger} aria-label="Opciones del chat" aria-haspopup="menu" aria-expanded={open} onPointerDown={event => preserveTextDraftFocus(event, activeDraft())} onMouseDown={event => preserveTextDraftFocus(event, activeDraft())} onClick={() => setOpen(current => !current)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } }}><ChatIcon name="more"/></button>
     {open && <div ref={menu} role="menu" aria-label="Decisiones y seguridad" className="chat-menu" onKeyDown={event => {
       const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
       const index = items.findIndex(item => item === document.activeElement);

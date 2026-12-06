@@ -321,7 +321,20 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.chat-quote-link { user-select: text; border-block: 0; border-inline-end: 0; text-align: start; font: inherit; color: inherit; cursor: pointer; width: 100%; }
+.first-chat .chat-quote-link {
+  user-select: text;
+  border: 0;
+  border-inline-start: 3px solid var(--color-primary);
+  border-radius: 6px;
+  padding: 6px 8px;
+  min-height: 0;
+  background: color-mix(in srgb, var(--color-on-surface) 8%, transparent);
+  text-align: start;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  width: 100%;
+}
 .chat-recording, .chat-direct-status { min-height: 4.75rem; }
 .chat-direct-status { align-items: center; }
 .chat-citation-highlight { animation: chat-citation-highlight 1s ease-out; }
