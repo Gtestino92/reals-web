@@ -215,6 +215,26 @@ it.each(['ineligible','waiting','completed','unknown','final-null'] as const)('d
   mount();await ready();expect(screen.queryByRole('button',{name:'Otra pregunta'})).toBeNull();expect(screen.queryByRole('button',{name:'Finalizar preguntas'})).toBeNull();
   expect(screen.getByText('¿Qué te inspira?')).toBeVisible();
 });
+it('reserves the progression slot before eligibility without replacing the question', async () => {
+  chat.guidance.canRequestNext = false;
+  mount();
+  await ready();
+
+  const panel = screen.getByRole('complementary', { name: 'Conversación guiada' });
+  const question = screen.getByText('¿Qué te inspira?');
+
+  expect(panel).toHaveAttribute('data-progression-slot', 'next');
+  expect(screen.queryByRole('button', { name: 'Otra pregunta' })).toBeNull();
+
+  chat = { ...chat, guidance: { ...chat.guidance, canRequestNext: true } };
+  fireEvent(window, new Event('online'));
+
+  await screen.findByRole('button', { name: 'Otra pregunta' });
+  expect(screen.getByRole('complementary', { name: 'Conversación guiada' })).toBe(panel);
+  expect(screen.getByText('¿Qué te inspira?')).toBe(question);
+  expect(panel).toHaveAttribute('data-progression-slot', 'next');
+});
+
 it('distinguishes completion from next and disables it while submitting',async()=>{
   Object.assign(chat.guidance,{questionOrdinal:3,progressionAction:'COMPLETE'});
   const original=vi.mocked(controller.request).getMockImplementation()!;

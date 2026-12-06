@@ -194,7 +194,9 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
             )}
           >
             <aside
-              data-question-id={g.question.instanceId} className="chat-panel chat-guidance"
+              data-question-id={g.question.instanceId}
+              data-progression-slot={g.completed ? undefined : (g.questionOrdinal >= g.maxQuestions || g.progressionAction === 'COMPLETE') ? 'complete' : 'next'}
+              className="chat-panel chat-guidance"
               aria-label="Conversación guiada"
               onPointerDown={event => {
                 if (
