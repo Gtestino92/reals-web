@@ -146,7 +146,8 @@ export class SecondChatSession {
   private retired = false;
   private expiryPending = false;
   private readonly homePartnerName: string;
-  private audioLifecycleConflict = false;
+  /** Audio intents whose latest attempt was a definitive lifecycle rejection (never one with an earlier unknown outcome). */
+  private audioRejected = new Set<string>();
   private attendanceUncertain = false;
   private identityCurrent() { const s = this.controller.getSnapshot?.(); return !s || s.phase === 'ready' && s.account?.id === this.me; }
   constructor(private controller: Pick<SessionController,'request'> & Partial<Pick<SessionController,'getSnapshot' | 'sessionSignal'>>, readonly connectionId: string, readonly matchId: string, readonly me: string, partnerName?: string | null) { this.history = new ParticipantHistory(me); this.homePartnerName = partnerName?.trim() ?? ''; this.state = { ...this.state, partnerName: this.homePartnerName }; }
@@ -161,7 +162,7 @@ export class SecondChatSession {
   }
   start() { if (this.retired || !this.identityCurrent()) return; if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.generation++; this.read = null; this.writing = false; this.entering = false; this.delivering = null; this.drain = null; this.install({ partnerName: this.homePartnerName }); } }
   /** Retires reads, writes and every private payload. In-memory intents never survive the session. */
-  dispose() { this.safetyOpening++; this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.history.clear(); this.queue.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = null; this.fastReconcile = null; this.lastConfirmed = null; this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, recovering: false, retrying: false, reactions: {}, returnHome: null, terminalEvidence: null, status: null, partnerId: '', partnerName: '', deliveries: [], messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
+  dispose() { this.safetyOpening++; this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.history.clear(); this.queue.clear(); this.audioRejected.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = null; this.fastReconcile = null; this.lastConfirmed = null; this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, recovering: false, retrying: false, reactions: {}, returnHome: null, terminalEvidence: null, status: null, partnerId: '', partnerName: '', deliveries: [], messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
   get now() { return this.state.status ? Date.parse(this.state.status.serverTime) + Math.max(0, Date.now() - this.state.receivedAt) : Date.now(); }
   get rules() {
     const status = this.state.status;
@@ -212,12 +213,17 @@ export class SecondChatSession {
   private terminalOutcome(remaining: readonly Delivery[], confirmedAudio: boolean, limited: boolean) {
     const audio = remaining.filter(item => item.kind === 'audio'), text = remaining.filter(item => item.kind === 'text');
     const audioInvolved = audio.length > 0 || confirmedAudio;
-    const conflict = audio.some(item => item.dispatched) && this.audioLifecycleConflict && !limited;
+    // Per-intent evidence: an audio is unsent only when its own latest attempt was definitively rejected
+    // or it can never have reached the server. An earlier unknown outcome is never erased by a later rejection.
+    const rejected = (item: Delivery) => !item.ambiguous && this.audioRejected.has(item.clientMessageId);
+    const unconfirmed = audio.filter(item => !rejected(item) && mayBeCommitted(item)).length;
+    const conflict = audio.some(rejected) && !limited;
     const parts = [conflict ? 'El segundo chat termin\u00f3 y ya no admite audios.' : 'El segundo chat termin\u00f3.'];
     if (audioInvolved) parts.push(!audio.length ? 'Tu audio qued\u00f3 guardado en la conversaci\u00f3n.'
       : limited ? 'No pudimos verificar todo el historial del audio pendiente.'
-      : conflict ? 'El audio pendiente no se envi\u00f3.'
-      : audio.some(item => item.dispatched) ? 'El audio pendiente no aparece en el historial.' : 'El audio pendiente no se envi\u00f3.');
+      : !unconfirmed ? 'El audio pendiente no se envi\u00f3.'
+      : unconfirmed === audio.length ? 'El audio pendiente no aparece en el historial.'
+      : 'El audio pendiente no aparece en el historial. El otro audio pendiente no se envi\u00f3.');
     const textOutcome = unresolvedNotice(text);
     if (textOutcome) parts.push(textOutcome);
     return parts.length > 1 ? parts.join(' ') : '';
@@ -377,7 +383,7 @@ export class SecondChatSession {
         const confirmedAudio = confirmed.some(item => item.kind === 'audio') || (this.lastConfirmed?.kind === 'audio' && !remaining.some(item => item.kind === 'audio'));
         outcome = this.terminalOutcome(remaining, confirmedAudio, limited);
         // A limited read keeps a dispatched audio unresolved for an explicit full verification.
-        if (!(limited && remaining.some(item => item.kind === 'audio' && item.dispatched))) { this.queue.clear(); this.lastConfirmed = null; }
+        if (!(limited && remaining.some(item => item.kind === 'audio' && item.dispatched))) { this.queue.clear(); this.audioRejected.clear(); this.lastConfirmed = null; }
       }
       this.install({ messages, historyReady: true, blocked: false, historyLimited: limited, deliveries: this.queue.list,
         reactions: this.settledReactions(messages), ...versions,
@@ -532,7 +538,7 @@ export class SecondChatSession {
   private returnToHome(message: string, evidence: SecondChatTerminal | null = null) {
     // Intents that may have reached the server are reported as unconfirmed, never as failed or delivered.
     const outcome = unresolvedNotice(this.queue.list);
-    this.history.clear(); this.queue.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = null;
+    this.history.clear(); this.queue.clear(); this.audioRejected.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = null;
     this.install({ reactions: {}, recovering: false, terminalEvidence: evidence, returnHome: outcome ? `${message} ${outcome}` : message, busy: false, blocked: true, messages: [], historyReady: false, entryPending: false, pendingAction: null, deliveries: [] });
     this.retired = true; this.read?.abort();
   }
@@ -725,9 +731,12 @@ export class SecondChatSession {
     this.install({ diagnostic: diagnostic(failure) });
     const code = failure instanceof ApiError ? failure.code : '';
     const conflict = failure instanceof ApiError && failure.status === 409;
-    if (intent.kind === 'audio') this.audioLifecycleConflict = conflict && audioConflictCodes.has(code);
     // An earlier unknown outcome stays unconfirmed whatever this attempt's rejection says.
     const patch = attemptOutcome(this.queue.find(id), failure);
+    if (intent.kind === 'audio') {
+      if (conflict && audioConflictCodes.has(code) && patch.phase === 'failed') this.audioRejected.add(id);
+      else this.audioRejected.delete(id);
+    }
     // A lifecycle conflict (the chat closed meanwhile) is settled by reconciliation; presenting a failed
     // retry first would contradict an outcome that may already be confirmed.
     const deferred = conflict && lifecycleConflictCodes.has(code);

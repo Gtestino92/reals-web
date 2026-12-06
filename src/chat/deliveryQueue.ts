@@ -113,15 +113,17 @@ export class DeliveryQueue {
 export const mayBeCommitted = (item: Delivery) => item.phase === 'pending' || item.phase === 'uncertain' || item.ambiguous;
 /**
  * Classify one failed attempt. Without a response (network, 5xx, malformed acknowledgement) the
- * outcome is unknown. A sticky ambiguous intent is never downgraded by a later rejection; only the
- * server's idempotency verdict for this UUID (a different payload holds it) is definitive.
+ * outcome is unknown. A sticky ambiguous intent is never downgraded by a later rejection, including
+ * an idempotency conflict: the Backend also reports an unresolved idempotency race with that code, so
+ * it is not evidence that the UUID was never committed. Retryability is separate from certainty: an
+ * idempotency conflict is never blindly retried, whatever the delivery certainty.
  */
 export function attemptOutcome(item: Pick<Delivery, 'ambiguous'> | undefined, failure: unknown) {
   const api = failure instanceof ApiError ? failure : null, code = api?.code ?? '';
   const unknown = !api || api.status === 0 || api.status >= 500 || api.kind === 'invalid';
-  if (unknown || (item?.ambiguous && code !== 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT'))
-    return { phase: 'uncertain' as const, failure: null, ambiguous: true, retryable: true };
-  return { phase: 'failed' as const, failure: 'rejected' as const, ambiguous: false, retryable: !code.includes('IDEMPOTENCY') };
+  const retryable = !code.includes('IDEMPOTENCY');
+  if (unknown || item?.ambiguous) return { phase: 'uncertain' as const, failure: null, ambiguous: true, retryable };
+  return { phase: 'failed' as const, failure: 'rejected' as const, ambiguous: false, retryable };
 }
 
 /** Head-of-line dispatch: later intents never overtake an earlier unresolved one. */

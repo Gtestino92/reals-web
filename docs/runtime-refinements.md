@@ -172,7 +172,7 @@ Branch `feature/chat-delivery-and-runtime-refinements`, base `5690187`. The poli
 
 ### Delivery state machine
 
-`queued → pending → (confirmed: removed) | uncertain | failed`. `preparing → queued` when a direct-send recording is fulfilled. A preparation that is abandoned, refused, cancelled or older than 15 s is removed. `failed | uncertain → queued` only through an explicit Retry after a fresh reconciliation read. Once `ambiguous`, a later attempt returns to `uncertain`, never `failed`, except on an idempotency-conflict verdict. `failed | queued | preparing → removed` through Discard, Cancel or "Editar borrador", never for an ambiguous intent. Going offline turns the queued head into `failed/offline`, or back to `uncertain` when ambiguous. Revocation removes every intent the server cannot hold. Terminal, disposal and identity replacement clear the queue.
+`queued → pending → (confirmed: removed) | uncertain | failed`. `preparing → queued` when a direct-send recording is fulfilled. A preparation that is abandoned, refused, cancelled or older than 15 s is removed. `failed | uncertain → queued` only through an explicit Retry after a fresh reconciliation read. Once `ambiguous`, a later attempt returns to `uncertain`, never `failed`; an idempotency conflict only withdraws Retry. `failed | queued | preparing → removed` through Discard, Cancel or "Editar borrador", never for an ambiguous intent. Going offline turns the queued head into `failed/offline`, or back to `uncertain` when ambiguous. Revocation removes every intent the server cannot hold. Terminal, disposal and identity replacement clear the queue.
 
 ### Mutation and response ownership
 
@@ -208,6 +208,11 @@ Additional review:
 - W2 completion and safety transitions are compatible with Backend `feature/chat-lifecycle-corrective` (`5f1e0b5`), read-only. Message writes now commit a due terminal outcome and then reject with the typed conflict already handled: First Chat `CHAT_EXPIRED`/`CHAT_ABANDONED`, Second Chat lifecycle conflicts reconciled. Reactions validate without side effects. No new public contract.
 
 Remaining: the 15 s preparation bound and the stale-quota hold are JSDOM-simulated only. A recording is recoverable only while its composer is mounted.
+
+C02 follow-up (review of `2e2da5d`):
+- CONFIRMED: `attemptOutcome()` cleared an earlier ambiguity on `CHAT_MESSAGE_IDEMPOTENCY_CONFLICT`. The Backend also returns that code when the `DataIntegrityViolationException` recovery cannot resolve the idempotency race (`ChatAudioService.kt`, `5f1e0b5` lines 105–116, same path at deployed `8658ade`), so it does not prove the UUID was never committed. An ambiguous intent now stays `uncertain` with `retryable: false`. A first attempt's conflict is still `failed` and non-retryable. Retryability and delivery certainty are separate.
+- CONFIRMED: `SecondChatSession.terminalOutcome()` used a session-wide `audioLifecycleConflict` flag, so a retry's lifecycle rejection reported an audio with an earlier unknown outcome as "no se envió". The flag is replaced by per-intent evidence: an audio counts as unsent only when its own latest attempt was a definitive lifecycle rejection without earlier ambiguity, or when `mayBeCommitted()` is false.
+- Tests: `keeps an uncertain %s unresolved through a CHAT_MESSAGE_IDEMPOTENCY_CONFLICT same-UUID retry rejection…` (both delivery suites, text and audio), `keeps an ambiguous intent uncertain…` (`deliveryQueue.test.ts`), `never reports an audio with an earlier unknown outcome as unsent after a later lifecycle rejection` (`SecondChatSession.terminalAudio.test.ts`). All failed before the correction.
 
 ### W2 root causes (items 13–16)
 

@@ -224,7 +224,8 @@ it('retires an in-flight intent as unsent when its own first POST reports revoca
   expect(posts()).toHaveLength(1);
 });
 
-it.each(['text', 'audio'] as const)('keeps an uncertain %s unresolved through a rejected same-UUID retry until history confirms it once', async kind => {
+// An idempotency conflict is not proof that the UUID was never committed (the Backend also reports an unresolved race with it).
+it.each([['text', 'RATE_LIMITED'], ['audio', 'RATE_LIMITED'], ['text', 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT'], ['audio', 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT']] as const)('keeps an uncertain %s unresolved through a %s same-UUID retry rejection until history confirms it once', async (kind, code) => {
   chat.audioPolicy = { ...chat.audioPolicy!, enabled: true, remainingMessages: 3 };
   await session.refresh(); hold = true;
   const sending = kind === 'text' ? session.send('Incierto', null) : session.send('', null, audio(), 1000);
@@ -238,9 +239,11 @@ it.each(['text', 'audio'] as const)('keeps an uncertain %s unresolved through a 
   // (3) An explicit retry reuses the UUID and is refused before reaching the controller.
   const retry = session.retry();
   await vi.waitFor(() => expect(held).toHaveLength(2));
-  held[1]!.release(new ApiError('backend', 429, 'RATE_LIMITED')); await retry;
+  held[1]!.release(new ApiError('backend', code === 'RATE_LIMITED' ? 429 : 409, code)); await retry;
   // (4) The rejection says nothing about the first attempt: still unconfirmed, never failed.
-  await vi.waitFor(() => expect(session.getSnapshot().deliveries[0]).toMatchObject({ clientMessageId: id, phase: 'uncertain', ambiguous: true, failure: null }));
+  await vi.waitFor(() => expect(session.getSnapshot().deliveries[0]).toMatchObject({ clientMessageId: id, phase: 'uncertain', ambiguous: true, failure: null, retryable: code === 'RATE_LIMITED' }));
+  // Retryability stays separate from certainty: an idempotency conflict is never blindly retried.
+  if (code !== 'RATE_LIMITED') { await session.retry(); expect(posts()).toHaveLength(2); }
   // (5) No edit, discard or new-UUID path exists for it.
   expect(session.editFailed(id)).toBeNull(); expect(session.discard(id)).toBeNull();
   expect(posts().map(call => call[3] instanceof FormData ? String(call[3].get('clientMessageId')) : (call[3] as Body).clientMessageId)).toEqual([id, id]);
