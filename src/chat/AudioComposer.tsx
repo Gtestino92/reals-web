@@ -11,28 +11,42 @@ type Draft = {
   file: Blob;
   url: string;
   duration: number;
-  directSend: boolean;
 };
-export function AudioComposer({ policy, disabled, writeUnverified = false, onSend, onDirtyChange, payloadLocked = false, deliveryPending = false, confirmedFile, children, textDraft, textConfirmationVersion = 0 }: {
-  policy: AudioPolicy | null; disabled: boolean; writeUnverified?: boolean; onSend: (file: Blob) => Promise<void> | void;
-  onDirtyChange: (dirty: boolean) => void; payloadLocked?: boolean; deliveryPending?: boolean; confirmedFile?: Blob | null;
+/** Session-owned handoff for a direct-send recording whose bytes are still being prepared. */
+export interface AudioHandoff { fulfil: (file: Blob, durationMillis: number) => boolean; abandon: () => void }
+/**
+ * Records and previews one audio at a time. Sending hands the immutable bytes to the session's delivery
+ * queue: the composer never waits for the upload, and a direct send keeps preparing after the composer
+ * is released, owned by its reservation rather than by the recorder generation.
+ */
+export function AudioComposer({ policy, disabled, writeUnverified = false, capacity = true, onSend, reserve, onDirtyChange, children, textDraft, textConfirmationVersion = 0 }: {
+  policy: AudioPolicy | null; disabled: boolean; writeUnverified?: boolean;
+  /** Local backpressure: false while the delivery queue cannot admit another audio. */
+  capacity?: boolean;
+  /** Admit a previewed recording; false when nothing was admitted and the preview must be kept. */
+  onSend: (file: Blob, durationMillis: number) => boolean;
+  /** Reserve the queue position of a direct send before its bytes exist. */
+  reserve: () => AudioHandoff | null;
+  onDirtyChange: (dirty: boolean) => void;
   children?: (microphone: ReactNode) => ReactNode;
   textDraft?: RefObject<HTMLTextAreaElement | null>;
   textConfirmationVersion?: number;
 }) {
   const [phase, setPhase] = useState<Phase>('idle'), [draft, setDraft] = useState<Draft | null>(null);
   const [showPermissionNotice, setShowPermissionNotice] = useState(false);
-  const [error, setError] = useState(''), [seconds, setSeconds] = useState(0), [incompatible, setIncompatible] = useState(false), [sending, setSending] = useState(false);
+  const [error, setError] = useState(''), [seconds, setSeconds] = useState(0), [incompatible, setIncompatible] = useState(false);
   const [dismissed,setDismissed]=useState<string[]>([]), confirmedText=useRef(textConfirmationVersion), explanationId=useId();
   const unavailable=policy?.remainingMessages===0?'LIMIT_REACHED':!policy?.enabled?policy?.unavailableReason ?? 'UNAVAILABLE':null;
   useEffect(()=>{if(textConfirmationVersion>confirmedText.current){confirmedText.current=textConfirmationVersion;if(unavailable==='LIMIT_REACHED')setDismissed(current=>current.includes(unavailable)?current:[...current,unavailable]);}},[textConfirmationVersion,unavailable]);
   // The draft preview player renders its media element inside this section.
-  const root = useRef<HTMLElement>(null), stopIntent = useRef<((file: Blob) => Promise<void> | void) | null>(null);
-  const callbacks = useRef({ onSend }); callbacks.current = { onSend };
+  const root = useRef<HTMLElement>(null);
+  const callbacks = useRef({ onSend, reserve }); callbacks.current = { onSend, reserve };
   const writeDisabled = disabled || writeUnverified;
-  const settings = useRef({ policy, disabled: writeDisabled, payloadLocked }); settings.current = { policy, disabled: writeDisabled, payloadLocked };
+  const settings = useRef({ policy, disabled: writeDisabled, capacity }); settings.current = { policy, disabled: writeDisabled, capacity };
   const owner = useRef({ recorder: null as MediaRecorder | null, stream: null as MediaStream | null, timer: null as number | null,
-    url: null as string | null, generation: 0, alive: true, life: 0, phase: 'idle' as Phase, sending: false });
+    url: null as string | null, generation: 0, alive: true, life: 0, phase: 'idle' as Phase });
+  /** Stopped recorders whose bytes belong to a delivery reservation, not to this composer. */
+  const detached = useRef(new Map<MediaRecorder, AudioHandoff>());
   const changePhase = (next: Phase) => { owner.current.phase = next; if (next !== 'permission') setShowPermissionNotice(false); setPhase(next); };
   const releaseTracks = () => {
     const r = owner.current;
@@ -71,33 +85,43 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
     document.addEventListener('visibilitychange', hide);
     return () => { r.alive = false; r.life++; cancel(); if (r.url) URL.revokeObjectURL(r.url); document.removeEventListener('visibilitychange', hide); };
   }, []);
-  useEffect(() => { if (disabled || payloadLocked || !policy?.enabled || policy.remainingMessages === 0) { cancel(); pausePreview(); } }, [disabled, payloadLocked, policy?.enabled, policy?.remainingMessages]);
+  useEffect(() => { if (disabled || !policy?.enabled || policy.remainingMessages === 0) { cancel(); pausePreview(); } }, [disabled, policy?.enabled, policy?.remainingMessages]);
   useEffect(() => {
-    if (writeUnverified) {
-      stopIntent.current = null;
-      if (owner.current.phase === 'permission') cancel();
-    }
+    if (writeUnverified && owner.current.phase === 'permission') cancel();
   }, [writeUnverified]);
-  useEffect(() => { if (draft && confirmedFile === draft.file) discard(); }, [confirmedFile, draft]);
-  const send = async (file: Blob, submission = callbacks.current.onSend) => {
-    const r = owner.current, current = settings.current;
-    if (r.sending || current.disabled || current.payloadLocked || !current.policy?.enabled || current.policy.remainingMessages === 0) return;
-    r.sending = true; setSending(true); const life = r.life;
-    try { await submission(file); }
-    catch { if (r.alive && r.life === life) setError('No pudimos enviar el audio. Revisá el estado antes de reintentar.'); }
-    finally { if (r.alive && r.life === life) { r.sending = false; setSending(false); } }
+  const keepPreview = (file: Blob, duration: number) => {
+    const r = owner.current;
+    if (r.url) URL.revokeObjectURL(r.url);
+    r.url = URL.createObjectURL(file);
+    setDraft({ file, url: r.url, duration });
+  };
+  /** Hand a previewed recording to the queue; the preview is released as soon as it is admitted. */
+  const send = (current: Draft) => {
+    const s = settings.current;
+    if (s.disabled || !s.capacity || !s.policy?.enabled || s.policy.remainingMessages === 0) return;
+    if (callbacks.current.onSend(current.file, current.duration)) discard();
+    else setError('No pudimos agregar el audio a los envíos pendientes. Revisá el estado e intentá de nuevo.');
   };
   const stop = (sendAfter = false) => {
-    const r = owner.current;
-    if (r.phase !== 'recording' || !r.recorder) return;
-    changePhase('checking'); stopIntent.current = sendAfter && !settings.current.disabled ? callbacks.current.onSend : null;
-    try { r.recorder.stop(); releaseTracks(); }
-    catch { cancel(); setError('No pudimos finalizar la grabación. Volvé a intentar.'); }
+    const r = owner.current, recorder = r.recorder;
+    if (r.phase !== 'recording' || !recorder) return;
+    // A direct send reserves its position now; preparation continues without holding the composer.
+    const handoff = sendAfter && !settings.current.disabled && settings.current.capacity ? callbacks.current.reserve() : null;
+    // Transfer ownership before stopping: the recorder may deliver its final data synchronously.
+    if (handoff) { detached.current.set(recorder, handoff); r.recorder = null; r.generation++; }
+    else changePhase('checking');
+    try { recorder.stop(); releaseTracks(); }
+    catch {
+      if (handoff) { detached.current.delete(recorder); handoff.abandon(); releaseTracks(); changePhase('idle'); }
+      else cancel();
+      setError('No pudimos finalizar la grabación. Volvé a intentar.'); return;
+    }
+    if (handoff) changePhase('idle');
   };
   const start = async () => {
     const mime = recordingMime(), r = owner.current;
-    if (!mime || !policy?.enabled || policy.remainingMessages === 0 || writeDisabled || payloadLocked || r.phase !== 'idle' || r.url || r.sending || incompatible) return;
-    const generation = ++r.generation; changePhase('permission'); setError(''); stopIntent.current = null;
+    if (!mime || !policy?.enabled || policy.remainingMessages === 0 || writeDisabled || !capacity || r.phase !== 'idle' || r.url || incompatible) return;
+    const generation = ++r.generation; changePhase('permission'); setError('');
     stopAudioWithin(document);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -105,37 +129,48 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
       r.stream = stream;
       const recorder = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 64000 }); r.recorder = recorder;
       const owns = () => r.alive && generation === r.generation && r.recorder === recorder;
+      const handoff = () => detached.current.get(recorder);
       const chunks: Blob[] = []; let size = 0; const started = performance.now();
-      recorder.ondataavailable = event => {
-        if (!owns()) return;
-        size += event.data.size; chunks.push(event.data);
-        if (size > (settings.current.policy?.maxFileSizeBytes ?? 0)) { cancel(); setError('La grabación superó el tamaño permitido.'); }
+      const release = (reason: string) => {
+        const reserved = handoff();
+        if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(reason); }
+        else if (owns()) { cancel(); setError(reason); }
       };
-      recorder.onerror = () => { if (owns()) { cancel(); setError('No pudimos grabar. Revisá el micrófono y volvé a intentar.'); } };
+      recorder.ondataavailable = event => {
+        if (!owns() && !handoff()) return;
+        size += event.data.size; chunks.push(event.data);
+        if (size > (settings.current.policy?.maxFileSizeBytes ?? 0)) release('La grabación superó el tamaño permitido.');
+      };
+      recorder.onerror = () => release('No pudimos grabar. Revisá el micrófono y volvé a intentar.');
       recorder.onstop = async () => {
-        if (!owns()) return;
-        changePhase('checking'); releaseTracks();
+        const reserved = handoff();
+        if (!owns() && !reserved) return;
+        if (!reserved) { changePhase('checking'); releaseTracks(); }
         try {
           const native = new Blob(chunks, { type: recorder.mimeType });
           const bytes = await native.arrayBuffer(), current = settings.current.policy;
-          if (!owns() || !current?.enabled || current.remainingMessages === 0) return;
+          if (reserved ? handoff() !== reserved : !owns()) return;
+          if (!current?.enabled || current.remainingMessages === 0) { reserved?.abandon(); return; }
           const prepared = prepareRecording(bytes, current.maxDurationMillis, current.maxFileSizeBytes);
           const duration = prepared.duration;
-          if (!owns()) return;
           // Normalize MIME only after binary admission; never transcode.
           const file = new Blob([prepared.bytes], { type: 'audio/mp4' });
-          r.url = URL.createObjectURL(file);
-
-          const sendAfter = stopIntent.current;
-          setDraft({
-            file,
-            url: r.url,
-            duration,
-            directSend: !!sendAfter,
-          });
-          if (sendAfter) void send(file,sendAfter);
-        } catch { if (owns()) { setIncompatible(true); setError('Este navegador no produjo MP4/AAC compatible con Reals. Podés usar texto o Android.'); } }
-        finally { if (owns()) { r.recorder = null; changePhase('idle'); } }
+          if (reserved) {
+            detached.current.delete(recorder);
+            // The session refuses a stale reservation (sign-out, terminal chat, discarded intent).
+            if (!reserved.fulfil(file, duration) && r.alive && r.phase === 'idle' && !r.url) {
+              keepPreview(file, duration);
+              setError('No pudimos enviar el audio. Revisalo y volvé a enviarlo.');
+            }
+            return;
+          }
+          if (!owns()) return;
+          keepPreview(file, duration);
+        } catch {
+          if (reserved) { detached.current.delete(recorder); reserved.abandon(); }
+          if (reserved ? r.alive : owns()) { setIncompatible(true); setError('Este navegador no produjo MP4/AAC compatible con Reals. Podés usar texto o Android.'); }
+        }
+        finally { if (!reserved && owns()) { r.recorder = null; changePhase('idle'); } }
       };
       // Keep one recording segment. Chrome's timesliced fragments can contain
       // decode-time gaps at each cut; do not rewrite that timing or transcode.
@@ -148,12 +183,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
       }, 100);
     } catch { if (r.alive && generation === r.generation) { cancel(); setError('No pudimos acceder al micrófono. Permití su uso en el navegador y volvé a intentar.'); } }
   };
-  const preparingDirect = phase === 'checking' && !!stopIntent.current;
-  const submittingDirect = draft?.directSend && (sending || deliveryPending) && confirmedFile !== draft.file;
   const compatible = !!recordingMime() && !!navigator.mediaDevices?.getUserMedia;
-  const locked = payloadLocked || sending;
+  const locked = !capacity;
   const reasons: Record<string, string> = { GUIDANCE_REQUIRED: 'Avancen en las preguntas guiadas para habilitar audios.', LIMIT_REACHED: 'Alcanzaste el límite de audios.', GUIDANCE_NOT_AVAILABLE: 'Los audios se habilitarán al avanzar en las preguntas.', WAITING_FOR_BOTH: 'El audio se habilita cuando ambas personas hayan ingresado.', WAITING_DELAY: 'El audio todavía no está disponible.', CHAT_NOT_WRITABLE: 'Este chat no admite nuevos audios.' };
-  const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':!compatible || incompatible?'Este navegador no puede grabar MP4/AAC compatible. Podés usar texto o Android.':disabled || locked?'El chat no permite grabar en este momento.':'Grabar un mensaje de audio.';
+  const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':!compatible || incompatible?'Este navegador no puede grabar MP4/AAC compatible. Podés usar texto o Android.':locked?'Esperá a que se envíen los mensajes pendientes para grabar otro audio.':disabled?'El chat no permite grabar en este momento.':'Grabar un mensaje de audio.';
   const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button type="button" className="chat-icon-button" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || !compatible || incompatible?explanation:'Grabar audio'} disabled={!compatible || !policy.enabled || writeDisabled || incompatible || locked || phase==='permission' || policy.remainingMessages === 0} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
   return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" onKeyDown={event=>{if(event.key==='Escape' && phase==='permission'){event.preventDefault();cancel();}}}>
     {error && <p role="alert">{error}</p>}
@@ -179,12 +212,9 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
       </div>
     }
     {phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled} onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
-      : preparingDirect || submittingDirect
-        ? <div className="chat-composer-row chat-direct-status" role="status">{preparingDirect ? 'Preparando audio…' : 'Enviando audio…'}</div>
       : phase === 'checking' ? <div className="chat-composer-row"><p role="status">Comprobando formato…</p><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close"/></button></div>
-        : draft && !(draft.directSend &&
-          (sending || confirmedFile === draft.file))
-          ? <div className="chat-audio-draft"><span>Audio listo para enviar</span><div className="chat-composer-row"><MessageAudio key={draft.url} label="Vista previa del audio" source={draft.url} durationMillis={draft.duration} loadError="No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar."/><button type="button" className="chat-icon-button" aria-label="Eliminar grabación" disabled={payloadLocked || sending} onClick={discard}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => void send(draft.file)}><ChatIcon name="send" /></button></div>
+        : draft
+          ? <div className="chat-audio-draft"><span>Audio listo para enviar</span><div className="chat-composer-row"><MessageAudio key={draft.url} label="Vista previa del audio" source={draft.url} durationMillis={draft.duration} loadError="No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar."/><button type="button" className="chat-icon-button" aria-label="Eliminar grabación" onClick={discard}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => send(draft)}><ChatIcon name="send" /></button></div>
       </div> : children ? children(microphone) : microphone}
     {phase==='permission' && showPermissionNotice && <div className="chat-permission-notice"><span role="status">Esperando permiso de micrófono…</span><button type="button" className="chat-text-action" onClick={cancel}>Cancelar solicitud</button></div>}
     <span id={explanationId} className="chat-visually-hidden">

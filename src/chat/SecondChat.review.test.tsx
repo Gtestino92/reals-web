@@ -19,7 +19,7 @@ it.each(['block','safety'] as const)('returns Home after acknowledged %s without
  const h=secondHarness(),session=new SecondChatSession(h.controller,'connection','m','me');await session.refresh();const base=h.request.getMockImplementation()!;let acknowledged=false;
  h.request.mockImplementation(async(...args)=>{if(args[2]==='POST'){acknowledged=true;return kind==='block'?{id:'b',source:'MANUAL',createdAt:h.status.serverTime}:secondSafetyResponse(h.status);}if(acknowledged)throw new ApiError('backend',403);return base(...args);});
  await session.action(kind,kind==='safety'?{reason:'HARASSMENT',details:'Reporte de prueba',blockUser:false}:undefined);
- expect(session.getSnapshot()).toMatchObject({busy:false,blocked:true,messages:[],outgoing:null});expect(session.getSnapshot().returnHome).toBeTruthy();expect(h.request.mock.calls.filter(c=>c[0].endsWith('/status'))).toHaveLength(1);
+ expect(session.getSnapshot()).toMatchObject({busy:false,blocked:true,messages:[],deliveries:[]});expect(session.getSnapshot().returnHome).toBeTruthy();expect(h.request.mock.calls.filter(c=>c[0].endsWith('/status'))).toHaveLength(1);
 });
 it('reconciles an uncertain block and returns safely when access was withdrawn, without claiming confirmation',async()=>{
  const h=secondHarness(),session=new SecondChatSession(h.controller,'connection','m','me');await session.refresh();const base=h.request.getMockImplementation()!;let attempted=false;
@@ -27,8 +27,8 @@ it('reconciles an uncertain block and returns safely when access was withdrawn, 
 });
 it.each(['failed','uncertain'] as const)('allows explicit safety after %s send without retrying or replacing its UUID',async phase=>{
  const h=secondHarness(),session=new SecondChatSession(h.controller,'connection','m','me');await session.refresh();const base=h.request.getMockImplementation()!;
- h.request.mockImplementation(async(...args)=>{if(args[2]==='POST'&&args[0].endsWith('/messages'))throw new ApiError(phase==='uncertain'?'network':'backend',phase==='uncertain'?0:400);if(args[0].endsWith('/safety-cancellations'))return secondSafetyResponse(h.status);return base(...args);});await session.send('Borrador privado',null);const outgoing=session.getSnapshot().outgoing;expect(outgoing?.phase).toBe(phase);
- const preparation=session.prepareSafety();expect(session.getSnapshot().busy).toBe(true);await session.action('block');expect(await preparation).toBe(true);expect(session.getSnapshot().outgoing?.clientMessageId).toBe(outgoing?.clientMessageId);
+ h.request.mockImplementation(async(...args)=>{if(args[2]==='POST'&&args[0].endsWith('/messages'))throw new ApiError(phase==='uncertain'?'network':'backend',phase==='uncertain'?0:400);if(args[0].endsWith('/safety-cancellations'))return secondSafetyResponse(h.status);return base(...args);});await session.send('Borrador privado',null);const outgoing=session.getSnapshot().deliveries[0];expect(outgoing?.phase).toBe(phase);
+ const preparation=session.prepareSafety();expect(session.getSnapshot().busy).toBe(true);await session.action('block');expect(await preparation).toBe(true);expect(session.getSnapshot().deliveries[0]?.clientMessageId).toBe(outgoing?.clientMessageId);
  await session.action('safety',{reason:'HARASSMENT',details:'Necesito asistencia',blockUser:false});expect(h.request.mock.calls.filter(c=>c[0].endsWith('/messages')&&c[2]==='POST')).toHaveLength(1);expect(session.getSnapshot().returnHome).toBeTruthy();
 });
 it('returns once after local absolute expiry but leaves ordinarily retained conversations open',async()=>{
@@ -36,7 +36,7 @@ it('returns once after local absolute expiry but leaves ordinarily retained conv
 });
 it('scrubs private data and rejects ignored-abort responses after account replacement',async()=>{
  const h=secondHarness(),session=new SecondChatSession(h.controller,'connection','m','me');h.messages.push(messageFixture());await session.refresh();const base=h.request.getMockImplementation()!;let resolve:(()=>void)|undefined;
- h.request.mockImplementation(async(...args)=>{if(args[0].endsWith('/status'))await new Promise<void>(r=>{resolve=r;});return base(...args);});const old=session.refresh();await vi.waitFor(()=>expect(resolve).toBeDefined());h.controller.snapshot={...h.controller.snapshot,account:{id:'replacement',status:'ACTIVE'}};session.dispose();resolve?.();await old;expect(session.getSnapshot()).toMatchObject({messages:[],status:null,partnerId:'',partnerName:'',outgoing:null});
+ h.request.mockImplementation(async(...args)=>{if(args[0].endsWith('/status'))await new Promise<void>(r=>{resolve=r;});return base(...args);});const old=session.refresh();await vi.waitFor(()=>expect(resolve).toBeDefined());h.controller.snapshot={...h.controller.snapshot,account:{id:'replacement',status:'ACTIVE'}};session.dispose();resolve?.();await old;expect(session.getSnapshot()).toMatchObject({messages:[],status:null,partnerId:'',partnerName:'',deliveries:[]});
 });
 it('unmounts timeline and media when sign-out replaces the authenticated owner',async()=>{
  const h=secondHarness();h.messages.push(messageFixture());const view=render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);await screen.findByText('Hola, ¿cómo estás?');act(()=>{h.controller.snapshot={...h.controller.snapshot,phase:'signingOut',account:null};view.rerender(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);});expect(screen.queryByRole('region',{name:'Segundo chat'})).not.toBeInTheDocument();

@@ -19,12 +19,12 @@ it('serializes completion against concurrent sends and never replays resolution 
 it('confirms text via stable UUID and reconciles ambiguous committed sends before retry',async()=>{
   const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;
   h.request.mockImplementation(async(...args)=>{const result=await base(...args);if(args[2]==='POST'&&args[0].endsWith('/messages'))throw new ApiError('network');return result;});
-  await h.session.send('Hola',null);expect(h.session.getSnapshot().outgoing).toBeNull();await h.session.retry();expect(writes(h)).toHaveLength(1);expect(h.session.getSnapshot().confirmationVersion).toBe(1);
+  await h.session.send('Hola',null);expect(h.session.getSnapshot().deliveries).toEqual([]);await h.session.retry();expect(writes(h)).toHaveLength(1);expect(h.session.getSnapshot()).toMatchObject({confirmationVersion:1,textConfirmationVersion:1});
 });
 it('retains uncertain payload UUID on same-target retry',async()=>{
   const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;let fail=true;
   h.request.mockImplementation(async(...args)=>{if(fail&&args[2]==='POST'){fail=false;throw new ApiError('network');}return base(...args);});
-  await h.session.send('Hola',null);const id=h.session.getSnapshot().outgoing?.clientMessageId;expect(id).toBeTruthy();await h.session.retry();const bodies=writes(h).map(c=>c[3]);expect(bodies[0]).toEqual(bodies[1]);expect(h.session.getSnapshot().outgoing).toBeNull();
+  await h.session.send('Hola',null);const [uncertain]=h.session.getSnapshot().deliveries;expect(uncertain).toMatchObject({phase:'uncertain',retryable:true});await h.session.retry();const bodies=writes(h).map(c=>c[3]);expect(bodies[0]).toEqual(bodies[1]);expect((bodies[1] as {clientMessageId:string}).clientMessageId).toBe(uncertain?.clientMessageId);expect(h.session.getSnapshot().deliveries).toEqual([]);
 });
 it('rejects own replies and guidance; permits partner message replies',async()=>{const h=harness();h.messages.push(messageFixture('1','me'),messageFixture('2','them'));await h.session.refresh();await h.session.send('Hola',{type:'MESSAGE',targetId:'1'});await h.session.send('Hola',{type:'GUIDANCE_QUESTION',targetId:'q'});expect(writes(h)).toHaveLength(0);await h.session.send('Hola',{type:'MESSAGE',targetId:'2'});expect(writes(h)).toHaveLength(1);});
 it.each(['requester','responder'] as const)('completion decision restricts %s role and deadline',async role=>{
@@ -110,15 +110,17 @@ it.each(['confirmed', 'malformed', 'rejected', 'ambiguous', 'disposed'])('owns o
   });
   expect(h.session.react('missing')).toBeUndefined();
   const flight = h.session.react('1');
-  expect(h.session.getSnapshot().pendingReaction).toBe('1');
+  expect(h.session.getSnapshot().reactions).toEqual({'1':'pending'});
+  // A pending HEART never holds the composer or message delivery.
   expect(h.session.canSelectReply).toBe(true);
-  expect(h.session.send('En espera',null)).toBeUndefined();
+  expect(h.session.canSendText).toBe(true);
   expect(h.session.getSnapshot().messages[0]?.reactionType).toBeNull();
+  // The same target is coalesced while its request is pending.
   expect(h.session.react('1')).toBeUndefined();
   if (outcome === 'disposed') h.session.dispose();
   release(); await flight;
   expect(writes(h)).toHaveLength(1);
-  expect(h.session.getSnapshot().pendingReaction).toBeNull();
+  expect(h.session.getSnapshot().reactions).toEqual(outcome === 'confirmed' || outcome === 'disposed' ? {} : {'1':'error'});
   expect(h.session.getSnapshot().messages[0]?.reactionType ?? null).toBe(outcome === 'confirmed' ? 'HEART' : null);
 });
 
@@ -132,7 +134,8 @@ it.each(['inactivity','completion','absolute'])('observes the %s boundary before
     referenceMessageId:null,createdAt:h.status.scheduledAt,expiresAt:h.status.serverTime,
   };
   await h.session.send('Primero',null);
-  expect(h.session.getSnapshot().confirmed?.content).toBe('Primero');
+  expect(h.session.getSnapshot().messages.some(m => m.content === 'Primero')).toBe(true);
+  expect(h.session.getSnapshot().deliveries).toEqual([]);
   expect(h.session.canSendText).toBe(false);
   await h.session.send('Segundo',null);
   expect(writes(h)).toHaveLength(1);
@@ -157,37 +160,34 @@ it('clears a failed poll on silent recovery and supersedes a stalled poll on man
   expect(session.getSnapshot()).toMatchObject({recovering:false,blocked:false,error:''});
 });
 
-it('restores outstanding send feedback after a failed poll and manual recovery', async () => {
+it('keeps an uncertain audio intent unchanged across a failed poll and manual recovery', async () => {
   const {session,request} = harness();
   await session.refresh();
   const base = request.getMockImplementation()!;
   request.mockImplementation((...args) => args[2] === 'POST' ? Promise.reject(new ApiError('network')) : base(...args));
   const file = new Blob(['aac'],{type:'audio/mp4'});
   await session.send('',null,file);
-  const {outgoing,error} = session.getSnapshot();
-  expect(outgoing?.file).toBe(file);
-  expect(error).toBeTruthy();
+  const [uncertain] = session.getSnapshot().deliveries;
+  expect(uncertain).toMatchObject({phase:'uncertain',file,kind:'audio'});
   request.mockRejectedValueOnce(new ApiError('network'));
   await session.refresh(false,true);
   await session.recover();
-  expect(session.getSnapshot().outgoing).toBe(outgoing);
-  expect(session.getSnapshot().error).toBe(error);
+  expect(session.getSnapshot().deliveries).toEqual([uncertain]);
   expect(request.mock.calls.filter(call => call[2] === 'POST')).toHaveLength(1);
 });
-
-it('clears send feedback when silent history confirms the uncertain message', async () => {
+it('confirms an uncertain message by UUID when silent history contains it', async () => {
   const {session,request,messages} = harness();
   await session.refresh();
   request.mockRejectedValueOnce(new ApiError('network'));
   await session.send('Hola',null);
-  const outgoing = session.getSnapshot().outgoing;
-  if (!outgoing) throw new Error('Expected uncertain outgoing message');
-  expect(session.getSnapshot().error).toBeTruthy();
-  messages.push({...messageFixture('22','me'),content:'Hola',clientMessageId:outgoing.clientMessageId});
+  const [uncertain] = session.getSnapshot().deliveries;
+  if (!uncertain) throw new Error('Expected an uncertain intent');
+  expect(uncertain.phase).toBe('uncertain');
+  messages.push({...messageFixture('22','me'),content:'Hola',clientMessageId:uncertain.clientMessageId});
   await session.refresh(false,true);
-  expect(session.getSnapshot()).toMatchObject({error:'',outgoing:null,confirmationVersion:1});
+  expect(session.getSnapshot()).toMatchObject({error:'',deliveries:[],confirmationVersion:1});
+  expect(request.mock.calls.filter(call => call[2] === 'POST')).toHaveLength(1);
 });
-
 it('clears resolved action feedback on explicit recovery', async () => {
   const {session,request} = harness();
   await session.refresh();
@@ -218,7 +218,7 @@ it('rejects audio after offline, a late poll, and failed online reconciliation',
   await session.send('',null,file);
   expect(request.mock.calls.filter(call => call[2] === 'POST')).toHaveLength(0);
   await session.recover();
-  expect(session.getSnapshot()).toMatchObject({blocked:false,error:'',outgoing:null});
+  expect(session.getSnapshot()).toMatchObject({blocked:false,error:'',deliveries:[]});
 });
 it.each(['entry','re-entry','restoration','read-only'] as const)('measures the owned %s request sequence',async path=>{
  const h=entryHarness();
@@ -229,7 +229,7 @@ it.each(['entry','re-entry','restoration','read-only'] as const)('measures the o
  const status='/connections/connection/second-chat/status';
  expect(h.request.mock.calls.map(([url])=>url)).toEqual(['/matches/m',status,...(path==='entry'?['/connections/connection/second-chat/join']:[]),'/chats/c','/chats/c/messages?limit=500']);
 });
-it('keeps an unresolved text owned when terminal history cannot confirm its delivery',async()=>{
+it('reports an unresolved text as unconfirmed and releases it when terminal history cannot confirm its delivery',async()=>{
  const h=harness();
  await h.session.refresh();
  const base=h.request.getMockImplementation()!;
@@ -243,8 +243,9 @@ it('keeps an unresolved text owned when terminal history cannot confirm its deli
  await h.session.send('Hola',null);
  expect(h.session.rules.writable).toBe(false);
  expect(h.session.rules.readable).toBe(true);
- expect(h.session.getSnapshot()).toMatchObject({outgoing:{content:'Hola',phase:'uncertain'},error:''});
- expect(h.session.getSnapshot().notice).toContain('No pudimos confirmar la entrega');
+ // The chat can no longer accept it: the payload is released and the outcome stays visible.
+ expect(h.session.getSnapshot()).toMatchObject({deliveries:[],error:''});
+ expect(h.session.getSnapshot().notice).toBe('El segundo chat terminó. No pudimos confirmar la entrega del mensaje.');
  expect(writes(h)).toHaveLength(1);
 });
 it('returns once on foreground expiry after text acknowledgement while history is stalled',async()=>{
@@ -258,7 +259,7 @@ it('returns once on foreground expiry after text acknowledgement while history i
  });
  const sending=h.session.send('Hola',null);
  await vi.waitFor(()=>expect(release).toBeDefined());
- expect(h.session.getSnapshot().outgoing).toBeNull();
+ expect(h.session.getSnapshot().deliveries).toEqual([]);
  const stamped=Date.now();
  const clock=vi.spyOn(Date,'now').mockReturnValue(stamped+2*60*60*1000);
  try {

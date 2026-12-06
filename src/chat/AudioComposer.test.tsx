@@ -17,43 +17,64 @@ class Recorder {
   start(){this.state='recording';}
   stop(){this.state='inactive';this.ondataavailable?.({data:new Blob([Recorder.output])});this.onstop?.();}
 }
-let stop:ReturnType<typeof vi.fn>, get:ReturnType<typeof vi.fn>, send:ReturnType<typeof vi.fn<(file: Blob) => void>>;
-beforeEach(()=>{stop=vi.fn();send=vi.fn();get=vi.fn().mockResolvedValue({getTracks:()=>[{stop}]});Recorder.output='incompatible bytes';vi.stubGlobal('MediaRecorder',Recorder);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:get}});
+let stop:ReturnType<typeof vi.fn>, get:ReturnType<typeof vi.fn>, send:ReturnType<typeof vi.fn<(file: Blob, durationMillis: number) => boolean>>;
+let handoff:{fulfil:ReturnType<typeof vi.fn<(file: Blob, durationMillis: number) => boolean>>;abandon:ReturnType<typeof vi.fn<() => void>>}, reserve:ReturnType<typeof vi.fn<() => typeof handoff | null>>;
+beforeEach(()=>{stop=vi.fn();send=vi.fn(()=>true);handoff={fulfil:vi.fn(()=>true),abandon:vi.fn()};reserve=vi.fn(()=>handoff);get=vi.fn().mockResolvedValue({getTracks:()=>[{stop}]});Recorder.output='incompatible bytes';vi.stubGlobal('MediaRecorder',Recorder);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:get}});
   Object.defineProperty(Blob.prototype,'arrayBuffer',{configurable:true,value:function(this:Blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(this);});}});
   Object.defineProperty(URL,'createObjectURL',{configurable:true,value:vi.fn(()=> 'blob:synthetic-audio')});Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:vi.fn()});
   vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
 });
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();Reflect.deleteProperty(navigator,'mediaDevices');});
-const mount=()=>render(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} onDirtyChange={()=>{}}/>);
+const mount=()=>render(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);
 it('requests only microphone access after an explicit gesture',async()=>{mount();expect(get).not.toHaveBeenCalled();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');expect(get).toHaveBeenCalledWith({audio:true,video:false});});
 it('permission denial is actionable and never uploads',async()=>{get.mockRejectedValue(new DOMException('denied','NotAllowedError'));mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));expect(await screen.findByRole('alert')).toHaveTextContent('Permití su uso');expect(send).not.toHaveBeenCalled();});
 it('stops all microphone tracks on cancel',async()=>{mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Cancelar grabación'}));expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();expect(send).not.toHaveBeenCalled();});
 it('stops tracks on unmount and ignores late callbacks',async()=>{const view=mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');view.unmount();expect(stop).toHaveBeenCalled();expect(send).not.toHaveBeenCalled();});
 it('releases permission results arriving after unmount',async()=>{let resolve:((stream:unknown)=>void)|undefined;get.mockImplementation(()=>new Promise(r=>{resolve=r;}));const view=mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));view.unmount();await act(async()=>resolve?.({getTracks:()=>[{stop}]}));expect(stop).toHaveBeenCalled();});
 it('does not claim that isTypeSupported proves actual byte compatibility',async()=>{mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('no produjo MP4/AAC compatible'));expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();expect(send).not.toHaveBeenCalled();});
-it('honors server guidance gate before asking for permissions',()=>{render(<AudioComposer policy={{...chatFixture().audioPolicy,enabled:false,unavailableReason:'GUIDANCE_REQUIRED'}} disabled={false} onSend={send} onDirtyChange={()=>{}}/>);expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();expect(screen.getByRole('button',{name:'Grabar audio'})).toHaveAccessibleDescription(/Avancen en las preguntas/);expect(get).not.toHaveBeenCalled();});
+it('honors server guidance gate before asking for permissions',()=>{render(<AudioComposer policy={{...chatFixture().audioPolicy,enabled:false,unavailableReason:'GUIDANCE_REQUIRED'}} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();expect(screen.getByRole('button',{name:'Grabar audio'})).toHaveAccessibleDescription(/Avancen en las preguntas/);expect(get).not.toHaveBeenCalled();});
 it('admits the structural fixture and exposes a preview only after byte inspection',async()=>{
   Recorder.output=admittedAudioFixture();expect(inspectAudio(Recorder.output,60000,2097152)).toBe(1000);
   mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));
   expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'Eliminar grabación'}));expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-audio');expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
 });
-it('validates and sends once directly from recording and retains draft until exact confirmation',async()=>{
-  Recorder.output=admittedAudioFixture();const view=mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');
-  fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));await waitFor(()=>expect(send).toHaveBeenCalledTimes(1));
-  const file=send.mock.calls[0]![0];expect(file.type).toBe('audio/mp4');expect(screen.getByLabelText('Vista previa del audio')).toBeVisible();
-  view.rerender(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} onDirtyChange={()=>{}} confirmedFile={new Blob()}/>);expect(screen.getByLabelText('Vista previa del audio')).toBeVisible();
-  view.rerender(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} onDirtyChange={()=>{}} confirmedFile={file}/>);await waitFor(()=>expect(screen.queryByLabelText('Vista previa del audio')).toBeNull());
+it('reserves a direct send at stop, releases the composer and hands the validated bytes to the reservation',async()=>{
+  Recorder.output=admittedAudioFixture();const dirty=vi.fn();
+  render(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={dirty}>{mic=><div><input aria-label="Texto"/>{mic}</div>}</AudioComposer>);
+  fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');
+  fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));
+  // The queue position is reserved synchronously; the text box is available while bytes are prepared.
+  expect(reserve).toHaveBeenCalledTimes(1);expect(screen.queryByRole('timer')).toBeNull();expect(screen.getByRole('textbox',{name:'Texto'})).toBeEnabled();
+  await waitFor(()=>expect(handoff.fulfil).toHaveBeenCalledTimes(1));
+  const [file,duration]=handoff.fulfil.mock.calls[0]!;expect(file.type).toBe('audio/mp4');expect(duration).toBe(1000);
+  expect(send).not.toHaveBeenCalled();expect(handoff.abandon).not.toHaveBeenCalled();
+  expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();expect(URL.createObjectURL).not.toHaveBeenCalled();
+  expect(dirty).toHaveBeenLastCalledWith(false);
 });
-it('keeps a failed audio draft and locks deletion while delivery is uncertain',async()=>{
-  Recorder.output=admittedAudioFixture();send.mockImplementation(()=>{throw new Error('Synthetic failure');});const view=mount();
+it('abandons a direct-send reservation when the recorded bytes are incompatible',async()=>{
+  mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');
+  fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));
+  await waitFor(()=>expect(handoff.abandon).toHaveBeenCalledTimes(1));
+  expect(handoff.fulfil).not.toHaveBeenCalled();expect(screen.getByRole('alert')).toHaveTextContent('no produjo MP4/AAC compatible');
+});it('keeps the preview and explains when the queue refuses a previewed audio',async()=>{
+  Recorder.output=admittedAudioFixture();send.mockReturnValue(false);mount();
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));await screen.findByLabelText('Vista previa del audio');
-  fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos enviar');expect(screen.getByLabelText('Vista previa del audio')).toBeVisible();
-  view.rerender(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} onDirtyChange={()=>{}} payloadLocked/>);
-  expect(screen.getByRole('button',{name:'Eliminar grabación'})).toBeDisabled();expect(screen.getByRole('button',{name:'Enviar audio'})).toBeDisabled();
+  fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos agregar el audio');
+  expect(screen.getByLabelText('Vista previa del audio')).toBeVisible();expect(screen.getByRole('button',{name:'Eliminar grabación'})).toBeEnabled();
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
 });
-it('cancels recording and stops tracks on background transition',async()=>{
+it('applies local backpressure without discarding a preview or a recording',async()=>{
+  Recorder.output=admittedAudioFixture();const props={policy:chatFixture().audioPolicy,disabled:false,onSend:send,reserve,onDirtyChange:()=>{}};
+  const view=render(<AudioComposer {...props} capacity={false}/>);
+  const mic=screen.getByRole('button',{name:'Grabar audio'});expect(mic).toBeDisabled();expect(mic).toHaveAccessibleDescription('Esperá a que se envíen los mensajes pendientes para grabar otro audio.');
+  view.rerender(<AudioComposer {...props}/>);fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');
+  view.rerender(<AudioComposer {...props} capacity={false}/>);expect(screen.getByRole('timer')).toBeVisible();
+  // Without capacity a direct send keeps the recording as a preview instead of reserving.
+  fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();
+  expect(reserve).not.toHaveBeenCalled();expect(screen.getByRole('button',{name:'Enviar audio'})).toBeDisabled();
+  view.rerender(<AudioComposer {...props}/>);fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));expect(send).toHaveBeenCalledTimes(1);
+});it('cancels recording and stops tracks on background transition',async()=>{
   mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');
   const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden');fireEvent(document,new Event('visibilitychange'));
   expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();expect(send).not.toHaveBeenCalled();visibility.mockRestore();
@@ -68,44 +89,41 @@ it('cancels a pending permission request and releases the late stream without re
   expect(screen.queryByRole('button',{name:'Cancelar grabación'})).toBeNull();fireEvent.click(screen.getByRole('button',{name:'Cancelar solicitud'}));await act(async()=>resolve?.({getTracks:()=>[{stop}]}));
   expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();expect(send).not.toHaveBeenCalled();
 });
-it('keeps the preview stable without upload animation and rejects rapid repeated sends',async()=>{
-  Recorder.output=admittedAudioFixture();let finish:(()=>void)|undefined;send.mockImplementation(()=>new Promise<void>(r=>{finish=r;}));
+it('releases the preview once the queue admits it, without upload animation or a second send',async()=>{
+  Recorder.output=admittedAudioFixture();
   mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));await screen.findByLabelText('Vista previa del audio');
   const button=screen.getByRole('button',{name:'Enviar audio'});fireEvent.click(button);fireEvent.click(button);
-  expect(send).toHaveBeenCalledTimes(1);expect(button).toBeDisabled();expect(screen.queryByRole('progressbar')).toBeNull();
-  expect(screen.getByRole('button',{name:'Eliminar grabación'})).toBeDisabled();
-  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-  await act(async()=>finish?.());expect(screen.getByLabelText('Vista previa del audio')).toBeVisible();
-});
-it('disables recording when the server quota is exhausted',()=>{
-  render(<AudioComposer policy={{...chatFixture().audioPolicy,remainingMessages:0}} disabled={false} onSend={send} onDirtyChange={()=>{}}/>);
+  expect(send).toHaveBeenCalledTimes(1);expect(send.mock.calls[0]?.[1]).toBe(1000);expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-audio');
+  expect(screen.getByRole('button',{name:'Grabar audio'})).toBeEnabled();
+});it('disables recording when the server quota is exhausted',()=>{
+  render(<AudioComposer policy={{...chatFixture().audioPolicy,remainingMessages:0}} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);
   expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();expect(get).not.toHaveBeenCalled();
 });
 it('does not duplicate permission or recording under StrictMode and cancels cleanly',async()=>{
-  const view=render(<StrictMode><AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} onDirtyChange={()=>{}}/></StrictMode>);
+  const view=render(<StrictMode><AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/></StrictMode>);
   const mic=screen.getByRole('button',{name:'Grabar audio'});expect(mic.querySelector('svg')).not.toBeNull();expect(mic.textContent).toBe('');
   fireEvent.click(mic);await screen.findByRole('timer');expect(get).toHaveBeenCalledTimes(1);view.unmount();expect(stop).toHaveBeenCalledTimes(1);
 });
 it('uses the inspected Android send disposition at the recording limit after validating bytes',async()=>{
   vi.useFakeTimers();Recorder.output=admittedAudioFixture();
-  render(<AudioComposer policy={{...chatFixture().audioPolicy,maxDurationMillis:2000}} disabled={false} onSend={send} onDirtyChange={()=>{}}/>);
+  render(<AudioComposer policy={{...chatFixture().audioPolicy,maxDurationMillis:2000}} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);
   await act(async()=>{fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));});
   expect(screen.getByRole('timer')).toHaveTextContent('/ 2 s');
   await act(async()=>{await vi.advanceTimersByTimeAsync(1600);});vi.useRealTimers();
-  await waitFor(()=>expect(send).toHaveBeenCalledTimes(1));expect(stop).toHaveBeenCalled();
+  await waitFor(()=>expect(handoff.fulfil).toHaveBeenCalledTimes(1));expect(reserve).toHaveBeenCalledTimes(1);expect(stop).toHaveBeenCalled();
 });
 it('cancels active recording when a refreshed authoritative quota removes eligibility',async()=>{
   const view=mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');const old=Recorder.last;
-  view.rerender(<AudioComposer policy={{...chatFixture().audioPolicy,remainingMessages:0}} disabled={false} onSend={send} onDirtyChange={()=>{}}/>);
+  view.rerender(<AudioComposer policy={{...chatFixture().audioPolicy,remainingMessages:0}} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);
   expect(screen.queryByRole('timer')).toBeNull();expect(stop).toHaveBeenCalled();await act(async()=>old.onstop?.());expect(send).not.toHaveBeenCalled();
 });
-it('retains the send intent callback while stop/byte validation is asynchronous',async()=>{
-  Recorder.output=admittedAudioFixture();const other=vi.fn();const view=mount();
+it('keeps a direct send owned by its reservation while stop/byte validation is asynchronous',async()=>{
+  Recorder.output=admittedAudioFixture();const other=vi.fn(()=>true),otherReserve=vi.fn(()=>null);const view=mount();
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));
-  view.rerender(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={other} onDirtyChange={()=>{}}/>);
-  await waitFor(()=>expect(send).toHaveBeenCalledTimes(1));expect(other).not.toHaveBeenCalled();
-});
-it('reports preview playback errors without discarding the validated audio',async()=>{
+  view.rerender(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={other} reserve={otherReserve} onDirtyChange={()=>{}}/>);
+  await waitFor(()=>expect(handoff.fulfil).toHaveBeenCalledTimes(1));expect(other).not.toHaveBeenCalled();expect(otherReserve).not.toHaveBeenCalled();
+});it('reports preview playback errors without discarding the validated audio',async()=>{
   Recorder.output=admittedAudioFixture();mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));
   vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue();vi.spyOn(HTMLMediaElement.prototype,'load').mockImplementation(()=>{});
   const preview=await screen.findByRole('group',{name:'Vista previa del audio'});fireEvent.click(within(preview).getByRole('button',{name:'Reproducir audio'}));
@@ -115,7 +133,7 @@ it('reports preview playback errors without discarding the validated audio',asyn
 });
 it('keeps text messaging available during permission and lets Escape abandon it',async()=>{
   get.mockImplementation(()=>new Promise(()=>{}));const dirty=vi.fn();
-  render(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} onDirtyChange={dirty}>{mic=><div><input aria-label="Texto"/>{mic}</div>}</AudioComposer>);
+  render(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={dirty}>{mic=><div><input aria-label="Texto"/>{mic}</div>}</AudioComposer>);
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));fireEvent.change(screen.getByRole('textbox'),{target:{value:'Texto pendiente'}});
   expect(screen.getByRole('textbox')).toHaveValue('Texto pendiente');expect(dirty).not.toHaveBeenCalledWith(true);expect(screen.queryByRole('button',{name:'Cancelar grabación'})).toBeNull();
   fireEvent.keyDown(screen.getByRole('textbox'),{key:'Escape'});expect(screen.queryByRole('status')).toBeNull();expect(screen.getByRole('textbox')).toHaveValue('Texto pendiente');
@@ -128,16 +146,16 @@ it('times out an unresolved permission request and releases a late grant without
 });
 it('dismisses quota copy without changing eligibility and does not show it again on polling',()=>{
   const policy={...chatFixture().audioPolicy,enabled:false,remainingMessages:0,unavailableReason:'LIMIT_REACHED'};
-  const view=render(<AudioComposer policy={policy} disabled={false} onSend={send} onDirtyChange={()=>{}}/>);
+  const view=render(<AudioComposer policy={policy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);
   expect(screen.getByRole('button',{name:'Grabar audio'})).toHaveAccessibleDescription('Alcanzaste el límite de audios.');
   fireEvent.click(screen.getByRole('button',{name:'Ocultar aviso de audio'}));
-  view.rerender(<AudioComposer policy={{...policy}} disabled={false} onSend={send} onDirtyChange={()=>{}}/>);
+  view.rerender(<AudioComposer policy={{...policy}} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);
   expect(screen.queryByRole('button',{name:'Ocultar aviso de audio'})).toBeNull();expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));expect(get).not.toHaveBeenCalled();
 });
 it('hides quota information only after a subsequent text confirmation and preserves other policy copy',()=>{
   const policy={...chatFixture().audioPolicy,enabled:false,remainingMessages:0,unavailableReason:'LIMIT_REACHED'};
-  const props={disabled:false,onSend:send,onDirtyChange:()=>{}};
+  const props={disabled:false,onSend:send, reserve,onDirtyChange:()=>{}};
   const view=render(<AudioComposer {...props} policy={policy} textConfirmationVersion={2}/>);
   expect(screen.getByRole('button',{name:'Ocultar aviso de audio'})).toBeVisible();
   view.rerender(<AudioComposer {...props} policy={{...policy}} textConfirmationVersion={2}/>);expect(screen.getByRole('button',{name:'Ocultar aviso de audio'})).toBeVisible();
@@ -147,49 +165,22 @@ it('hides quota information only after a subsequent text confirmation and preser
   expect(screen.getByRole('button',{name:'Ocultar aviso de audio'})).toBeVisible();expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();
 });
 
-it('hides direct-send preview while retaining the audio for recovery', async () => {
+it('restores a preview when the session refuses late bytes for its reservation', async () => {
   Recorder.output = admittedAudioFixture();
-
-  let finish!: () => void;
-
-  send.mockImplementation(() =>
-    new Promise<void>(resolve => {
-      finish = resolve;
-    })
-  );
-
+  handoff.fulfil.mockReturnValue(false);
   mount();
-
-  fireEvent.click(screen.getByRole('button', {
-    name: 'Grabar audio',
-  }));
-
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
   await screen.findByRole('timer');
-
-  fireEvent.click(screen.getByRole('button', {
-    name: 'Enviar audio',
-  }));
-
-  await waitFor(() =>
-    expect(send).toHaveBeenCalledTimes(1)
-  );
-
-  expect(screen.queryByLabelText('Vista previa del audio'))
-    .toBeNull();
-
-  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
-  expect(screen.getByRole('status')).toHaveTextContent('Enviando audio…');
-
-  await act(async () => finish());
-
-  // Without authoritative confirmation, keep recovery available.
-  expect(screen.getByLabelText('Vista previa del audio'))
-    .toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  await waitFor(() => expect(handoff.fulfil).toHaveBeenCalledTimes(1));
+  // Nothing was admitted: the recording is offered back instead of being silently lost.
+  expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('No pudimos enviar el audio');
+  expect(send).not.toHaveBeenCalled();
 });
-
 it('keeps recording through connection loss and submits the preview only on explicit send after recovery', async () => {
   Recorder.output = admittedAudioFixture();
-  const props = {policy:chatFixture().audioPolicy, disabled:false, onSend:send, onDirtyChange:()=>{}};
+  const props = {policy:chatFixture().audioPolicy, disabled:false, onSend:send, reserve, onDirtyChange:()=>{}};
   const view = render(<AudioComposer {...props}/>);
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));
   await screen.findByRole('timer');
@@ -209,7 +200,7 @@ it('keeps recording through connection loss and submits the preview only on expl
 it('keeps the limit-stop result as a draft while offline', async () => {
   vi.useFakeTimers();
   Recorder.output = admittedAudioFixture();
-  const props = {policy:{...chatFixture().audioPolicy,maxDurationMillis:2000}, disabled:false, onSend:send, onDirtyChange:()=>{}};
+  const props = {policy:{...chatFixture().audioPolicy,maxDurationMillis:2000}, disabled:false, onSend:send, reserve, onDirtyChange:()=>{}};
   const view = render(<AudioComposer {...props}/>);
   await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Grabar audio'})));
   view.rerender(<AudioComposer {...props} writeUnverified/>);
@@ -220,25 +211,26 @@ it('keeps the limit-stop result as a draft while offline', async () => {
   expect(send).not.toHaveBeenCalled();
 });
 
-it('retires direct-send intent when the connection drops during byte preparation', async () => {
+it('leaves a reserved direct send to the session when the connection drops during byte preparation', async () => {
   const bytes = admittedAudioFixture();
   let finish!: () => void;
   vi.spyOn(Blob.prototype,'arrayBuffer').mockImplementation(() => new Promise(resolve => {
     finish = () => resolve(bytes);
   }));
-  const props = {policy:chatFixture().audioPolicy, disabled:false, onSend:send, onDirtyChange:()=>{}};
+  const props = {policy:chatFixture().audioPolicy, disabled:false, onSend:send, reserve, onDirtyChange:()=>{}};
   const view = render(<AudioComposer {...props}/>);
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));
   await screen.findByRole('timer');
   fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));
-  expect(screen.getByRole('status')).toHaveTextContent('Preparando audio');
+  expect(reserve).toHaveBeenCalledTimes(1);
+  // The session's offline hold, not the composer, decides whether the reserved intent may be uploaded.
   view.rerender(<AudioComposer {...props} writeUnverified/>);
   view.rerender(<AudioComposer {...props}/>);
   await act(async () => finish());
-  expect(screen.getByLabelText('Vista previa del audio')).toBeVisible();
+  expect(handoff.fulfil).toHaveBeenCalledTimes(1);
+  expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
   expect(send).not.toHaveBeenCalled();
-});
-it('labels the draft preview with the same encoded-duration policy as the sent message player and reply quote',async()=>{
+});it('labels the draft preview with the same encoded-duration policy as the sent message player and reply quote',async()=>{
   Recorder.output=admittedAudioFixture();mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));
   const preview=await screen.findByRole('group',{name:'Vista previa del audio'});
   // One accessible player: no native <audio controls> label that could contradict the clock.

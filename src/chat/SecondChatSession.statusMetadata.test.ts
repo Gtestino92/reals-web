@@ -277,20 +277,21 @@ it('keeps the optimized post-text-send reconciliation without a metadata read', 
   expect(h.count(isMetadataRead)).toBe(0);
   expect(h.paths()[0]).toBe('/chats/c/messages');
   expect(h.count(path => path === statusPath)).toBe(1);
-  expect(h.session.getSnapshot()).toMatchObject({ outgoing: null, confirmationVersion: 1 });
+  expect(h.session.getSnapshot()).toMatchObject({ deliveries: [], confirmationVersion: 1, textConfirmationVersion: 1 });
 });
 
-it('reconciles audio sends and reactions through Status and Messages only', async () => {
+it('reconciles audio sends through Status and Messages only; a reaction needs no reconciliation read', async () => {
   const h = consolidatedHarness();
   h.messages.push(messageFixture('1', 'them'));
   await h.session.refresh();
   h.request.mockClear();
   await h.session.send('', null, new Blob(['aac'], { type: 'audio/mp4' }));
   expect(h.paths()).toEqual(['/chats/c/audio-messages', statusPath, firstPage]);
-  expect(h.session.getSnapshot()).toMatchObject({ outgoing: null, confirmationVersion: 1 });
+  expect(h.session.getSnapshot()).toMatchObject({ deliveries: [], confirmationVersion: 1, textConfirmationVersion: 0 });
   h.request.mockClear();
   await h.session.react('1');
-  expect(h.paths()).toEqual(['/chats/c/messages/1/reaction', statusPath, firstPage]);
+  // HEART is metadata, not conversational activity: its canonical response is installed and polling covers lifecycle.
+  expect(h.paths()).toEqual(['/chats/c/messages/1/reaction']);
   expect(h.writes()).toHaveLength(1);
 });
 
@@ -325,7 +326,7 @@ async function afterTextSend(metadata: Metadata) {
   return h;
 }
 const sentConfirmed = (h: ReturnType<typeof consolidatedHarness>) =>
-  expect(h.session.getSnapshot()).toMatchObject({ outgoing: null, confirmed: { content: 'Hola' }, confirmationVersion: 1 });
+  expect(h.session.getSnapshot()).toMatchObject({ deliveries: [], confirmationVersion: 1, textConfirmationVersion: 1 });
 
 it('post-text-send fast path keeps Status and Messages with valid consolidated metadata', async () => {
   const h = await afterTextSend(status => metadataFor(status));

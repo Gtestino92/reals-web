@@ -6,6 +6,7 @@ import type { HomeNavigation } from '../home/useHomeNavigation';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, useCallback, type ComponentProps } from 'react';
 import type { SessionController } from '../auth/session';
 import { SecondChatSession, type SecondChatEntryIntent, type SecondChatTerminal } from './SecondChatSession';
+import { unresolvedNotice, type Delivery } from './deliveryQueue';
 import { PartnerProfile } from '../scheduling/PartnerProfile';
 import { stopAudioWithin } from './MessageAudio';
 import { secondPresentation } from './secondContracts';
@@ -45,7 +46,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   const [session] = useState(() => restoredSession ?? new SecondChatSession(controller,connectionId,matchId,controller.snapshot.account?.id ?? '',partnerName));
   const state = useSyncExternalStore(session.subscribe,session.getSnapshot);
   const [,tick] = useState(0), [draft,setDraft] = useState(''), [reply,setReply] = useState<NonNullable<Message['replyTo']> | null>(null);
-  const [audioDirty,setAudioDirty] = useState(false), [audioEpoch,setAudioEpoch] = useState(0), [dialog,setDialog] = useState<'completion' | 'inactivity' | 'safety' | 'block' | null>(null);
+  const [audioDirty,setAudioDirty] = useState(false), [audioEpoch] = useState(0), [dialog,setDialog] = useState<'completion' | 'inactivity' | 'safety' | 'block' | null>(null);
   const [unseen,setUnseen] = useState(false), [coachmark,setCoachmark] = useState<string | null>(null);
   const coach = useRef<{ previous: boolean | null; shown: boolean }>({ previous: null, shown: false });
   const root = useRef<HTMLElement>(null), observedHeight = useRef(0), timeline = useRef<HTMLOListElement>(null), atBottom = useRef(true), input = useRef<HTMLTextAreaElement>(null), heading = useRef<HTMLHeadingElement>(null);
@@ -112,18 +113,21 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     profileMenuTrigger.current?.focus({ preventScroll: true });
   },[showProfile]);
   usePresentedActivity(root, p.active && historyVisible && !showProfile ? activityId('SECOND_CHAT_AVAILABLE', connectionId, s?.scheduledAt) : null);
-  const writable = p.writable && !state.blocked, ordinary = writable && !state.busy && !state.outgoing && !audioDirty;
+  const writable = p.writable && !state.blocked, ordinary = writable && !state.busy && !audioDirty;
+  // Lifecycle actions other than safety wait for every admitted intent to settle; the composer never does.
+  const pendingDelivery = state.deliveries.length > 0, settled = ordinary && !pendingDelivery;
+  const suspended = state.deliveries[0]?.phase === 'failed' || state.deliveries[0]?.phase === 'uncertain';
   const textEnabled = session.canSendText && session.replyAvailable(reply) && !audioDirty;
   const canHome = session.canReturnHome;
-  const terminalDelivery = presentation === 'terminal-unavailable' && !!state.outgoing;
-  const confirmLeave = () => session.canReturnHome && (!(draft || audioDirty || state.outgoing) ||
-    window.confirm(terminalDelivery ? 'No pudimos confirmar la entrega del mensaje. ¿Querés salir y descartar el envío pendiente?' : 'Hay un borrador o envío pendiente. ¿Querés salir y descartarlo?'));
+  const terminalDelivery = presentation === 'terminal-unavailable' && pendingDelivery ? unresolvedNotice(state.deliveries) : '';
+  const confirmLeave = () => session.canReturnHome && (!(draft || audioDirty || pendingDelivery) ||
+    window.confirm(terminalDelivery ? `${terminalDelivery} ¿Querés salir y descartar el envío pendiente?` : 'Hay un borrador o envío pendiente. ¿Querés salir y descartarlo?'));
   // Terminal evidence is passed only when the lifecycle outcome is authoritatively known.
   const returnWith = (message?: string) => { const terminal = session.terminalEvidence; if (terminal) onHome(message, terminal); else if (message === undefined) onHome(); else onHome(message); };
-  const leave = () => returnWith(terminalDelivery ? 'Este segundo chat ya no está disponible. No pudimos confirmar la entrega del mensaje.' : undefined);
+  const leave = () => returnWith(terminalDelivery ? `Este segundo chat ya no está disponible. ${terminalDelivery}` : undefined);
   const home = () => { if (confirmLeave()) leave(); };
   useEffect(() => {
-    const unload = (e: BeforeUnloadEvent) => { if (!session.canReturnHome || draft || audioDirty || state.outgoing || state.busy) e.preventDefault(); };
+    const unload = (e: BeforeUnloadEvent) => { if (!session.canReturnHome || draft || audioDirty || pendingDelivery || state.busy) e.preventDefault(); };
     window.addEventListener('beforeunload',unload);
     return () => { window.removeEventListener('beforeunload',unload); };
   });
@@ -136,14 +140,12 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   const returned = useRef(false);
   useEffect(() => { if (state.returnHome && !returned.current) { returned.current = true; returnWith(state.returnHome); } },[state.returnHome,onHome,session]);
   useEffect(() => {
-    if (presentation === 'terminal-unavailable' && !state.outgoing && !state.busy && !returned.current) { returned.current = true; returnWith('Este segundo chat ya no est\u00e1 disponible.'); }
-  },[presentation,state.busy,state.outgoing,onHome,session]);
+    if (presentation === 'terminal-unavailable' && !pendingDelivery && !state.busy && !returned.current) { returned.current = true; returnWith('Este segundo chat ya no est\u00e1 disponible.'); }
+  },[presentation,state.busy,pendingDelivery,onHome,session]);
   useEffect(() => { session.checkAbsoluteExpiry(); },[session,now,state.busy]);
   useEffect(() => {
-    if (state.audioAccess === 'RESTRICTED' && !state.outgoing && reply?.type === 'MESSAGE' && reply.messageType === 'AUDIO' && reply.senderId !== session.me) setReply(null);
-  }, [state.audioAccess, state.outgoing, reply, session]);
-  const draftRevision = useRef(0), submittedRevision = useRef(-1);
-  const submittedReply = useRef(reply);
+    if (state.audioAccess === 'RESTRICTED' && reply?.type === 'MESSAGE' && reply.messageType === 'AUDIO' && reply.senderId !== session.me) setReply(null);
+  }, [state.audioAccess, reply, session]);
   const jumpToLatest = () => {
     atBottom.current = true;
     const list = timeline.current;
@@ -151,31 +153,27 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     setUnseen(false);
   };
 
+  // Admission hands the immutable text and its captured reply to the queue; the composer is free at once.
   const sendText = () => {
-    const task = session.send(draft, reply ? { type: reply.type, targetId: reply.targetId } : null);
-    if (task) {
+    if (session.send(draft, reply)) {
       jumpToLatest();
-      submittedRevision.current = draftRevision.current;
-      submittedReply.current = reply;
       setDraft('');
+      setReply(null);
     }
   };
-  useLayoutEffect(() => {
-    const outgoing = state.outgoing;
-    if (outgoing?.content && outgoing.phase !== 'pending' && submittedRevision.current === draftRevision.current) {
-      setDraft(outgoing.content);
-    }
-  }, [state.outgoing]);
-  useLayoutEffect(() => {
-    if (!state.confirmationVersion) return;
-    if (submittedRevision.current === draftRevision.current) setDraft('');
-    if (submittedReply.current === reply) setReply(null);
-  }, [state.confirmationVersion]);
+  const editFailed = (delivery: Delivery) => {
+    if (draft) return;
+    const content = session.editFailed(delivery.clientMessageId);
+    if (content === null) return;
+    setDraft(content);
+    if (delivery.quote && session.replyAvailable(delivery.quote)) setReply({ previewText: null, ...delivery.quote });
+    input.current?.focus({ preventScroll: true });
+  };
   const coachChat = s?.chatId ?? null;
   // Shown on an observed eligibility transition; an acknowledgement is persisted per account and chat.
   useEffect(() => { if (!historyVisible) return; const c = coach.current; if (!c.shown && c.previous === false && p.completion && coachChat && !completionCoachmarkAcknowledged(session.me,coachChat)) { c.shown = true; setCoachmark(coachChat); } c.previous = p.completion; },[historyVisible,p.completion,coachChat,session]);
   const acknowledgeCoachmark = () => { acknowledgeCompletionCoachmark(session.me,coachmark); setCoachmark(null); };
-  useLayoutEffect(() => { const list = timeline.current; if (list && atBottom.current) list.scrollTop = list.scrollHeight; else if (list) setUnseen(true); },[state.messages.length + Number(!!state.outgoing),historyVisible]);
+  useLayoutEffect(() => { const list = timeline.current; if (list && atBottom.current) list.scrollTop = list.scrollHeight; else if (list) setUnseen(true); },[state.messages.length + state.deliveries.length,historyVisible]);
   const { attach: setInput, resize: resizeInput } = useChatDraftHeight(input, draft);
   useChatViewport(root, timeline, atBottom, observedHeight, historyVisible, resizeInput, showProfile);
   const partner = state.partnerName?.trim();
@@ -236,7 +234,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   };
   const safetyMenu = (fromProfile: boolean) => <ChatMenu decisionOnly={false} triggerRef={fromProfile ? undefined : profileMenuTrigger} actions={[
     ...(!fromProfile && profileAvailable ? [{ label: 'Ver perfil', disabled: dialog !== null, run: openProfile }] : []),
-    ...(!fromProfile && p.completion ? [{ label: 'Finalizar de común acuerdo', disabled: !ordinary, run: () => setDialog('completion') }] : []),
+    ...(!fromProfile && p.completion ? [{ label: 'Finalizar de común acuerdo', disabled: !settled, run: () => setDialog('completion') }] : []),
     { label: 'Reportar por seguridad', disabled: !safety, run: () => { if (fromProfile) setProfileOpen(false); void openSafety('safety'); } },
     { label: 'Bloquear', disabled: !safety, run: () => { if (fromProfile) setProfileOpen(false); void openSafety('block'); } },
   ]}/>;
@@ -250,9 +248,9 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     {!shownDialog && error}
     {coachmark !== null && coachmark === coachChat && <aside className="chat-panel">Ya podés proponer finalizar de común acuerdo desde las opciones del chat. <button type="button" onPointerDown={event => preserveTextDraftFocus(event, input.current)} onMouseDown={event => preserveTextDraftFocus(event, input.current)} onClick={acknowledgeCoachmark}>Entendido</button></aside>}
     {s && presentation === 'pre-entry' && <aside className="chat-panel"><h3>{now < Date.parse(s.scheduledAt) ? 'Todavía no está disponible' : now >= Date.parse(s.entryClosesAt) ? 'Segundo chat vencido' : 'Entrada al segundo chat'}</h3><p>{now < Date.parse(s.scheduledAt) ? `El segundo chat abre a las ${new Date(s.scheduledAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}.` : now >= Date.parse(s.entryClosesAt) ? 'La ventana para entrar terminó.' : 'Entrar registra tu asistencia.'}</p>{p.canJoin && <button aria-busy={state.entryPending} disabled={state.busy || state.blocked} onClick={() => void session.join()}>{state.entryPending ? 'Entrando…' : 'Entrar al segundo chat'}</button>}</aside>}
-    {s && historyVisible && presentation === 'waiting' && <aside className="chat-panel"><h3>Esperando a {partner || 'la otra persona'}</h3>{s.myAttendanceStatus === 'LATE' && <p>Llegaste tarde.</p>}<p>Podés mandar mensajes mientras esperás.</p>{p.noShow && <button disabled={!ordinary} onClick={() => void session.action('no-show')}>{partner || 'La otra persona'} no se presentó</button>}{state.pendingAction === 'no-show' && <p role="status">Enviando reclamo…</p>}{p.cutoff && <p>La ventana para entrar terminó. Podés volver a Inicio.</p>}</aside>}
-    {historyVisible && request && <aside className="chat-panel"><h3>{request.type === 'MUTUAL_COMPLETION' ? request.requesterUserId === me ? 'Cierre propuesto' : 'Te propusieron finalizar' : request.type === 'PARTNER_INACTIVITY' ? request.responderUserId === me ? 'Respondé para mantener el chat' : 'Reclamo por falta de respuesta' : 'Reclamo por ausencia pendiente'}</h3><p>{seconds(request.expiresAt) ? `Quedan ${seconds(request.expiresAt)}s.` : 'La solicitud venció. Actualizando estado…'}</p>{!requestElapsed && request.type !== 'PARTNER_NO_SHOW' && <p>Pueden seguir conversando; un nuevo mensaje cancela la solicitud.</p>}{request.type === 'MUTUAL_COMPLETION' && request.responderUserId === me && <><button disabled={!ordinary || !seconds(request.expiresAt)} onClick={() => void session.action('ACCEPTED')}>Finalizar el chat</button><button disabled={!ordinary || !seconds(request.expiresAt)} onClick={() => void session.action('REJECTED')}>Seguir conversando</button>{(state.pendingAction === 'ACCEPTED' || state.pendingAction === 'REJECTED') && <p role="status">{state.pendingAction === 'ACCEPTED' ? 'Finalizando el chat…' : 'Enviando respuesta…'}</p>}</>}</aside>}
-    {historyVisible && p.inactivity && <button disabled={!ordinary} onClick={() => setDialog('inactivity')}>{partner || 'La otra persona'} no respondió</button>}
+    {s && historyVisible && presentation === 'waiting' && <aside className="chat-panel"><h3>Esperando a {partner || 'la otra persona'}</h3>{s.myAttendanceStatus === 'LATE' && <p>Llegaste tarde.</p>}<p>Podés mandar mensajes mientras esperás.</p>{p.noShow && <button disabled={!settled} onClick={() => void session.action('no-show')}>{partner || 'La otra persona'} no se presentó</button>}{state.pendingAction === 'no-show' && <p role="status">Enviando reclamo…</p>}{p.cutoff && <p>La ventana para entrar terminó. Podés volver a Inicio.</p>}</aside>}
+    {historyVisible && request && <aside className="chat-panel"><h3>{request.type === 'MUTUAL_COMPLETION' ? request.requesterUserId === me ? 'Cierre propuesto' : 'Te propusieron finalizar' : request.type === 'PARTNER_INACTIVITY' ? request.responderUserId === me ? 'Respondé para mantener el chat' : 'Reclamo por falta de respuesta' : 'Reclamo por ausencia pendiente'}</h3><p>{seconds(request.expiresAt) ? `Quedan ${seconds(request.expiresAt)}s.` : 'La solicitud venció. Actualizando estado…'}</p>{!requestElapsed && request.type !== 'PARTNER_NO_SHOW' && <p>Pueden seguir conversando; un nuevo mensaje cancela la solicitud.</p>}{request.type === 'MUTUAL_COMPLETION' && request.responderUserId === me && <><button disabled={!settled || !seconds(request.expiresAt)} onClick={() => void session.action('ACCEPTED')}>Finalizar el chat</button><button disabled={!settled || !seconds(request.expiresAt)} onClick={() => void session.action('REJECTED')}>Seguir conversando</button>{(state.pendingAction === 'ACCEPTED' || state.pendingAction === 'REJECTED') && <p role="status">{state.pendingAction === 'ACCEPTED' ? 'Finalizando el chat…' : 'Enviando respuesta…'}</p>}</>}</aside>}
+    {historyVisible && p.inactivity && <button disabled={!settled} onClick={() => setDialog('inactivity')}>{partner || 'La otra persona'} no respondió</button>}
     {s && p.active && seconds(s.absoluteExpiresAt) <= 600 && <p role="status">{p.expired ? 'El plazo local terminó. Actualizando el estado del servidor…' : `El segundo chat termina en ${Math.ceil(seconds(s.absoluteExpiresAt)/60)} minutos.`}</p>}
     {s && (presentation === 'terminal-readable' || presentation === 'terminal-unavailable') && <aside className="chat-panel"><p>{endedCopy[s.endedReason ?? ''] ?? 'Este segundo chat ya no está activo.'}</p>{p.readable && s.readOnlyUntil && <p>Podés leerlo hasta {new Date(s.readOnlyUntil).toLocaleString('es-AR')}.</p>}{!p.readable && <p>El segundo chat no está disponible para lectura.</p>}</aside>}
     {presentation === 'unavailable' && <aside className="chat-panel"><p>No se puede entrar en este momento. La ventana de entrada puede haber terminado.</p></aside>}
@@ -263,13 +261,24 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
       {state.messages.map((m, index, messages) => <li data-message-id={m.id} key={m.id} className={`chat-message-row ${m.senderId === me ? 'outgoing' : 'incoming'}${messages[index - 1]?.senderId === m.senderId ? ' chat-message-continuation' : ''}`}><ReplySwipe enabled={session.canSelectReply && !audioDirty && m.senderId !== me} label={partner ? `Responder mensaje de ${partner}` : 'Responder mensaje'} onReply={() => { setReply({ type:'MESSAGE',targetId:m.id,previewText:m.messageType === 'AUDIO' ? 'Mensaje de audio' : m.content,senderId:m.senderId,messageType:m.messageType,audioDurationMillis:m.audio?.durationMillis ?? null }); input.current?.focus({ preventScroll: true }); }}><article className={`chat-message ${m.senderId === me ? 'outgoing' : 'incoming'}`}>
       {m.replyTo && <blockquote className="chat-quote"><ReplyQuote navigate={() => navigateQuote(m.replyTo)} {...replyPreview(m.replyTo,me,state.partnerId,state.partnerName)}/></blockquote>}
       {m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)}/> : <p>{m.content ?? 'Mensaje no compatible.'}</p>}<time dateTime={m.sentAt}>{new Date(m.sentAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</time></article></ReplySwipe>
-      {m.senderId === me ? m.reactionType && <span className="chat-received-heart" role="img" aria-label={(partner || 'La otra persona') + ' reaccionó con corazón'}><ChatIcon name="heart"/></span> : <ReactionLane pending={state.pendingReaction === m.id} confirmed={m.reactionType === 'HEART'} eligible={p.active && !p.expired && eligible.has(m.id)} disabled={!ordinary} react={() => session.react(m.id)}/>}</li>)}
-      {state.outgoing && p.active && !p.expired && <OutgoingMessage verifying={state.retrying} navigate={() => navigateQuote(state.outgoing?.replyTo)} message={state.outgoing} continuation={state.messages.at(-1)?.senderId === me} quote={reply && state.outgoing.replyTo?.targetId === reply.targetId ? replyPreview(reply,me,state.partnerId,partner) : null}>{state.outgoing.phase !== 'pending' && <DeliveryRetryButton retrying={state.retrying} disabled={state.busy || state.recovering || !p.writable || state.retryBlocked} onRetry={() => void session.retry()}/>}{state.outgoing.phase === 'failed' && <button disabled={state.busy || state.retrying} onClick={() => { session.discardFailed(); setAudioEpoch(v => v+1); setAudioDirty(false); }}>Descartar envío fallido</button>}</OutgoingMessage>}
+      {m.senderId === me ? m.reactionType && <span className="chat-received-heart" role="img" aria-label={(partner || 'La otra persona') + ' reaccionó con corazón'}><ChatIcon name="heart"/></span> : <ReactionLane pending={state.reactions[m.id] === 'pending'} failed={state.reactions[m.id] === 'error'} confirmed={m.reactionType === 'HEART'} eligible={p.active && !p.expired && eligible.has(m.id)} disabled={!ordinary} react={() => session.react(m.id)}/>}</li>)}
+      {p.active && !p.expired && state.deliveries.map((d, index) => {
+        // Only the head can block dispatch, so only the head offers retry or edit.
+        const head = index === 0, quote = d.quote;
+        return <OutgoingMessage key={d.key} verifying={head && state.retrying} navigate={() => navigateQuote(quote)} message={d} continuation={index > 0 || state.messages.at(-1)?.senderId === me} quote={quote ? replyPreview({ previewText: null, ...quote },me,state.partnerId,partner) : null}>
+          {head && (d.phase === 'failed' || d.phase === 'uncertain') && d.retryable && <DeliveryRetryButton retrying={state.retrying} disabled={state.busy || state.recovering || !p.writable} onRetry={() => void session.retry()}/>}
+          {head && d.phase === 'failed' && d.kind === 'text' && <button disabled={state.busy || state.retrying || !!draft} title={draft ? 'Enviá o borrá el mensaje actual para editar este envío.' : undefined} onClick={() => editFailed(d)}>Editar borrador</button>}
+          {(d.phase === 'failed' || (d.phase === 'queued' && suspended)) && <button disabled={state.retrying} onClick={() => session.discard(d.clientMessageId)}>{d.phase === 'failed' ? 'Descartar envío fallido' : 'Cancelar envío'}</button>}
+        </OutgoingMessage>;
+      })}
     </ol>{unseen && <button className="chat-new-messages" onClick={() => { const l = timeline.current; if (l) l.scrollTop=l.scrollHeight; atBottom.current=true; setUnseen(false); }}>Ver mensajes nuevos</button>}</div>}
     {historyVisible && p.active && <form className="chat-composer" aria-busy={temporarilyRestricted} onSubmit={e => { e.preventDefault(); if (textEnabled && !composing.current && chatMessageText(draft)) sendText(); }}>
       {temporarilyRestricted && !requestElapsed && !state.error && <p className="chat-composer-status" role="status">Verificando el estado del chat…</p>}
-      {reply && state.outgoing?.phase !== 'pending' && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,state.partnerId,state.partnerName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" disabled={!!state.outgoing} onMouseDown={event => preserveTextDraftFocus(event, input.current)} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
-      <AudioComposer key={audioEpoch} textDraft={input} policy={s?.audioPolicy ?? null} writeUnverified={state.blocked || state.recovering || !!state.pendingReaction || temporarilyRestricted} disabled={state.blocked && !state.transientReadFailure || (!p.writable && !temporarilyRestricted) || (state.busy && !state.pendingReaction) || dialog !== null || showProfile} deliveryPending={state.outgoing?.phase === 'pending'} payloadLocked={!!state.outgoing} confirmedFile={state.confirmed?.file ?? null} textConfirmationVersion={state.confirmed?.file === null ? state.confirmationVersion : 0} onDirtyChange={setAudioDirty} onSend={file => { submittedRevision.current = -1; submittedReply.current = reply; const task = session.send('',reply ? {type:'MESSAGE',targetId:reply.targetId} : null,file); if (task && session.getSnapshot().outgoing?.file === file) jumpToLatest(); return task; }}>{microphone => <>{!!draft && !chatMessageText(draft) && <p>Usá texto sin caracteres de control. Máximo 1000 caracteres.</p>}<div className="chat-composer-row"><label className="chat-visually-hidden" htmlFor="second-draft">Mensaje</label><textarea ref={setInput} id="second-draft" placeholder="Mensaje" rows={1} maxLength={1000} value={draft} disabled={audioDirty} onChange={e => { draftRevision.current++; setDraft(e.target.value); }}
+      {!session.hasCapacity && <p className="chat-composer-status" role="status">Hay demasiados mensajes pendientes. Esperá a que se envíen; conservamos tu borrador.</p>}
+      {reply && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,state.partnerId,state.partnerName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" onMouseDown={event => preserveTextDraftFocus(event, input.current)} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
+      <AudioComposer key={audioEpoch} textDraft={input} policy={s?.audioPolicy ?? null} writeUnverified={state.blocked || state.recovering || temporarilyRestricted} disabled={state.blocked && !state.transientReadFailure || (!p.writable && !temporarilyRestricted) || state.busy || dialog !== null || showProfile} capacity={session.audioCapacity} textConfirmationVersion={state.textConfirmationVersion} onDirtyChange={setAudioDirty}
+        onSend={(file, duration) => { const admitted = !!session.send('', reply, file, duration); if (admitted) { setReply(null); jumpToLatest(); } return admitted; }}
+        reserve={() => { const reserved = session.reserveAudio(reply); if (reserved) { setReply(null); jumpToLatest(); } return reserved; }}>{microphone => <>{!!draft && !chatMessageText(draft) && <p>Usá texto sin caracteres de control. Máximo 1000 caracteres.</p>}<div className="chat-composer-row"><label className="chat-visually-hidden" htmlFor="second-draft">Mensaje</label><textarea ref={setInput} id="second-draft" placeholder="Mensaje" rows={1} maxLength={1000} value={draft} disabled={audioDirty} onChange={e => setDraft(e.target.value)}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onBlur={() => { composing.current = false; }}
         onKeyDown={event => submitChatOnEnter(event, composing.current, textEnabled && chatMessageText(draft))}/>{microphone}<TextSendButton draft={input} className="chat-icon-button chat-send" disabled={!textEnabled || !chatMessageText(draft)}><ChatIcon name="send"/></TextSendButton></div></>}</AudioComposer>
     </form>}

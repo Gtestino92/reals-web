@@ -84,9 +84,19 @@ export class ParticipantHistory {
     return task;
   }
 
+  /**
+   * Rows known only from a write acknowledgement. A history cursor never advances past them: a
+   * counterpart message committed before the acknowledged one may not have been read yet.
+   */
+  private acknowledged = new Set<string>();
   merge(incoming: Message[]) {
     this.rows = mergeMessages(this.rows, this.scrub(incoming));
     return this.visible();
+  }
+  /** Install a write acknowledgement without treating it as observed history. */
+  acknowledge(message: Message) {
+    if (!this.rows.some(row => row.id === message.id)) this.acknowledged.add(message.id);
+    return this.merge([message]);
   }
   mergeReaction(path: string, message: Message) {
     const target = this.rows.find(row => row.id === message.id);
@@ -97,12 +107,14 @@ export class ParticipantHistory {
   }
   finishRead(incoming: Message[], bounded: boolean) {
     if (bounded && this.access === 'ALLOWED') this.recoveryPending = false;
+    for (const row of incoming) this.acknowledged.delete(row.id);
     return this.merge(incoming);
   }
   cursor(reactions: boolean) {
     if (this.recoveryPending && this.access === 'ALLOWED') return undefined;
-    return reactions ? reactionCursor(this.rows) : this.rows.at(-1)?.id;
+    const observed = this.acknowledged.size ? this.rows.filter(row => !this.acknowledged.has(row.id)) : this.rows;
+    return reactions ? reactionCursor(observed) : observed.at(-1)?.id;
   }
   get eligible() { return reactable(this.rows, this.me); }
-  clear() { this.rows = []; this.renewals = new Map(); }
+  clear() { this.rows = []; this.renewals = new Map(); this.acknowledged = new Set(); }
 }

@@ -191,12 +191,17 @@ it.each(['success','failure'] as const)('reaction %s never scrolls or inserts a 
   await act(async()=>{if(outcome==='success'){messages[0]={...messages[0]!,reactionType:'HEART'};complete?.(messages[0]);}else {holdRead=true;fail?.(new TypeError('Synthetic network failure'));}});
   expect(scroll).not.toHaveBeenCalled();expect(list.querySelector('article')).toBe(bubble);
   if(outcome==='failure'){
-    expect(screen.getByRole('alert')).toHaveClass('chat-reaction-error');
+    // The failure stays on its target: no global alert, no reconciliation read and no automatic resend.
+    expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByText('Actualizando…')).toBeNull();
-    expect(screen.getByRole('button',{name:'Reintentar'})).toBeDisabled();
-    await act(async()=>resumeRead?.());
-    fireEvent.click(screen.getByRole('button',{name:'Reintentar'}));await waitFor(()=>expect(screen.queryByRole('alert')).toBeNull());
+    const again=screen.getByRole('button',{name:'No pudimos guardar el corazón. Reaccionar con corazón'});
+    expect(again).toBeEnabled();expect(resumeRead).toBeUndefined();
     expect(vi.mocked(controller.request).mock.calls.filter(c=>c[0].endsWith('/reaction'))).toHaveLength(1);
+    fireEvent.click(again);
+    await act(async()=>{messages[0]={...messages[0]!,reactionType:'HEART'};complete?.(messages[0]);});
+    expect(await screen.findByRole('img',{name:'Reaccionaste con corazón'})).toBeVisible();
+    expect(vi.mocked(controller.request).mock.calls.filter(c=>c[0].endsWith('/reaction'))).toHaveLength(2);
+    expect(scroll).not.toHaveBeenCalled();
   }
 });
 it('renders a compact question with an accessible chevron using the existing progression action',async()=>{
@@ -296,11 +301,15 @@ it('labels history citations by quoted author, never by the replying author',asy
   mount();await ready();const quotes=document.querySelectorAll('blockquote');
   expect(quotes[0]).toHaveTextContent('Vos');expect(quotes[1]).toHaveTextContent('María');expect(quotes[2]).toHaveTextContent('Pregunta');expect(quotes[3]).toHaveTextContent('Mensaje de audio');expect(quotes[4]).toHaveTextContent('Respuesta');expect(quotes[4]).not.toHaveTextContent('María');
 });
-it('preserves the text and quoted target when delivery is uncertain',async()=>{
+it('keeps the text and quoted target on the uncertain row while the composer stays free',async()=>{
   const original=vi.mocked(controller.request).getMockImplementation()!;
   vi.mocked(controller.request).mockImplementation((path,signal,method,body)=>path==='/chats/c/messages'&&method==='POST'?Promise.reject(new TypeError('Synthetic failure')):original(path,signal,method,body));
   mount();await ready();fireEvent.click(screen.getByRole('button',{name:'Responder pregunta'}));const input=screen.getByRole('textbox',{name:'Mensaje'});fireEvent.change(input,{target:{value:'<Respuesta pendiente>'}});enter(input);
-  await screen.findByText('Sin confirmar');expect(input).toHaveValue('<Respuesta pendiente>');expect(screen.getByRole('complementary',{name:'Respuesta seleccionada'})).toHaveTextContent('Pregunta');expect(screen.getByRole('button',{name:'Quitar respuesta'})).toBeDisabled();
+  const status=await screen.findByText('Sin confirmar');const row=status.closest('li')!;
+  // The intent owns its immutable payload and captured quote; the composer is released at admission.
+  expect(row).toHaveTextContent('<Respuesta pendiente>');expect(row.querySelector('blockquote')).toHaveTextContent('Pregunta');
+  expect(input).toHaveValue('');expect(screen.queryByRole('complementary',{name:'Respuesta seleccionada'})).toBeNull();
+  expect(within(row).getByRole('button',{name:'Reintentar envío'})).toBeEnabled();expect(within(row).queryByRole('button',{name:'Editar borrador'})).toBeNull();
 });
 
 it.each(['guidance','reaction','message'] as const)('keeps global presentation stable during %s writes',async kind=>{
@@ -310,7 +319,9 @@ it.each(['guidance','reaction','message'] as const)('keeps global presentation s
   if(kind==='guidance')fireEvent.click(screen.getByRole('button',{name:'Otra pregunta'}));
   if(kind==='reaction')fireEvent.click(screen.getByRole('button',{name:'Reaccionar con corazón'}));
   if(kind==='message'){fireEvent.change(input,{target:{value:'Texto enviado'}});enter(input);}
-  expect(screen.getByRole('button',{name:'Aprobar chat'})).toBeDisabled();
+  // A HEART is metadata and never holds lifecycle actions; guidance and ordinary delivery do.
+  if(kind==='reaction')expect(screen.getByRole('button',{name:'Aprobar chat'})).toBeEnabled();
+  else expect(screen.getByRole('button',{name:'Aprobar chat'})).toBeDisabled();
   expect(screen.getByRole('button',{name:'Aprobar chat'})).toHaveClass('chat-stable-control');
   expect(screen.queryByText('Actualizando?')).toBeNull();expect(input).toBeEnabled();expect(input).toHaveFocus();
   if(kind==='guidance')expect(screen.getByRole('button',{name:'Otra pregunta'})).toHaveAttribute('aria-busy','true');
@@ -326,7 +337,7 @@ it.each([true,false])('hides the quota notice only for a confirmed text send: %s
   mount();await ready();expect(screen.getByRole('button',{name:'Ocultar aviso de audio'})).toBeVisible();
   const input=screen.getByRole('textbox',{name:'Mensaje'});fireEvent.change(input,{target:{value:'Mensaje de texto'}});fireEvent.click(screen.getByRole('button',{name:'Enviar mensaje'}));
   if(success){await waitFor(()=>expect(input).toHaveValue(''));expect(screen.queryByRole('button',{name:'Ocultar aviso de audio'})).toBeNull();}
-  else {await screen.findByRole('alert');expect(input).toHaveValue('Mensaje de texto');expect(screen.getByRole('button',{name:'Ocultar aviso de audio'})).toBeVisible();}
+  else {await screen.findByText('Sin confirmar');expect(input).toHaveValue('');expect(screen.getByRole('button',{name:'Ocultar aviso de audio'})).toBeVisible();}
   expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();expect(screen.getByRole('button',{name:'Grabar audio'})).toHaveAccessibleDescription('Alcanzaste el límite de audios.');
 });
 it.each(['approve','reject'] as const)('submits normal %s directly and rejects double clicks',async kind=>{
