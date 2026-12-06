@@ -165,3 +165,48 @@ Resource Timing in the final fixture run (milliseconds since navigation, rounded
 |---|---:|---:|---:|---:|
 | 390 x 844 | 1553 | 1761 | 1819 | 1989 |
 | 1440 x 900 | 606 | 777 | 839 | 1012 |
+
+## Chat delivery queue and W2/W4 refinements (W3)
+
+Branch `feature/chat-delivery-and-runtime-refinements`, base `5690187`. The policy is in [frontend-architecture](frontend-architecture.md#chat-delivery-queue). This section records the review matrix, root causes and evidence.
+
+### Delivery state machine
+
+`queued → pending → (confirmed: removed) | uncertain | failed`. `preparing → queued` when a direct-send recording is fulfilled. A preparation that is abandoned or exceeds a limit is removed. `failed | uncertain → queued` only through an explicit Retry after a fresh reconciliation read. `failed | queued | preparing → removed` through Discard, Cancel or "Editar borrador". Going offline turns the queued head into `failed/offline`. Terminal, disposal and identity replacement clear the queue.
+
+### Mutation and response ownership
+
+| Path | Owner and guard | Installation |
+| --- | --- | --- |
+| Admission | Session eligibility (`conversational` / `allowed` plus writable) and queue capacity | Queue list and draft clear in one event |
+| POST response | `delivering` UUID, `lifetime` / `owns()`, identity | Removes the intent and acknowledges the message in one install; a late response after disposal is ignored |
+| Poll / reconciliation | Read generation, identity, retirement | `confirmFrom` by UUID and payload; one install with the messages; confirmation versions are counted once |
+| Lifecycle write | `writing` / `busy`, aborts reads; post-write load | Second Chat defers a lifecycle-conflict phase until reconciliation has run |
+| Reaction | Per-target pending map, limit 4, lifetime | Merges the canonical message or sets a per-target error |
+| Offline / online | `offlineHold`; only Retry clears it | Never dispatches held intents |
+| Terminal / Home return | `returnToHome` / `finish` | Appends `unresolvedNotice`, clears the queue, retires reads |
+
+Invariants: one message POST in flight per session; no reordering; a UUID never carries a different payload; no automatic resend; a confirmed message is never shown together with its optimistic row; private content is never persisted.
+
+### W2 root causes (items 13–16)
+
+| Item | Root cause | Correction |
+| --- | --- | --- |
+| 13 Completion dialog → banner flash | CONFIRMED in code: the write installed the acknowledged status (banner) while `busy` kept the dialog open. A later `.then` closed the dialog after inferring success from an empty error string. | Dialog visibility is derived from authoritative state (`p.completion` / `p.inactivity`). It closes in the same commit that renders the banner or another outcome, and stays open with its feedback on rejection. A Profiler-based test asserts that no commit shows both. |
+| 14 Safety dialog close flash | INFERRED: after a successful report or block, `returnToHome` emptied the session and the dialog unmounted. The parent navigation then ran from a passive effect, so the emptied chat could paint for a frame. Also, closing a dialog moved its failure into the main alert area. | The Home return runs in a layout effect. Dismissing a dialog dismisses only its lifecycle failure; connection errors stay. Late verifications remain ignored. |
+| 15 Pending-send warning after auto Home return | INFERRED (no physical repro): the leave policy counted draft, recording, busy and `canReturnHome` for an ended or retired session. | A retired session is never questioned. Drafts and recordings of an ended chat no longer warn. Active-chat drafts, pending delivery and unresolved terminal delivery stay protected. |
+| 16 Expired completion blocks writing | CONFIRMED: `writable` excluded any elapsed PENDING request. Backend `beforeSecondChatMessage` (deployed `8658ade` and development `3586336`) accepts a message after an expired `MUTUAL_COMPLETION` and times it out. | Only elapsed inactivity and no-show claims fence writes. Obsolete accept/reject actions are withdrawn and the copy explains that the conversation continues. |
+
+### W4 evidence
+
+| Item | Finding | Result |
+| --- | --- | --- |
+| 18 Contact invitation | CONFIRMED: each Home return remounted it with `visible=false` (pop-in), and a transient failure hid a confirmed card. | Last confirmed visibility per account in memory; silent revalidation; Contacts records each authoritative status. |
+| 18 Contacts skeleton | CONFIRMED: every write error ran `install(null)`, which showed the full skeleton. | Failed writes keep confirmed content and lock actions while reconciling. A successful DELETE (content obsolete), consent withdrawal and identity resets still clear the data. The `pagehide` reset is unchanged; whether it is a privacy decision is UNVERIFIED. |
+| 21 Affinities | CONFIRMED: Home → Afinidades → Home read each path three times. | Returning Home reuses the snapshot installed from authoritative write responses: two reads per path (test `reuses the confirmed questionnaire snapshot…`). The catalog is not cached separately, because catalog and answers are read as one consistent pair. |
+| 19 Profile save focus | CONFIRMED by code: the disabled fieldset dropped focus and nothing restored it. | Focus returns to the submit button (failed save) or to the save status. |
+| 19 Serial post-save verification | CONFIRMED: PATCH, then profile → queue → legal → photos in sequence. | Deferred. The order is asserted on purpose (`supersedes a pending Tu perfil resume and verifies a save in order`). Parallelizing needs an owner decision. Profile creation also remounts `ReadySession` (`App.tsx` key with `profile.id`); left unchanged. |
+| 20 Nested DRAFT Home | CONFIRMED: First Chat, Visual Review and Scheduling render inside `.onboarding .profile-setup` without the chat shell, and onboarding's generic styles leak into them. | Deferred. A correct fix needs App shell and Onboarding composition changes plus real-browser layout verification. The refresh-failure removal policy is intentionally tested and left unchanged. |
+| 22 Tokens | CONFIRMED: ID token and App Check were awaited sequentially and are independent. | Both now start together. Validation order, fail-closed behavior and abort are unchanged (`api.tokens.test.ts`). At cold start this saves up to the shorter acquisition per request. No hosted latency was measured. |
+| 22 Bundle | Synthetic prod build: main chunk 818.30 kB (gzip 245.24). Lazy `Onboarding` yields no separate chunk, because Home and startup modules import onboarding code statically. It only splits a shared 21.41 kB `api` chunk, leaving 798.30 kB (gzip 237.90): no net gain plus an extra request. | Not implemented. Admin and Contacts are already lazy. Firebase dominates the entry. |
+| 23 Dependabot | No configuration existed. | Weekly grouped minor/patch npm updates targeting `development`; majors ungrouped; no auto-merge. |

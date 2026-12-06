@@ -165,3 +165,23 @@ it('keeps leave protection for ordinary navigation with a draft and with pending
   await act(async () => held.release());
   expect(confirm).not.toHaveBeenCalled();
 });
+
+it('returns Home after confirmed mutual completion with uncertain delivery, carrying the outcome without a warning', async () => {
+  const h = secondHarness(), onHome = vi.fn(), confirm = vi.spyOn(window, 'confirm'), base = h.request.getMockImplementation()!;
+  const session = new SecondChatSession(h.controller, 'connection', 'm', 'me');
+  h.request.mockImplementation(async (...args) => {
+    if (args[2] === 'POST' && args[0].endsWith('/messages')) throw new ApiError('network');
+    return base(...args);
+  });
+  render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" restoredSession={session} onHome={onHome}/>);
+  await screen.findByRole('textbox', { name: 'Mensaje' });
+  await act(async () => { await session.send('Hola', null); });
+  expect(session.getSnapshot().deliveries.map(d => d.phase)).toEqual(['uncertain']);
+  expect(unloadPrevented()).toBe(true);
+  Object.assign(h.status, { chatStatus: 'FINISHED', endedReason: 'SECOND_CHAT_MUTUAL_COMPLETION', endedAt: h.status.serverTime, readOnlyUntil: null });
+  await act(async () => { await session.refresh(); });
+  await waitFor(() => expect(onHome).toHaveBeenCalledOnce());
+  expect(onHome.mock.calls[0]?.[0]).toContain('No pudimos confirmar la entrega del mensaje.');
+  expect(confirm).not.toHaveBeenCalled();
+  expect(unloadPrevented()).toBe(false);
+});

@@ -86,3 +86,34 @@ it('discards a rejected Second Chat head and continues with the next intent', as
   await settled(h.session);
   expect(h.posts().map(call => (call[3] as Body).content)).toEqual(['Rechazado', 'Siguiente']);
 });
+
+it('keeps Second Chat text behind a reserved audio still being prepared, then sends both in order', async () => {
+  const h = await harness();
+  const reservation = h.session.reserveAudio(null);
+  expect(reservation).not.toBeNull();
+  void h.session.send('Después del audio', null);
+  expect(h.session.getSnapshot().deliveries.map(d => [d.kind, d.phase])).toEqual([['audio', 'preparing'], ['text', 'queued']]);
+  await Promise.resolve();
+  expect(h.request.mock.calls.some(([, , method]) => method === 'POST')).toBe(false);
+  expect(reservation!.fulfil(new Blob(['aac'], { type: 'audio/mp4' }), 1000)).toBe(true);
+  await settled(h.session);
+  expect(h.request.mock.calls.filter(([, , method]) => method === 'POST').map(([path]) => path)).toEqual(['/chats/c/audio-messages', '/chats/c/messages']);
+});
+
+it('applies the remaining audio quota to pending audio intents without blocking text', async () => {
+  const h = secondHarness();
+  h.status.audioPolicy = { ...h.status.audioPolicy!, remainingMessages: 1 };
+  const session = new SecondChatSession(h.controller, 'connection', 'm', 'me');
+  await session.refresh();
+  const held = (() => { let release!: () => void; const until = new Promise<void>(resolve => { release = resolve; }); return { until, release }; })();
+  const base = h.request.getMockImplementation()!;
+  h.request.mockImplementation(async (...args) => { if (args[0].endsWith('/audio-messages')) await held.until; return base(...args); });
+  void session.send('', null, new Blob(['aac'], { type: 'audio/mp4' }), 1000);
+  // The single remaining audio is already pending: another recording is refused locally, text is not.
+  expect(session.audioCapacity).toBe(false);
+  expect(session.canAdmitAudio(3)).toBe(false);
+  expect(session.reserveAudio(null)).toBeNull();
+  expect(session.canSendText).toBe(true);
+  held.release();
+  await settled(session);
+});

@@ -267,3 +267,18 @@ node tools/first-chat-exit-browser.mjs --before # run against the base
 node tools/first-chat-exit-browser.mjs
 git diff --check
 ```
+
+## Chat delivery queue and W2/W4 refinements: physical checklist (not yet executed)
+
+Focused JSDOM tests cover these paths. Paint timing, mobile keyboard behavior and real network latency are not verified. On Chrome Android, Safari iOS and a desktop browser, against the DEV backend, check:
+
+- **Rapid sends.** Send several texts and audios in quick succession, in both chats. Order stays intact, there are no duplicates, the composer and keyboard stay open, and the scroll follows your own sends.
+- **Direct-send audio.** Stop a recording with direct send, then type text right away. The text appears after the audio.
+- **Offline.** Throttle to offline mid-send, then reconnect. Queued items show "Falló el envío. Sin conexión." and upload nothing until Reintentar. Repeat after backgrounding the app.
+- **Retry and discard.** Use Reintentar, Editar borrador and Descartar envío on failed and uncertain rows. A server-side duplicate must never appear.
+- **Hearts.** Tap hearts on several messages quickly while a send is pending. Each target fills independently.
+- **Completion request.** Propose completion. There is no frame with both the dialog and the "Cierre propuesto" banner. After expiry with a slow scheduler, writing stays enabled and the copy says the conversation continues.
+- **Safety and block.** Report and block. Closing the dialog, cancelling during "Verificando…" and the Home return show no flash.
+- **Automatic Home return.** Accept a completion with a draft, a recording and a pending send. Home appears without any browser leave prompt, and the notice reports uncertain delivery when applicable.
+- **Contacts.** Return Home repeatedly: the contact invitation does not pop in again. A failed Contacts write keeps the card visible.
+- **Profile and preferences.** Save details and preferences with keyboard navigation. Focus lands on the save button (after a failure) or on the save status.
