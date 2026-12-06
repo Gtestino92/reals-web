@@ -43,6 +43,17 @@ it.each(['SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED','CHAT_NOT_AVAILABLE'])('rec
  expect(h.session.getSnapshot().notice).toContain('ya no admite audios');expect(h.session.rules.readable).toBe(true);
  const posts=h.request.mock.calls.filter(c=>c[2]==='POST').length;await h.session.retry();expect(h.request.mock.calls.filter(c=>c[2]==='POST')).toHaveLength(posts);
 });
+it('never reports an audio with an earlier unknown outcome as unsent after a later lifecycle rejection',async()=>{
+ const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;let attempts=0;
+ h.request.mockImplementation(async(...args)=>{
+  if(args[0].endsWith('/audio-messages')){if(++attempts===1)throw new ApiError('network');end(h);throw new ApiError('backend',409,'SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED');}
+  return base(...args);
+ });
+ await h.session.send('',null,file());expect(h.session.getSnapshot().deliveries).toMatchObject([{phase:'uncertain',ambiguous:true}]);
+ await h.session.retry();expect(attempts).toBe(2);
+ const notice=h.session.getSnapshot().notice;
+ expect(notice).toContain('El audio pendiente no aparece en el historial.');expect(notice).not.toContain('no se envi');expect(notice).not.toContain('ya no admite audios');
+});
 it('retains a recoverable 409 while the authoritative chat is active',async()=>{
  const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;
  h.request.mockImplementation(async(...args)=>{if(args[0].endsWith('/audio-messages'))throw new ApiError('backend',409,'CHAT_AUDIO_WAITING_FOR_BOTH');return base(...args);});

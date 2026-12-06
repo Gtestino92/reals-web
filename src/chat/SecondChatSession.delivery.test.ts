@@ -157,7 +157,7 @@ it('never reinstalls history from a late acknowledgement after the chat became u
   expect(h.session.getSnapshot().messages).toEqual([]);
 });
 
-it.each(['text', 'audio'] as const)('keeps an uncertain Second Chat %s unresolved through a rejected same-UUID retry until history confirms it once', async kind => {
+it.each([['text', 'RATE_LIMITED'], ['audio', 'RATE_LIMITED'], ['text', 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT'], ['audio', 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT']] as const)('keeps an uncertain Second Chat %s unresolved through a %s same-UUID retry rejection until history confirms it once', async (kind, code) => {
   const h = await harness(); h.setHold(true);
   const sending = kind === 'text' ? h.session.send('Incierto', null) : h.session.send('', null, audio(), 1000);
   await vi.waitFor(() => expect(h.held).toHaveLength(1));
@@ -166,8 +166,9 @@ it.each(['text', 'audio'] as const)('keeps an uncertain Second Chat %s unresolve
   const id = h.session.getSnapshot().deliveries[0]!.clientMessageId;
   const retry = h.session.retry();
   await vi.waitFor(() => expect(h.held).toHaveLength(2));
-  h.held[1]!.release(new ApiError('backend', 429, 'RATE_LIMITED')); await retry;
-  await vi.waitFor(() => expect(h.session.getSnapshot().deliveries[0]).toMatchObject({ clientMessageId: id, phase: 'uncertain', ambiguous: true, failure: null }));
+  h.held[1]!.release(new ApiError('backend', code === 'RATE_LIMITED' ? 429 : 409, code)); await retry;
+  await vi.waitFor(() => expect(h.session.getSnapshot().deliveries[0]).toMatchObject({ clientMessageId: id, phase: 'uncertain', ambiguous: true, failure: null, retryable: code === 'RATE_LIMITED' }));
+  if (code !== 'RATE_LIMITED') await h.session.retry();
   expect(h.session.editFailed(id)).toBeNull(); expect(h.session.discard(id)).toBeNull();
   const sent = h.request.mock.calls.filter(([path, , method]) => method === 'POST' && /\/(audio-)?messages$/.test(path));
   expect(sent.map(uuid)).toEqual([id, id]);

@@ -83,8 +83,9 @@ it('keeps an ambiguous intent uncertain across later definitive rejections', () 
   const after = queue.update(a.clientMessageId, { ...lost, dispatched: true })!;
   for (const rejection of [new ApiError('backend', 429, 'RATE_LIMITED'), new ApiError('authorization', 403), new ApiError('backend', 409, 'CHAT_NOT_AVAILABLE')])
     expect(attemptOutcome(after, rejection)).toMatchObject({ phase: 'uncertain', ambiguous: true, retryable: true });
-  // Only the server's idempotency verdict for this UUID resolves it as not delivered.
-  expect(attemptOutcome(after, new ApiError('backend', 409, 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT'))).toMatchObject({ phase: 'failed', ambiguous: false, retryable: false });
+  // An idempotency conflict (also returned for an unresolved race) never clears the ambiguity; it only stops retries.
+  expect(attemptOutcome(after, new ApiError('backend', 409, 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT'))).toMatchObject({ phase: 'uncertain', ambiguous: true, retryable: false });
+  expect(attemptOutcome(a, new ApiError('backend', 409, 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT'))).toMatchObject({ phase: 'failed', ambiguous: false, retryable: false });
   queue.update(a.clientMessageId, { phase: 'queued' });
   queue.admit(text('b'));
   expect(queue.retireUnsent().map(item => item.content)).toEqual(['b']);
