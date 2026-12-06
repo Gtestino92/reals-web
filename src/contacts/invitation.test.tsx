@@ -75,3 +75,50 @@ it('keeps confirmed Contacts content and locks actions while reconciling a faile
   await act(async () => finish(initial));
   expect(screen.getByRole('button', { name: 'Acepto participar' })).toBeEnabled();
 });
+
+it.each([
+  ['Descartar invitación', 'dismissed-account'],
+  ['Importar mis contactos', 'importing-account'],
+])('keeps the invitation hidden after "%s" even when Contacts later confirms it is offered', async (action, account) => {
+  providers.vcard = true;
+  const controller = controllerFixture();
+  controller.snapshot = { ...controller.snapshot, account: { id: account, status: 'ACTIVE' } };
+  const request = vi.spyOn(controller, 'request').mockResolvedValueOnce(initial).mockResolvedValueOnce(initial).mockImplementation(() => new Promise(() => {}));
+  try {
+    const home = render(<ContactInvitation controller={controller} open={vi.fn()}/>);
+    fireEvent.click(await screen.findByRole('button', { name: action }));
+    expect(invitation()).toBeNull();
+    home.unmount();
+    // Contacts installs a status that would offer the invitation again.
+    const contacts = render(<Contacts controller={controller} onBack={vi.fn()} sources={{ vcard: true }}/>);
+    expect(await screen.findByRole('button', { name: 'Acepto participar' })).toBeVisible();
+    contacts.unmount();
+    render(<ContactInvitation controller={controller} open={vi.fn()}/>);
+    expect(invitation()).toBeNull();
+    // The dismissal also suppresses the revalidation read.
+    expect(request).toHaveBeenCalledTimes(2);
+  } finally { localStorage.removeItem('reals.contacts.invitation.' + account); recordInvitation(account, null); }
+});
+
+it('withdraws the confirmed invitation on definitive denial in Contacts, never on a transient failure', async () => {
+  providers.vcard = true;
+  const controller = controllerFixture();
+  // Reads: Home, Contacts (transient), Home revalidation (pending), Contacts (denied), later reads pending.
+  vi.spyOn(controller, 'request').mockResolvedValueOnce(initial).mockRejectedValueOnce(new ApiError('network'))
+    .mockImplementationOnce(() => new Promise(() => {})).mockRejectedValueOnce(new ApiError('authorization', 403))
+    .mockImplementation(() => new Promise(() => {}));
+  const home = render(<ContactInvitation controller={controller} open={vi.fn()}/>);
+  expect(await screen.findByRole('button', { name: 'Importar mis contactos' })).toBeVisible();
+  home.unmount();
+  const transient = render(<Contacts controller={controller} onBack={vi.fn()} sources={{ vcard: true }}/>);
+  expect(await screen.findByText(/No pudimos consultar el estado/)).toBeVisible();
+  transient.unmount();
+  const kept = render(<ContactInvitation controller={controller} open={vi.fn()}/>);
+  expect(invitation()).toBeVisible();
+  kept.unmount();
+  const denied = render(<Contacts controller={controller} onBack={vi.fn()} sources={{ vcard: true }}/>);
+  await waitFor(() => expect(screen.getByText(/No pudimos consultar el estado/)).toBeVisible());
+  denied.unmount();
+  render(<ContactInvitation controller={controller} open={vi.fn()}/>);
+  expect(invitation()).toBeNull();
+});

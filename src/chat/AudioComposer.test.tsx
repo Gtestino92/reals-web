@@ -7,6 +7,7 @@ import { inspectAudio } from './audio';
 import { StrictMode } from 'react';
 import { MessageAudio } from './MessageAudio';
 import { replyPreview } from './ReplyQuote';
+import type { ReservationOutcome } from './audioReservation';
 class Recorder {
   static isTypeSupported = () => true;
   static last:Recorder;
@@ -18,8 +19,8 @@ class Recorder {
   stop(){this.state='inactive';this.ondataavailable?.({data:new Blob([Recorder.output])});this.onstop?.();}
 }
 let stop:ReturnType<typeof vi.fn>, get:ReturnType<typeof vi.fn>, send:ReturnType<typeof vi.fn<(file: Blob, durationMillis: number) => boolean>>;
-let handoff:{fulfil:ReturnType<typeof vi.fn<(file: Blob, durationMillis: number) => boolean>>;abandon:ReturnType<typeof vi.fn<() => void>>}, reserve:ReturnType<typeof vi.fn<() => typeof handoff | null>>;
-beforeEach(()=>{stop=vi.fn();send=vi.fn(()=>true);handoff={fulfil:vi.fn(()=>true),abandon:vi.fn()};reserve=vi.fn(()=>handoff);get=vi.fn().mockResolvedValue({getTracks:()=>[{stop}]});Recorder.output='incompatible bytes';vi.stubGlobal('MediaRecorder',Recorder);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:get}});
+let handoff:{fulfil:ReturnType<typeof vi.fn<(file: Blob, durationMillis: number) => ReservationOutcome>>;abandon:ReturnType<typeof vi.fn<() => void>>}, reserve:ReturnType<typeof vi.fn<() => typeof handoff | null>>;
+beforeEach(()=>{stop=vi.fn();send=vi.fn(()=>true);handoff={fulfil:vi.fn((): ReservationOutcome => 'queued'),abandon:vi.fn()};reserve=vi.fn(()=>handoff);get=vi.fn().mockResolvedValue({getTracks:()=>[{stop}]});Recorder.output='incompatible bytes';vi.stubGlobal('MediaRecorder',Recorder);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:get}});
   Object.defineProperty(Blob.prototype,'arrayBuffer',{configurable:true,value:function(this:Blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(this);});}});
   Object.defineProperty(URL,'createObjectURL',{configurable:true,value:vi.fn(()=> 'blob:synthetic-audio')});Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:vi.fn()});
   vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
@@ -165,9 +166,12 @@ it('hides quota information only after a subsequent text confirmation and preser
   expect(screen.getByRole('button',{name:'Ocultar aviso de audio'})).toBeVisible();expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();
 });
 
-it('restores a preview when the session refuses late bytes for its reservation', async () => {
+it.each([
+  ['rejected', 'No pudimos agregar el audio'],
+  ['expired', 'tardó demasiado en prepararse'],
+] as const)('restores a recoverable recording as the preview when its reservation is %s', async (outcome, copy) => {
   Recorder.output = admittedAudioFixture();
-  handoff.fulfil.mockReturnValue(false);
+  handoff.fulfil.mockReturnValue(outcome);
   mount();
   fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
   await screen.findByRole('timer');
@@ -175,8 +179,83 @@ it('restores a preview when the session refuses late bytes for its reservation',
   await waitFor(() => expect(handoff.fulfil).toHaveBeenCalledTimes(1));
   // Nothing was admitted: the recording is offered back instead of being silently lost.
   expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('No pudimos enviar el audio');
+  expect(screen.getByRole('alert')).toHaveTextContent(copy);
   expect(send).not.toHaveBeenCalled();
+});
+it.each([
+  ['cancelled', null],
+  ['retired', null],
+  ['restricted', 'El chat ya no admite este audio'],
+] as const)('never resurrects a %s reservation as a preview', async (outcome, copy) => {
+  Recorder.output = admittedAudioFixture();
+  handoff.fulfil.mockReturnValue(outcome);
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  await screen.findByRole('timer');
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  await waitFor(() => expect(handoff.fulfil).toHaveBeenCalledTimes(1));
+  await act(async () => { await Promise.resolve(); });
+  expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  if (copy) expect(screen.getByRole('alert')).toHaveTextContent(copy); else expect(screen.queryByRole('alert')).toBeNull();
+});
+/** Gate only the first byte read: the detached recording's preparation stays pending until released. */
+function deferFirstPreparation() {
+  const original = Blob.prototype.arrayBuffer;
+  let release!: () => void, calls = 0;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  Object.defineProperty(Blob.prototype, 'arrayBuffer', { configurable: true, value: function (this: Blob) {
+    return ++calls === 1 ? gate.then(() => original.call(this)) : original.call(this);
+  } });
+  return release;
+}
+it('never overwrites a newer recording draft with an older detached outcome', async () => {
+  Recorder.output = admittedAudioFixture();
+  const release = deferFirstPreparation();
+  handoff.fulfil.mockReturnValue('rejected');
+  mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  await screen.findByRole('timer');
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  // A newer generation records and previews while the older bytes are still being prepared.
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  await screen.findByRole('timer');
+  fireEvent.click(screen.getByRole('button', { name: 'Detener' }));
+  await screen.findByLabelText('Vista previa del audio');
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  await act(async () => { release(); });
+  await waitFor(() => expect(handoff.fulfil).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Conservamos tu grabación actual');
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+});
+it('abandons a deferred preparation with feedback when the policy withdraws audio meanwhile', async () => {
+  Recorder.output = admittedAudioFixture();
+  const release = deferFirstPreparation();
+  const view = mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  await screen.findByRole('timer');
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  view.rerender(<AudioComposer policy={{ ...chatFixture().audioPolicy, enabled: false, unavailableReason: 'CHAT_NOT_WRITABLE' }} disabled={false} onSend={send} reserve={reserve} onDirtyChange={() => {}}/>);
+  await act(async () => { release(); });
+  await waitFor(() => expect(handoff.abandon).toHaveBeenCalledTimes(1));
+  expect(handoff.fulfil).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert')).toHaveTextContent('Los audios ya no están disponibles');
+  expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
+});
+it('lets a disposed composer hand late bytes to the session without presenting them', async () => {
+  Recorder.output = admittedAudioFixture();
+  const release = deferFirstPreparation();
+  handoff.fulfil.mockReturnValue('retired');
+  const view = mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  await screen.findByRole('timer');
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  view.unmount();
+  await act(async () => { release(); });
+  // The reservation, not the unmounted composer, decides; retired bytes are dropped.
+  await waitFor(() => expect(handoff.fulfil).toHaveBeenCalledTimes(1));
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
 });
 it('keeps recording through connection loss and submits the preview only on explicit send after recovery', async () => {
   Recorder.output = admittedAudioFixture();

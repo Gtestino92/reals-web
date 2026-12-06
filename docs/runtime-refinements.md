@@ -172,7 +172,7 @@ Branch `feature/chat-delivery-and-runtime-refinements`, base `5690187`. The poli
 
 ### Delivery state machine
 
-`queued → pending → (confirmed: removed) | uncertain | failed`. `preparing → queued` when a direct-send recording is fulfilled. A preparation that is abandoned or exceeds a limit is removed. `failed | uncertain → queued` only through an explicit Retry after a fresh reconciliation read. `failed | queued | preparing → removed` through Discard, Cancel or "Editar borrador". Going offline turns the queued head into `failed/offline`. Terminal, disposal and identity replacement clear the queue.
+`queued → pending → (confirmed: removed) | uncertain | failed`. `preparing → queued` when a direct-send recording is fulfilled. A preparation that is abandoned, refused, cancelled or older than 15 s is removed. `failed | uncertain → queued` only through an explicit Retry after a fresh reconciliation read. Once `ambiguous`, a later attempt returns to `uncertain`, never `failed`, except on an idempotency-conflict verdict. `failed | queued | preparing → removed` through Discard, Cancel or "Editar borrador", never for an ambiguous intent. Going offline turns the queued head into `failed/offline`, or back to `uncertain` when ambiguous. Revocation removes every intent the server cannot hold. Terminal, disposal and identity replacement clear the queue.
 
 ### Mutation and response ownership
 
@@ -182,11 +182,32 @@ Branch `feature/chat-delivery-and-runtime-refinements`, base `5690187`. The poli
 | POST response | `delivering` UUID, `lifetime` / `owns()`, identity | Removes the intent and acknowledges the message in one install; a late response after disposal is ignored |
 | Poll / reconciliation | Read generation, identity, retirement | `confirmFrom` by UUID and payload; one install with the messages; confirmation versions are counted once |
 | Lifecycle write | `writing` / `busy`, aborts reads; post-write load | Second Chat defers a lifecycle-conflict phase until reconciliation has run |
-| Reaction | Per-target pending map, limit 4, lifetime | Merges the canonical message or sets a per-target error |
+| Reaction | Per-target pending map, limit 4, lifetime, revocation fence | Merges the canonical message or sets a per-target error. Second Chat never merges into unreadable history |
+| Revocation (`USER_PAIR_BLOCKED`, `RESTRICTED`) | `observeAccess` and `pump` call `retireRevoked` | Retires unsent intents with one counted notice. Dispatch, admission, fulfilment, Retry and reactions are refused. Pending and ambiguous intents stay |
+| Reservation | `AudioPreparations` timer, `live()` (lifetime, identity, chat) | One explicit outcome per recording. Timers are cleared on dispose and Home return |
+| Audio quota | `AudioConsumption` token per policy read | A confirmation is counted once and dropped by the first sample read after it |
 | Offline / online | `offlineHold`; only Retry clears it | Never dispatches held intents |
 | Terminal / Home return | `returnToHome` / `finish` | Appends `unresolvedNotice`, clears the queue, retires reads |
 
-Invariants: one message POST in flight per session; no reordering; a UUID never carries a different payload; no automatic resend; a confirmed message is never shown together with its optimistic row; private content is never persisted.
+Invariants: one message POST in flight per session; no reordering; a UUID never carries a different payload; no automatic resend; a confirmed message is never shown together with its optimistic row; private content is never persisted; no ordinary dispatch after revocation; an ambiguous intent is never edited, discarded or reported as failed or unsent; confirmed audio is counted against the quota exactly once.
+
+### Independent corrective review (C01–C06)
+
+| Finding | Root cause | Correction | Tests |
+| --- | --- | --- | --- |
+| C01 Delivery after revocation | CONFIRMED: `pump()`, audio admission and reservation fulfilment did not check `RESTRICTED`; Retry checked it only for text. | A single `revoked` fence in both sessions, plus `retireRevoked()` from `observeAccess` and `pump`. A Second Chat late acknowledgement or reaction cannot reinstall unreadable or replaced history. | `fences ordinary delivery once a concurrent HEART reveals pair revocation…` (both delivery suites), `retires an in-flight intent as unsent…`, `never reinstalls history from a late acknowledgement…` |
+| C02 Uncertainty across attempts | CONFIRMED: a Retry rejected with 429 or authorization turned an `uncertain` intent into `failed`, enabling Edit/Discard and a new-UUID duplicate. | Sticky `ambiguous` and `attemptOutcome()`. Edit, Discard and the view buttons are refused while ambiguous. A later poll confirms exactly once. | `keeps an uncertain text/audio unresolved through a rejected same-UUID retry…` (both suites), `keeps an ambiguous intent uncertain…` |
+| C03 Audio quota across acknowledgements | CONFIRMED: the acknowledgement removed the audio from the queue while `remainingMessages` was stale. | `AudioConsumption` with read tokens; `session.audioPolicy` feeds the composer. | `counts an acknowledged reservation/preview audio against a stale quota…` (both suites), `counts confirmed audio…` |
+| C04 Detached preparation | CONFIRMED: a `false` fulfil resurrected cancelled, retired or unauthorized recordings as a preview. A preparation that never finished blocked the FIFO with no Cancel. | `ReservationOutcome`, a bounded 15 s preparation, "Cancelar envío" on `preparing` rows, and preview only for recoverable outcomes when the composer is idle. | `restores a recoverable recording…`, `never resurrects a … reservation…`, `never overwrites a newer recording draft…`, `abandons a deferred preparation…`, `lets a disposed composer…`, `releases a preparation that never completes…`, `retires a pending preparation with the session…` |
+| C05 Reply on "Editar borrador" | CONFIRMED: the reply was set only when the quote was valid, so an unrelated selection survived. | Exactly the failed message's own reply, or none. | `restores exactly the failed message reply…`, `keeps the non-empty draft…` (both chats) |
+| C06 Invitation dismissal | CONFIRMED: the confirmed cache initialized the card before the stored dismissal was checked. | `invitationDismissed()` takes precedence in initialization, revalidation and render. A definitive Contacts denial withdraws the cache; transient failures do not. | `keeps the invitation hidden after …`, `withdraws the confirmed invitation on definitive denial…` |
+
+Additional review:
+- Reactions keep per-target errors without claiming success (see policy).
+- Terminal notices now report mixed queues per item.
+- W2 completion and safety transitions are compatible with Backend `feature/chat-lifecycle-corrective` (`5f1e0b5`), read-only. Message writes now commit a due terminal outcome and then reject with the typed conflict already handled: First Chat `CHAT_EXPIRED`/`CHAT_ABANDONED`, Second Chat lifecycle conflicts reconciled. Reactions validate without side effects. No new public contract.
+
+Remaining: the 15 s preparation bound and the stale-quota hold are JSDOM-simulated only. A recording is recoverable only while its composer is mounted.
 
 ### W2 root causes (items 13–16)
 

@@ -5,6 +5,7 @@ import { prepareRecording, recordingMime } from './audio';
 import { ChatIcon } from './ChatIcon';
 import { preserveTextDraftFocus } from './ChatControls';
 import { MessageAudio, stopAudioWithin } from './MessageAudio';
+import type { AudioReservation, ReservationOutcome } from './audioReservation';
 
 type Phase = 'idle' | 'permission' | 'recording' | 'checking';
 type Draft = {
@@ -13,7 +14,7 @@ type Draft = {
   duration: number;
 };
 /** Session-owned handoff for a direct-send recording whose bytes are still being prepared. */
-export interface AudioHandoff { fulfil: (file: Blob, durationMillis: number) => boolean; abandon: () => void }
+export type AudioHandoff = AudioReservation;
 /**
  * Records and previews one audio at a time. Sending hands the immutable bytes to the session's delivery
  * queue: the composer never waits for the upload, and a direct send keeps preparing after the composer
@@ -95,6 +96,18 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     r.url = URL.createObjectURL(file);
     setDraft({ file, url: r.url, duration });
   };
+  /**
+   * Feedback for a detached recording's outcome. Only a recoverable recording returns as the single
+   * preview, and never over a newer recording or draft; discarded, revoked or retired bytes are dropped.
+   */
+  const settleDetached = (outcome: ReservationOutcome, file: Blob, duration: number) => {
+    const r = owner.current;
+    if (!r.alive || outcome === 'queued' || outcome === 'cancelled' || outcome === 'retired') return;
+    if (outcome === 'restricted') { setError('El chat ya no admite este audio. No se envió.'); return; }
+    if (r.phase !== 'idle' || r.url) { setError('No pudimos enviar el audio anterior. Conservamos tu grabación actual.'); return; }
+    keepPreview(file, duration);
+    setError(outcome === 'expired' ? 'El audio tardó demasiado en prepararse. Revisalo y volvé a enviarlo.' : 'No pudimos agregar el audio a los envíos pendientes. Revisalo y volvé a enviarlo.');
+  };
   /** Hand a previewed recording to the queue; the preview is released as soon as it is admitted. */
   const send = (current: Draft) => {
     const s = settings.current;
@@ -150,18 +163,18 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
           const native = new Blob(chunks, { type: recorder.mimeType });
           const bytes = await native.arrayBuffer(), current = settings.current.policy;
           if (reserved ? handoff() !== reserved : !owns()) return;
-          if (!current?.enabled || current.remainingMessages === 0) { reserved?.abandon(); return; }
+          if (!current?.enabled || current.remainingMessages === 0) {
+            if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError('Los audios ya no están disponibles en este chat. El audio no se envió.'); }
+            return;
+          }
           const prepared = prepareRecording(bytes, current.maxDurationMillis, current.maxFileSizeBytes);
           const duration = prepared.duration;
           // Normalize MIME only after binary admission; never transcode.
           const file = new Blob([prepared.bytes], { type: 'audio/mp4' });
           if (reserved) {
             detached.current.delete(recorder);
-            // The session refuses a stale reservation (sign-out, terminal chat, discarded intent).
-            if (!reserved.fulfil(file, duration) && r.alive && r.phase === 'idle' && !r.url) {
-              keepPreview(file, duration);
-              setError('No pudimos enviar el audio. Revisalo y volvé a enviarlo.');
-            }
+            // The session decides the outcome (sign-out, terminal chat, revocation, discarded intent, capacity).
+            settleDetached(reserved.fulfil(file, duration), file, duration);
             return;
           }
           if (!owns()) return;

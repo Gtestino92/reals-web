@@ -108,6 +108,8 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     } catch (error) {
       if (!signal.aborted) {
         if (error instanceof ApiError && (error.kind === 'authorization' || error.kind === 'invalid')) {
+          // Definitive denial withdraws the confirmed Home invitation; transient failures keep it.
+          recordInvitation(controller.snapshot.account?.id, null);
           release(); install(null);
         }
         setStale(true); setNotice([message, 'No pudimos consultar el estado. Reintentá la consulta.'].filter(Boolean).join(' '));

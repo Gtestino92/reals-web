@@ -391,3 +391,44 @@ it.each(['first', 'second'] as const)('%s retry resends an uncommitted message o
   expect(posts).toHaveLength(2);
   expect(posts[1]).toMatchObject({ clientMessageId, content: 'Sin confirmar' });
 });
+
+it.each(['first', 'second'] as const)('%s restores exactly the failed message reply when editing its draft', async kind => {
+  const chat = conversation(kind, false, true);
+  chat.write.mockRejectedValueOnce(new ApiError('backend', 400)).mockRejectedValueOnce(new ApiError('backend', 400));
+  const input = await screen.findByRole('textbox', { name: 'Mensaje' });
+  await waitFor(() => expect(input).toBeEnabled());
+  const selected = () => screen.queryByRole('complementary', { name: 'Respuesta seleccionada' });
+  // A failed message without a reply never inherits an unrelated selection.
+  fireEvent.change(input, { target: { value: 'Sin respuesta' } });
+  tap();
+  await screen.findByText('Falló el envío');
+  fireEvent.click(screen.getByRole('button', { name: /^Responder mensaje/ }));
+  expect(selected()).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Editar borrador' }));
+  expect(input).toHaveValue('Sin respuesta');
+  expect(selected()).toBeNull();
+  // A failed reply returns with its own, still eligible, target.
+  fireEvent.change(input, { target: { value: 'Con respuesta' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Responder mensaje/ }));
+  tap();
+  await screen.findByText('Falló el envío');
+  expect(selected()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Editar borrador' }));
+  expect(input).toHaveValue('Con respuesta');
+  expect(selected()).toBeVisible();
+  expect(chat.write).toHaveBeenCalledTimes(2);
+  expect(chat.write.mock.calls[1]?.[0]).toMatchObject({ replyTo: { type: 'MESSAGE', targetId: '1' } });
+});
+
+it.each(['first', 'second'] as const)('%s keeps the non-empty draft when a failed message cannot be edited into it', async kind => {
+  const chat = conversation(kind, false, true);
+  chat.write.mockRejectedValueOnce(new ApiError('backend', 400));
+  const input = await screen.findByRole('textbox', { name: 'Mensaje' });
+  await waitFor(() => expect(input).toBeEnabled());
+  fireEvent.change(input, { target: { value: 'Fallido' } });
+  tap();
+  await screen.findByText('Falló el envío');
+  fireEvent.change(input, { target: { value: 'Nuevo borrador' } });
+  expect(screen.getByRole('button', { name: 'Editar borrador' })).toBeDisabled();
+  expect(input).toHaveValue('Nuevo borrador');
+});

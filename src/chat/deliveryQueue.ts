@@ -1,3 +1,4 @@
+import { ApiError } from '../auth/api';
 import type { Message, Reply } from './contracts';
 
 /**
@@ -23,6 +24,12 @@ export interface Delivery {
   readonly phase: DeliveryPhase;
   /** A request for this UUID may have reached the server. */
   readonly dispatched: boolean;
+  /**
+   * Sticky: an earlier attempt ended without a definitive outcome, so the server may hold this UUID.
+   * A later rejection of a repeated attempt (rate limit, authorization, lifecycle) proves nothing
+   * about the earlier one; only authoritative history or an acknowledgement resolves it.
+   */
+  readonly ambiguous: boolean;
   /** Why a failed intent stopped: offline holds are never resumed without an explicit retry. */
   readonly failure: 'offline' | 'rejected' | null;
   /** False when the same UUID cannot be replayed (idempotency conflict). */
@@ -64,13 +71,13 @@ export class DeliveryQueue {
     const retained = audio.reduce((sum, item) => sum + (item.file?.size ?? 0), 0);
     return audio.length < DELIVERY_LIMITS.audio && retained + bytes <= DELIVERY_LIMITS.audioBytes && (quota === null || audio.length < quota);
   }
-  admit(intent: Omit<Delivery, 'key' | 'clientMessageId' | 'phase' | 'dispatched' | 'failure' | 'retryable'> & { phase: 'preparing' | 'queued' }) {
-    const delivery: Delivery = { ...intent, key: ++this.sequence, clientMessageId: crypto.randomUUID(), dispatched: false, failure: null, retryable: true };
+  admit(intent: Omit<Delivery, 'key' | 'clientMessageId' | 'phase' | 'dispatched' | 'ambiguous' | 'failure' | 'retryable'> & { phase: 'preparing' | 'queued' }) {
+    const delivery: Delivery = { ...intent, key: ++this.sequence, clientMessageId: crypto.randomUUID(), dispatched: false, ambiguous: false, failure: null, retryable: true };
     this.items = [...this.items, delivery];
     return delivery;
   }
   /** Replace one intent immutably. Payload fields cannot change once admitted, except preparation fulfilment. */
-  update(clientMessageId: string, patch: Partial<Pick<Delivery, 'phase' | 'dispatched' | 'failure' | 'retryable'>>) {
+  update(clientMessageId: string, patch: Partial<Pick<Delivery, 'phase' | 'dispatched' | 'ambiguous' | 'failure' | 'retryable'>>) {
     let updated: Delivery | null = null;
     this.items = this.items.map(item => item.clientMessageId === clientMessageId ? (updated = { ...item, ...patch }) : item);
     return updated;
@@ -94,6 +101,27 @@ export class DeliveryQueue {
     return confirmed;
   }
   clear() { const retired = this.items; this.items = []; return retired; }
+  /** Retire every intent that cannot have reached the server; unconfirmed ones stay visible. */
+  retireUnsent() {
+    const retired = this.items.filter(item => !mayBeCommitted(item));
+    if (retired.length) this.items = this.items.filter(item => mayBeCommitted(item));
+    return retired;
+  }
+}
+
+/** The server may hold this UUID: in flight, unconfirmed, or unconfirmed by an earlier attempt. */
+export const mayBeCommitted = (item: Delivery) => item.phase === 'pending' || item.phase === 'uncertain' || item.ambiguous;
+/**
+ * Classify one failed attempt. Without a response (network, 5xx, malformed acknowledgement) the
+ * outcome is unknown. A sticky ambiguous intent is never downgraded by a later rejection; only the
+ * server's idempotency verdict for this UUID (a different payload holds it) is definitive.
+ */
+export function attemptOutcome(item: Pick<Delivery, 'ambiguous'> | undefined, failure: unknown) {
+  const api = failure instanceof ApiError ? failure : null, code = api?.code ?? '';
+  const unknown = !api || api.status === 0 || api.status >= 500 || api.kind === 'invalid';
+  if (unknown || (item?.ambiguous && code !== 'CHAT_MESSAGE_IDEMPOTENCY_CONFLICT'))
+    return { phase: 'uncertain' as const, failure: null, ambiguous: true, retryable: true };
+  return { phase: 'failed' as const, failure: 'rejected' as const, ambiguous: false, retryable: !code.includes('IDEMPOTENCY') };
 }
 
 /** Head-of-line dispatch: later intents never overtake an earlier unresolved one. */
@@ -118,10 +146,33 @@ export function confirmsOutgoing(message: Message, outgoing: Outgoing, me: strin
 
 /**
  * Terminal cleanup distinguishes intents that may have reached the server from those that never
- * did. Only the former leave delivery unconfirmed.
+ * did, per item: a mixed queue is never reported as wholly delivered or wholly unsent.
  */
 export function unresolvedNotice(items: readonly Delivery[]) {
-  if (items.some(item => item.phase === 'pending' || item.phase === 'uncertain')) return 'No pudimos confirmar la entrega del mensaje.';
-  if (items.length) return 'Los mensajes pendientes no se enviaron.';
-  return '';
+  const unconfirmed = items.filter(mayBeCommitted).length, unsent = items.length - unconfirmed;
+  const parts: string[] = [];
+  if (unconfirmed) parts.push(unconfirmed === 1 ? 'No pudimos confirmar la entrega del mensaje.' : `No pudimos confirmar la entrega de ${unconfirmed} mensajes.`);
+  if (unsent) parts.push(unconfirmed
+    ? unsent === 1 ? 'El otro mensaje pendiente no se envió.' : `Los otros ${unsent} mensajes pendientes no se enviaron.`
+    : unsentNotice(unsent));
+  return parts.join(' ');
+}
+export const unsentNotice = (count: number) => count === 1 ? 'El mensaje pendiente no se envió.' : 'Los mensajes pendientes no se enviaron.';
+
+/**
+ * Confirmed audio that the displayed quota may not reflect yet. An acknowledgement removes the
+ * intent from the queue before the next policy sample, so the stale `remainingMessages` would admit
+ * one more audio. Each confirmed UUID is counted once, and only until a policy sample whose read
+ * began after the confirmation is installed. No extra request is made for this accounting.
+ */
+export class AudioConsumption {
+  private samples = 0;
+  private confirmed = new Map<string, number>();
+  /** A policy read starts; its token identifies which confirmations it can reflect. */
+  begin() { return ++this.samples; }
+  confirm(clientMessageId: string) { if (!this.confirmed.has(clientMessageId)) this.confirmed.set(clientMessageId, this.samples); }
+  /** A policy sample read with `token` was installed. */
+  reflect(token: number) { for (const [id, at] of this.confirmed) if (at < token) this.confirmed.delete(id); }
+  remaining(quota: number | null) { return quota === null ? null : Math.max(0, quota - this.confirmed.size); }
+  clear() { this.confirmed.clear(); }
 }

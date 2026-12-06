@@ -4,11 +4,10 @@ import type { SessionController } from '../auth/session';
 import { mergeMessages, parseChat, parseGuidance, parseExits, parseMutualExitAcknowledgement, parseMessage, chatMessageText, plainText, policy, mutualExitDeadline, str } from './contracts';
 import type { Chat, Exit, Message } from './contracts';
 import { messageRequest } from './messageRequest';
-import { DeliveryQueue, REACTION_LIMIT, confirmsOutgoing, dispatchable, pendingReactions, unresolvedNotice, withReaction, type Delivery, type ReplyPresentation, type Reactions } from './deliveryQueue';
+import { AudioConsumption, DeliveryQueue, REACTION_LIMIT, attemptOutcome, confirmsOutgoing, dispatchable, mayBeCommitted, pendingReactions, unresolvedNotice, unsentNotice, withReaction, type Delivery, type ReplyPresentation, type Reactions } from './deliveryQueue';
+import { AudioPreparations, type AudioReservation } from './audioReservation';
 export type FirstChatClosure = boolean | 'local-expiry';
 export type { Delivery } from './deliveryQueue';
-/** Owner of one admitted direct-send recording whose bytes are still being prepared. */
-export interface AudioReservation { fulfil: (file: Blob, durationMillis: number) => boolean; abandon: () => void }
 type ExitAction = 'mutual' | 'acceptance' | 'rejection' | 'timeout';
 const finishedMatchStates = ['VISUAL_PHASE','VISUAL_APPROVED','CHAT_REJECTED','VISUAL_REJECTED','EXPIRED'];
 interface State { exitAction: ExitAction | null; foregroundVerified: boolean; reactions: Reactions; audioAccess: CounterpartAudioAccess; decisionPending: 'approve' | 'reject' | null; guidancePending: boolean; deliveries: readonly Delivery[]; confirmationVersion: number; textConfirmationVersion: number; chat: Chat | null; messages: Message[]; exits: Exit[]; transientReadFailure: boolean; connectionError: string; recovering: boolean; retrying: boolean; busy: boolean; error: string; blocked: boolean; offset: number; historyLimited: boolean }
@@ -50,12 +49,31 @@ export class ChatSession {
   private offlineHold = false;
   /** An acknowledgement was installed; read authoritative lifecycle state once the queue drains. */
   private reconcileDue = false;
+  private consumption = new AudioConsumption();
+  private preparations = new AudioPreparations({
+    queue: this.queue, revoked: () => this.revoked,
+    maxFileSizeBytes: () => this.state.chat?.audioPolicy?.maxFileSizeBytes ?? null,
+    changed: notice => { this.install({ deliveries: this.queue.list, ...(notice ? { error: notice } : {}) }); void this.pump(); },
+  });
   get eligible() { return this.history.eligible; }
+  /** Authoritative pair revocation (USER_PAIR_BLOCKED or RESTRICTED access). Reads and safety stay available. */
+  private get revoked() { return this.history.access === 'RESTRICTED'; }
   private observeAccess = (access: CounterpartAudioAccess) => {
     if (access === 'RESTRICTED') this.hideContactRange();
     this.history.observe(access, messages => this.install({ messages, audioAccess: this.history.access,
       reactions: access === 'RESTRICTED' ? {} : this.state.reactions }));
+    if (this.revoked) this.retireRevoked();
   };
+  private retiredUnsent = 0;
+  /** Revocation stops ordinary dispatch at once: intents that cannot have reached the server are retired. */
+  private retireRevoked() {
+    const retired = this.queue.retireUnsent();
+    if (!retired.length || this.lifetime.signal.aborted) return;
+    if (!this.queue.list.length) this.offlineHold = false;
+    // Counted, never retained: the notice covers every intent retired since revocation.
+    this.retiredUnsent += retired.length;
+    this.install({ deliveries: this.queue.list, error: unsentNotice(this.retiredUnsent) });
+  }
   private listeners = new Set<() => void>();
   private lifetime = new AbortController();
   private read: AbortController | null = null;
@@ -101,7 +119,7 @@ export class ChatSession {
   }
   start() { if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.read = null; this.writing = false; this.delivering = null; this.drain = null; this.serial++; } }
   /** Retires reads, writes and every private payload. In-memory intents never survive the session. */
-  dispose() { this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.hideContactRange(); this.history.clear(); this.queue.clear(); this.offlineHold = false; this.reconcileDue = false; this.install({ foregroundVerified: false, reactions: {}, deliveries: [], messages: [], blocked: true, recovering: false, retrying: false }); this.lifetime.abort(); this.read?.abort(); }
+  dispose() { this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.hideContactRange(); this.history.clear(); this.queue.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = false; this.install({ foregroundVerified: false, reactions: {}, deliveries: [], messages: [], blocked: true, recovering: false, retrying: false }); this.lifetime.abort(); this.read?.abort(); }
   private hideContactRange(background = false) {
     const chat = this.state.chat;
     if (chat?.sharedContactRange) {
@@ -225,7 +243,7 @@ export class ChatSession {
     this.partner = partner;
     if (match.state !== 'CHAT_ACTIVE' && !finishedMatchStates.includes(str(match.state))) throw new ApiError('invalid');
     if (match.state !== 'CHAT_ACTIVE') { this.hideContactRange(); await this.presentDecision(signal); if (this.current(serial)) this.finish(this.state.decisionPending && match.state !== 'EXPIRED' ? '' : 'El chat terminó.'); return; }
-    const snapshotStarted = Date.now();
+    const snapshotStarted = Date.now(), policySample = this.consumption.begin();
     const raw = await this.request(chatPath, signal);
     if (!this.current(serial)) return;
     const received = Date.now();
@@ -257,6 +275,8 @@ export class ChatSession {
     const merged = this.history.finishRead(messages, !cursor);
     // Polling may confirm an intent before (or instead of) its acknowledgement: confirm by identity only.
     const confirmed = this.queue.confirmFrom(merged, this.me);
+    for (const item of confirmed) if (item.kind === 'audio') this.consumption.confirm(item.clientMessageId);
+    this.consumption.reflect(policySample);
     const foregroundVerified = epoch === this.disclosureEpoch && document.visibilityState === 'visible';
     // An older or background read may retain an existing range, but cannot grant a new one.
     if (this.history.access === 'RESTRICTED' || (!foregroundVerified && chat.sharedContactRange !== this.state.chat?.sharedContactRange)) delete chat.sharedContactRange;
@@ -420,11 +440,16 @@ export class ChatSession {
   }
   /** False when local backpressure (count, bytes or pending quota), not eligibility, refuses another intent. */
   get hasCapacity() { return this.queue.admits('text'); }
+  /** Displayed audio policy, with confirmed audio the last sample may not reflect counted against the quota. */
+  get audioPolicy() {
+    const policy = this.state.chat?.audioPolicy ?? null, remaining = this.consumption.remaining(policy?.remainingMessages ?? null);
+    return policy && remaining !== policy.remainingMessages ? { ...policy, remainingMessages: remaining } : policy;
+  }
   /** Local audio backpressure (count, retained bytes, pending quota); eligibility is checked separately. */
-  get audioCapacity() { return this.queue.admits('audio', 0, this.state.chat?.audioPolicy?.remainingMessages ?? null); }
+  get audioCapacity() { return this.queue.admits('audio', 0, this.audioPolicy?.remainingMessages ?? null); }
   canAdmitAudio(bytes = 0) {
-    const a = this.state.chat?.audioPolicy;
-    return this.conversational && !!a?.enabled && a.remainingMessages !== 0 && bytes <= a.maxFileSizeBytes &&
+    const a = this.audioPolicy;
+    return this.conversational && !this.revoked && !!a?.enabled && a.remainingMessages !== 0 && bytes <= a.maxFileSizeBytes &&
       this.queue.admits('audio', bytes, a.remainingMessages);
   }
   /** Lifecycle mutations other than safety wait for ordinary delivery to settle. */
@@ -452,29 +477,13 @@ export class ChatSession {
     const { clientMessageId } = this.queue.admit({ kind: 'audio', scope: this.chatId, content: null, file: null, durationMillis: null, replyTo: deliveryText(replyTo), quote: replyTo, phase: 'preparing' });
     this.install({ deliveries: this.queue.list });
     const lifetime = this.lifetime;
-    const live = () => lifetime === this.lifetime && !this.terminal && this.owned();
-    return {
-      fulfil: (file, duration) => {
-        if (!live() || this.queue.find(clientMessageId)?.phase !== 'preparing') return false;
-        const policy = this.state.chat?.audioPolicy;
-        const retained = this.queue.list.reduce((sum, item) => sum + (item.file?.size ?? 0), 0);
-        if (file.type !== 'audio/mp4' || (policy && file.size > policy.maxFileSizeBytes) || retained + file.size > 6 * 1024 * 1024) {
-          this.queue.remove(clientMessageId); this.install({ deliveries: this.queue.list }); void this.pump(); return false;
-        }
-        this.queue.fulfil(clientMessageId, file, duration, 'queued');
-        this.install({ deliveries: this.queue.list });
-        void this.pump();
-        return true;
-      },
-      abandon: () => {
-        if (!live() || this.queue.find(clientMessageId)?.phase !== 'preparing') return;
-        this.queue.remove(clientMessageId); this.install({ deliveries: this.queue.list }); void this.pump();
-      },
-    };
+    return this.preparations.track(clientMessageId, () => lifetime === this.lifetime && !this.terminal && this.owned());
   }
   /** Dispatch the next intent when nothing else is in flight; returns the running delivery chain. */
   private pump(): Promise<void> | undefined {
     if (this.delivering || this.terminal || !this.owned()) return;
+    // A late acknowledgement or reconciliation after revocation never restarts ordinary dispatch.
+    if (this.revoked) this.retireRevoked();
     if (!this.queue.list.length) {
       this.offlineHold = false;
       if (this.reconcileDue && !this.writing && this.network !== 'offline') { this.reconcileDue = false; return this.reconcile(false); }
@@ -482,10 +491,13 @@ export class ChatSession {
     }
     const head = this.queue.head;
     if (this.offlineHold) {
-      if (head?.phase === 'queued') { this.queue.update(head.clientMessageId, { phase: 'failed', failure: 'offline' }); this.install({ deliveries: this.queue.list }); }
+      if (head?.phase === 'queued') {
+        this.queue.update(head.clientMessageId, head.ambiguous ? { phase: 'uncertain' } : { phase: 'failed', failure: 'offline' });
+        this.install({ deliveries: this.queue.list });
+      }
       return;
     }
-    if (this.network === 'offline' || this.state.blocked || this.writing || this.state.busy || !this.rules.ordinary || this.checkAbsoluteDeadline()) return;
+    if (this.revoked || this.network === 'offline' || this.state.blocked || this.writing || this.state.busy || !this.rules.ordinary || this.checkAbsoluteDeadline()) return;
     const next = dispatchable(this.queue);
     if (!next) {
       if (this.reconcileDue && !this.queue.list.some(item => item.phase === 'preparing' || item.phase === 'queued')) { this.reconcileDue = false; return this.reconcile(false); }
@@ -516,17 +528,18 @@ export class ChatSession {
     if (message && !failure) {
       // The acknowledged bubble replaces its optimistic row in the same installation.
       const confirmed = this.queue.remove(id);
+      if (intent.kind === 'audio') this.consumption.confirm(id);
       this.reconcileDue = true;
       this.install({ messages: this.history.acknowledge(message), deliveries: this.queue.list, reactions: this.settledReactions(this.state.messages),
         ...(confirmed ? { confirmationVersion: this.state.confirmationVersion + 1, textConfirmationVersion: this.state.textConfirmationVersion + Number(confirmed.kind === 'text') } : {}) });
       return this.pump();
     }
     if (this.terminalError(failure)) return;
-    // A poll may already have confirmed this UUID while its response was lost.
-    if (this.queue.find(id)) {
-      const ambiguous = !(failure instanceof ApiError) || failure.status === 0 || failure.status >= 500 || failure.kind === 'invalid';
-      const code = failure instanceof ApiError ? failure.code : '';
-      this.queue.update(id, { phase: ambiguous ? 'uncertain' : 'failed', failure: ambiguous ? null : 'rejected', retryable: !code.includes('IDEMPOTENCY') });
+    // A poll may already have confirmed this UUID while its response was lost. An earlier unknown
+    // outcome stays unconfirmed whatever this attempt's rejection says.
+    const current = this.queue.find(id);
+    if (current) {
+      this.queue.update(id, attemptOutcome(current, failure));
       this.install({ deliveries: this.queue.list });
     }
     // Read authoritative history and lifecycle before any retry; never resend automatically.
@@ -564,16 +577,16 @@ export class ChatSession {
     finally { if (lifetime === this.lifetime) { this.install({ retrying: false }); settle(); } }
     const current = this.queue.head;
     if (lifetime !== this.lifetime || current?.clientMessageId !== head.clientMessageId || (current.phase !== 'failed' && current.phase !== 'uncertain') ||
-        this.state.blocked || this.network === 'offline' || (current.kind === 'text' && this.history.access === 'RESTRICTED') || !this.rules.ordinary) return;
+        this.state.blocked || this.network === 'offline' || this.revoked || !this.rules.ordinary) return;
     this.offlineHold = false;
     this.queue.update(current.clientMessageId, { phase: 'queued', failure: null });
     this.install({ deliveries: this.queue.list });
     return this.pump();
   };
-  /** Discard an intent that is known not to be delivered: failed, queued or still preparing. */
+  /** Discard an intent that is known not to be delivered: failed, queued or still preparing, never one the server may hold. */
   discard = (clientMessageId: string) => {
     const item = this.queue.find(clientMessageId);
-    if (!item || (item.phase !== 'failed' && item.phase !== 'queued' && item.phase !== 'preparing')) return null;
+    if (!item || mayBeCommitted(item) || (item.phase !== 'failed' && item.phase !== 'queued' && item.phase !== 'preparing')) return null;
     this.queue.remove(clientMessageId);
     this.install({ deliveries: this.queue.list });
     void this.pump();
@@ -582,7 +595,7 @@ export class ChatSession {
   /** Return a definitively failed text for editing. A changed payload always gets a new UUID. */
   editFailed = (clientMessageId: string) => {
     const item = this.queue.find(clientMessageId);
-    if (!item || item.phase !== 'failed' || item.kind !== 'text') return null;
+    if (!item || item.phase !== 'failed' || item.ambiguous || item.kind !== 'text') return null;
     return this.discard(clientMessageId)?.content ?? null;
   };
   checkExitTimeout = () => {
@@ -630,7 +643,7 @@ export class ChatSession {
    * time; different targets are independent and never wait for message delivery.
    */
   react(id: string) {
-    if (!this.rules.ordinary || this.terminal || !this.owned() || this.writing || this.state.busy || this.state.blocked || this.network === 'offline' ||
+    if (!this.rules.ordinary || this.terminal || !this.owned() || this.revoked || this.writing || this.state.busy || this.state.blocked || this.network === 'offline' ||
         !this.eligible.has(id) || this.state.reactions[id] === 'pending' || pendingReactions(this.state.reactions) >= REACTION_LIMIT) return;
     const lifetime = this.lifetime;
     const owns = () => lifetime === this.lifetime && !lifetime.signal.aborted && !this.terminal && this.owned();

@@ -107,7 +107,8 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     const content = session.editFailed(delivery.clientMessageId);
     if (content === null) return;
     setDraft(content);
-    if (delivery.quote && session.replyAvailable(delivery.quote)) setReply({ previewText: null, ...delivery.quote });
+    // The restored draft carries exactly its own reply: none, or the original target while still eligible.
+    setReply(delivery.quote && session.canSelectReply && session.replyAvailable(delivery.quote) ? { previewText: null, ...delivery.quote } : null);
     text.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
@@ -322,9 +323,9 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
         // Only the head can block dispatch, so only the head offers retry or edit.
         const head = index === 0, quote = d.quote;
         return <OutgoingMessage key={d.key} verifying={head && state.retrying} navigate={() => navigateQuote(quote)} message={d} continuation={index > 0 || state.messages.at(-1)?.senderId === me} quote={quote ? replyPreview({ previewText: null, ...quote },me,chat?.partner.userId,partner) : null}>
-          {head && (d.phase === 'failed' || d.phase === 'uncertain') && d.retryable && <DeliveryRetryButton retrying={state.retrying} disabled={state.busy || state.recovering || !p.ordinary} onRetry={() => void session.retry()}/>}
-          {head && d.phase === 'failed' && d.kind === 'text' && <button disabled={disabled || state.retrying || !!draft} title={draft ? 'Enviá o borrá el mensaje actual para editar este envío.' : undefined} onClick={() => editFailed(d)}>Editar borrador</button>}
-          {(d.phase === 'failed' || (d.phase === 'queued' && suspended)) && <button disabled={state.retrying} onClick={() => session.discard(d.clientMessageId)}>{d.phase === 'failed' ? 'Descartar envío' : 'Cancelar envío'}</button>}
+          {head && (d.phase === 'failed' || d.phase === 'uncertain') && d.retryable && state.audioAccess !== 'RESTRICTED' && <DeliveryRetryButton retrying={state.retrying} disabled={state.busy || state.recovering || !p.ordinary} onRetry={() => void session.retry()}/>}
+          {head && d.phase === 'failed' && !d.ambiguous && d.kind === 'text' && <button disabled={disabled || state.retrying || !!draft} title={draft ? 'Enviá o borrá el mensaje actual para editar este envío.' : undefined} onClick={() => editFailed(d)}>Editar borrador</button>}
+          {((d.phase === 'failed' && !d.ambiguous) || d.phase === 'preparing' || (d.phase === 'queued' && suspended)) && <button disabled={state.retrying} onClick={() => session.discard(d.clientMessageId)}>{d.phase === 'failed' ? 'Descartar envío' : 'Cancelar envío'}</button>}
         </OutgoingMessage>;
       })}
     </ol>
@@ -334,7 +335,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     <form hidden={p.decisionOnly || !!p.pending} className="chat-composer" onSubmit={e => { e.preventDefault(); if (textEnabled && !composing.current && chatMessageText(draft)) sendText(); }}>
       {!session.hasCapacity && <p className="chat-composer-error" role="status">Hay demasiados mensajes pendientes. Esperá a que se envíen; conservamos tu borrador.</p>}
       {reply && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,chat?.partner.userId,chat?.partner.displayName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" onMouseDown={event => preserveTextDraftFocus(event, text.current)} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
-      <AudioComposer key={audioEpoch} textDraft={text} textConfirmationVersion={state.textConfirmationVersion} policy={chat?.audioPolicy ?? null} writeUnverified={state.blocked || state.recovering} disabled={state.blocked && !state.transientReadFailure || !p.ordinary || state.busy || dialog !== null} capacity={session.audioCapacity} onDirtyChange={setAudioDirty}
+      <AudioComposer key={audioEpoch} textDraft={text} textConfirmationVersion={state.textConfirmationVersion} policy={session.audioPolicy} writeUnverified={state.blocked || state.recovering} disabled={state.blocked && !state.transientReadFailure || !p.ordinary || state.busy || dialog !== null} capacity={session.audioCapacity} onDirtyChange={setAudioDirty}
         onSend={(file, duration) => { const admitted = !!session.send('', reply, file, duration); if (admitted) { setReply(null); jumpToLatest(); } return admitted; }}
         reserve={() => { const reserved = session.reserveAudio(reply); if (reserved) { setReply(null); jumpToLatest(); } return reserved; }}>{microphone => <>
         {!!draft && !chatMessageText(draft) && <p>Usá texto sin caracteres de control. Máximo 1000 caracteres.</p>}
