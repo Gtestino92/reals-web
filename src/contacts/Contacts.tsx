@@ -322,8 +322,8 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
                 void pick(chooser ?? choiceFor('REPLACE', status), google);
               }
             }}
-          >{googleFailed ? 'Reintentar conexión con Google' : 'Importar desde Google'}</button></>}
-          {chooser && <button disabled={busy} onClick={release}>Cambiar operación</button>}
+          >{googleFailed ? 'Reintentar conexión con Google' : 'Importar desde Google (elegir cuenta)'}</button></>}
+          {chooser && <button disabled={busy} onClick={release}>Volver a elegir operación</button>}
         </>}
       </>}
       {phase === 'provider' && <button onClick={release}>Cancelar</button>}

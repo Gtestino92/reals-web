@@ -73,7 +73,7 @@ it('keeps the composer, draft, focus and reply mounted through temporary restric
   await act(async () => { await session.refresh(); });
   expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input); expect(input).toHaveValue('Borrador en curso'); expect(input).toHaveFocus();
   expect(send).toBeEnabled(); expect(input.closest('form')).not.toHaveAttribute('aria-busy', 'true');
-  expect(screen.getByText('La solicitud venció. Pueden seguir conversando.')).toBeVisible();
+  expect(screen.getByText('La solicitud venció.')).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Finalizar el chat' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Seguir conversando' })).toBeNull();
   expect(screen.queryByText('Verificando el estado del chat…')).toBeNull();
