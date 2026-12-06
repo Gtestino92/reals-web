@@ -47,6 +47,36 @@
   border:1px solid var(--color-outline);
   border-radius:var(--radius-row);
 }
+.contacts .contact-invalid {
+  border:1px solid var(--color-outline-variant);
+  border-radius:var(--radius-row);
+  padding:12px;
+  overflow-wrap:anywhere;
+}
+.contact-invalid summary {
+  cursor:pointer;
+  font-weight:600;
+}
+.contacts .contact-invalid .contact-hint {
+  margin-top:10px;
+}
+.contact-invalid-rows {
+  list-style:none;
+  padding:0;
+  margin:12px 0 0;
+  max-height:32dvh;
+  overflow-y:auto;
+}
+.contact-invalid-rows li {
+  display:grid;
+  gap:4px;
+  padding:10px 0;
+  border-top:1px solid var(--color-outline-variant);
+}
+.contact-invalid-rows small {
+  font-size:.85rem;
+  line-height:1.4;
+}
 .contacts input[type=checkbox] { accent-color:var(--color-primary); }
 .contacts .country-dialog { box-sizing:border-box; width:min(28rem,94vw); max-height:80dvh; padding:18px; border:1px solid var(--color-outline-variant); border-radius:var(--radius-card); color:var(--color-on-surface); background:var(--color-surface); }
 .country-dialog[open] { display:flex; flex-direction:column; gap:12px; }

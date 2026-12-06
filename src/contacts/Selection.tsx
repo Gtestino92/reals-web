@@ -13,12 +13,25 @@ interface Group { number: string; name: string; indices: number[] }
 
 function review(rows: ContactRow[], country: CountryCode | undefined) {
   const groups = new Map<string, Group>();
-  const invalid: ContactRow[] = [];
+  const invalid: { row: ContactRow; reason: string }[] = [];
   rows.forEach((row, index) => {
     const international = row.number.startsWith('+');
-    const parsed = (international || country) && row.number.length <= 64 && /^\+?[0-9(][0-9 ().-]*$/.test(row.number)
+    const formatAllowed = row.number.length <= 64 &&
+      /^\+?[0-9(][0-9 ().-]*$/.test(row.number);
+    const parsed = (international || country) && formatAllowed
       ? parsePhoneNumberFromString(row.number, { ...(!international && country ? { defaultCountry: country } : {}), extract: false }) : undefined;
-    if (!parsed?.isValid()) { invalid.push(row); return; }
+
+    if (!parsed?.isValid()) {
+      const reason = !formatAllowed
+        ? 'Revisá el formato del teléfono en tu agenda.'
+        : !international && !country
+          ? 'Elegí un país para interpretar este número.'
+          : international
+            ? 'Revisá el prefijo internacional y el número.'
+            : 'Número no válido para el país seleccionado.';
+      invalid.push({ row, reason });
+      return;
+    }
     const group = groups.get(parsed.number) ?? { number: parsed.number, name: '', indices: [] };
     if (!group.name && row.name.trim()) group.name = row.name.trim();
     group.indices.push(index);
@@ -132,8 +145,17 @@ export function Selection({ rows, countryCode, mode, initial, disabled, pending 
     <div className="contact-rows">{visibleGroups.map(group => <label key={group.number}><input type="checkbox" checked={numbers.has(group.number)}
       onChange={e => toggle([group], e.target.checked)}/><span>{group.name || 'Sin nombre'} · {group.number}</span></label>)}</div>
     {!!contactSearch && !visibleGroups.length && <p>No se encontraron contactos.</p>}
-    {!!invalid.length && <details><summary>Teléfonos sin incluir ({invalid.length})</summary><p>Revisá el país o el formato en tu agenda.</p>
-      {invalid.map((row, i) => <p key={i}>{row.name || 'Sin nombre'} · {row.number}</p>)}</details>}
+    {!!invalid.length && <details className="contact-invalid">
+      <summary>Teléfonos sin incluir ({invalid.length})</summary>
+      <p className="contact-hint">Estos teléfonos no se sincronizarán. Revisá el país seleccionado o corregilos en tu agenda.</p>
+      <ul className="contact-invalid-rows">
+        {invalid.map(({ row, reason }, i) => <li key={i}>
+          <strong>{row.name.trim() || 'Sin nombre'}</strong>
+          <span>{row.number}</span>
+          <small>{reason}</small>
+        </li>)}
+      </ul>
+    </details>}
     <p role="status">{numbers.size} {numbers.size === 1 ? 'teléfono seleccionado' : 'teléfonos seleccionados'}{numbers.size > 2000 && ' · Elegí hasta 2000 teléfonos.'}</p>
     <button className="contact-primary" aria-busy={pending} disabled={disabled || !numbers.size || numbers.size > 2000} onClick={() => confirm([...numbers])}>{action}</button>
     <button onClick={cancel}>Cancelar selección</button>
