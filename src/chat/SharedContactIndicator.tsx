@@ -1,6 +1,7 @@
 ﻿import { useEffect, useId, useRef, useState } from 'react';
 
 import { ChatIcon } from './ChatIcon';
+import { preserveTextDraftFocus } from './ChatControls';
 
 export const rangeLabels = {
   ONE_TO_FIVE: 'Entre 1 y 5 contactos en común',
@@ -50,8 +51,12 @@ export function SharedContactIndicator({ owner, chat, range }: { owner: string; 
         <path d="M8 7.5v3.25" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round"/>
       </svg>
     </button>
-    <button className="contact-indicator-dismiss" aria-label="Descartar indicador de contactos en común" onClick={() => {
-      root.current?.closest('header')?.querySelector('h2')?.focus({ preventScroll: true });
+    <button className="contact-indicator-dismiss" aria-label="Descartar indicador de contactos en común"
+      onPointerDown={event => preserveTextDraftFocus(event, root.current?.closest('.first-chat')?.querySelector<HTMLTextAreaElement>('.chat-composer textarea'))}
+      onMouseDown={event => preserveTextDraftFocus(event, root.current?.closest('.first-chat')?.querySelector<HTMLTextAreaElement>('.chat-composer textarea'))}
+      onClick={() => {
+      const draft = root.current?.closest('.first-chat')?.querySelector<HTMLTextAreaElement>('.chat-composer textarea');
+      if (!draft || document.activeElement !== draft) root.current?.closest('header')?.querySelector('h2')?.focus({ preventScroll: true });
       setOpen(false); setDismissed(true);
       try { localStorage.setItem(key, 'dismissed'); } catch { /* Keep dismissal for this view. */ }
     }}><ChatIcon name="close"/></button>
