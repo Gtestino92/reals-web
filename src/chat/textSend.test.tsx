@@ -134,7 +134,7 @@ it.each(['first', 'second'] as const)('%s keeps one focused field through consec
 
 it.each([
   ['first', 'failed'], ['first', 'uncertain'], ['second', 'failed'], ['second', 'uncertain'],
-] as const)('%s preserves a draft with %s delivery', async (kind, phase) => {
+] as const)('%s keeps a %s delivery on its own row and leaves the composer free', async (kind, phase) => {
   const chat = conversation(kind);
   chat.write.mockRejectedValueOnce(phase === 'failed' ? new ApiError('backend', 400) : new ApiError('network'));
   const input = await screen.findByRole('textbox', { name: 'Mensaje' });
@@ -145,7 +145,15 @@ it.each([
   await screen.findByText(phase === 'failed' ? 'Falló el envío' : 'Sin confirmar');
   expect(chat.write).toHaveBeenCalledOnce();
   expect(field()).toBe(input);
+  // The admitted payload stays on its row; it is never silently restored for a resend with a new UUID.
+  expect(input).toHaveValue('');
+  expect(screen.getByText('Conservar este borrador')).toBeVisible();
+  const edit = screen.queryByRole('button', { name: 'Editar borrador' });
+  if (phase === 'uncertain') { expect(edit).toBeNull(); return; }
+  fireEvent.click(edit!);
   expect(input).toHaveValue('Conservar este borrador');
+  expect(screen.queryByText('Falló el envío')).toBeNull();
+  expect(chat.write).toHaveBeenCalledOnce();
 });
 
 it.each(['first', 'second'] as const)('%s leaves focus outside the composer after explicit blur and terminal reconciliation', async kind => {
@@ -224,7 +232,8 @@ it.each(['first', 'second'] as const)('%s retains an identical newly edited draf
   tap();
   fireEvent.change(input, { target: { value: 'Otro' } });
   fireEvent.change(input, { target: { value: 'Igual' } });
-  expect(submit()).toBeDisabled();
+  // The composer never waits for delivery; confirmation of the first text never clears this new draft.
+  expect(submit()).toBeEnabled();
   await chat.confirm();
   expect(input).toHaveValue('Igual');
   expect(submit()).toBeEnabled();
@@ -298,7 +307,7 @@ it.each(['first', 'second'] as const)('%s retains a malformed text acknowledgeme
   fireEvent.submit(input.closest('form')!);
   expect(post).toHaveBeenCalledOnce();
   expect(submit()).toBeDisabled();
-  expect(input).toHaveValue('Sin confirmar');
+  expect(input).toHaveValue('');
 });
 
 it.each(['first', 'second'] as const)('%s merges incoming text and reactions around the POST cursor', async kind => {
@@ -381,4 +390,45 @@ it.each(['first', 'second'] as const)('%s retry resends an uncommitted message o
   const { posts, clientMessageId } = await uncertainSend(kind, false);
   expect(posts).toHaveLength(2);
   expect(posts[1]).toMatchObject({ clientMessageId, content: 'Sin confirmar' });
+});
+
+it.each(['first', 'second'] as const)('%s restores exactly the failed message reply when editing its draft', async kind => {
+  const chat = conversation(kind, false, true);
+  chat.write.mockRejectedValueOnce(new ApiError('backend', 400)).mockRejectedValueOnce(new ApiError('backend', 400));
+  const input = await screen.findByRole('textbox', { name: 'Mensaje' });
+  await waitFor(() => expect(input).toBeEnabled());
+  const selected = () => screen.queryByRole('complementary', { name: 'Respuesta seleccionada' });
+  // A failed message without a reply never inherits an unrelated selection.
+  fireEvent.change(input, { target: { value: 'Sin respuesta' } });
+  tap();
+  await screen.findByText('Falló el envío');
+  fireEvent.click(screen.getByRole('button', { name: /^Responder mensaje/ }));
+  expect(selected()).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Editar borrador' }));
+  expect(input).toHaveValue('Sin respuesta');
+  expect(selected()).toBeNull();
+  // A failed reply returns with its own, still eligible, target.
+  fireEvent.change(input, { target: { value: 'Con respuesta' } });
+  fireEvent.click(screen.getByRole('button', { name: /^Responder mensaje/ }));
+  tap();
+  await screen.findByText('Falló el envío');
+  expect(selected()).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Editar borrador' }));
+  expect(input).toHaveValue('Con respuesta');
+  expect(selected()).toBeVisible();
+  expect(chat.write).toHaveBeenCalledTimes(2);
+  expect(chat.write.mock.calls[1]?.[0]).toMatchObject({ replyTo: { type: 'MESSAGE', targetId: '1' } });
+});
+
+it.each(['first', 'second'] as const)('%s keeps the non-empty draft when a failed message cannot be edited into it', async kind => {
+  const chat = conversation(kind, false, true);
+  chat.write.mockRejectedValueOnce(new ApiError('backend', 400));
+  const input = await screen.findByRole('textbox', { name: 'Mensaje' });
+  await waitFor(() => expect(input).toBeEnabled());
+  fireEvent.change(input, { target: { value: 'Fallido' } });
+  tap();
+  await screen.findByText('Falló el envío');
+  fireEvent.change(input, { target: { value: 'Nuevo borrador' } });
+  expect(screen.getByRole('button', { name: 'Editar borrador' })).toBeDisabled();
+  expect(input).toHaveValue('Nuevo borrador');
 });

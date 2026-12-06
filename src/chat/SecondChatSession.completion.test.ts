@@ -3,7 +3,7 @@ import { MUTUAL_COMPLETION_NOTICE, SecondChatSession } from './SecondChatSession
 import { secondChatResponse, secondHarness } from './secondFixtures';
 import { messageFixture } from './fixtures';
 import { ApiError } from '../auth/api';
-import type { Outgoing } from './messageRequest';
+import type { Delivery } from './deliveryQueue';
 
 function harness() { const h = secondHarness(); const session = new SecondChatSession(h.controller, 'connection', 'm', 'me'); return { ...h, session }; }
 const evidence = { connectionId: 'connection', matchId: 'm', chatId: 'c', account: 'me' };
@@ -85,18 +85,19 @@ it('an ambiguous acceptance is never repeated; the reconciliation status confirm
   expect(h.session.getSnapshot().returnHome).toBe(MUTUAL_COMPLETION_NOTICE);
 });
 
-it('an unresolved delivery outcome keeps the terminal screen; a lifecycle conflict never flashes a failed retry first', async () => {
+it('an unresolved delivery never holds a confirmed mutual completion; a lifecycle conflict never flashes a failed retry first', async () => {
   const h = harness(); await h.session.refresh();
   const base = h.request.getMockImplementation()!;
   h.request.mockImplementation(async (...args) => {
     if (args[2] === 'POST' && args[0].endsWith('/messages')) { finish(h); throw new ApiError('backend', 409, 'SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED'); }
     return base(...args);
   });
-  const phases: Outgoing['phase'][] = [];
-  h.session.subscribe(() => { const o = h.session.getSnapshot().outgoing; if (o && phases.at(-1) !== o.phase) phases.push(o.phase); });
+  const phases: Delivery['phase'][] = [];
+  h.session.subscribe(() => { const o = h.session.getSnapshot().deliveries[0]; if (o && phases.at(-1) !== o.phase) phases.push(o.phase); });
   await h.session.send('Hola', null);
-  expect(phases).toEqual(['pending', 'failed']);
-  expect(h.session.getSnapshot()).toMatchObject({ returnHome: null, notice: expect.stringContaining('No pudimos confirmar la entrega') });
+  expect(phases).toEqual(['queued', 'pending']);
+  // History was reconciled once; the unconfirmed outcome travels with the authoritative completion notice.
+  expect(h.session.getSnapshot()).toMatchObject({ returnHome: `${MUTUAL_COMPLETION_NOTICE} No pudimos confirmar la entrega del mensaje.`, deliveries: [], terminalEvidence: evidence });
 });
 
 it('a confirmed delivery during completion still retires the live chat once reconciled', async () => {
@@ -104,7 +105,7 @@ it('a confirmed delivery during completion still retires the live chat once reco
   const base = h.request.getMockImplementation()!;
   h.request.mockImplementation(async (...args) => { const value = await base(...args); if (args[2] === 'POST' && args[0].endsWith('/messages')) { finish(h); throw new ApiError('network'); } return value; });
   await h.session.send('Hola', null);
-  expect(h.session.getSnapshot()).toMatchObject({ returnHome: MUTUAL_COMPLETION_NOTICE, outgoing: null });
+  expect(h.session.getSnapshot()).toMatchObject({ returnHome: MUTUAL_COMPLETION_NOTICE, deliveries: [] });
 });
 
 it('a confirmed safety cancellation carries terminal evidence; a block does not', async () => {
@@ -135,8 +136,8 @@ it('an explicit delivery retry waiting on a failing older poll still performs on
     return base(...args);
   });
   await h.session.send('Hola', null);
-  const id = h.session.getSnapshot().outgoing?.clientMessageId;
-  expect(h.session.getSnapshot().outgoing?.phase).toBe('uncertain');
+  const id = h.session.getSnapshot().deliveries[0]?.clientMessageId;
+  expect(h.session.getSnapshot().deliveries[0]?.phase).toBe('uncertain');
   failPoll = true;
   const poll = h.session.refresh(false, true);
   await vi.waitFor(() => expect(release).toBeDefined());
@@ -145,5 +146,5 @@ it('an explicit delivery retry waiting on a failing older poll still performs on
   release?.(); await poll; await retry;
   const posts = h.request.mock.calls.filter(c => c[2] === 'POST' && c[0].endsWith('/messages')).map(c => (c[3] as { clientMessageId: string }).clientMessageId);
   expect(posts).toEqual([id, id]);
-  expect(h.session.getSnapshot()).toMatchObject({ outgoing: null, retrying: false });
+  expect(h.session.getSnapshot()).toMatchObject({ deliveries: [], retrying: false });
 });

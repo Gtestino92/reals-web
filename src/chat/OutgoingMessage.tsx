@@ -1,25 +1,35 @@
 import type { ReactNode } from 'react';
-import type { Outgoing } from './messageRequest';
+import type { Delivery } from './deliveryQueue';
 import { ReplyQuote } from './ReplyQuote';
 import { ChatIcon } from './ChatIcon';
 
+const phaseLabel = (delivery: Delivery, verifying: boolean) => {
+  if (delivery.phase === 'preparing') return 'Preparando audio…';
+  if (delivery.phase === 'queued') return 'En cola';
+  if (delivery.phase === 'pending') return 'Enviando…';
+  if (verifying) return 'Verificando el envío…';
+  if (delivery.phase === 'uncertain') return 'Sin confirmar';
+  return delivery.failure === 'offline' ? 'Falló el envío. Sin conexión.' : 'Falló el envío';
+};
+
+/** One admitted intent, rendered after confirmed history in admission order. Never a confirmed bubble. */
 export function OutgoingMessage({ message, continuation, quote, navigate, verifying = false, children }: {
-  navigate?: (() => boolean) | undefined; message: Outgoing; verifying?: boolean; continuation: boolean; quote: { label: string; text: string } | null; children: ReactNode;
+  navigate?: (() => boolean) | undefined; message: Delivery; verifying?: boolean; continuation: boolean; quote: { label: string; text: string } | null; children?: ReactNode;
 }) {
-  const pending = message.phase === 'pending';
-  return <li className={`chat-message-row outgoing${continuation ? ' chat-message-continuation' : ''}`}>
+  const working = message.phase === 'pending' || message.phase === 'preparing';
+  return <li className={`chat-message-row outgoing${continuation ? ' chat-message-continuation' : ''}`} data-delivery={message.phase}>
     <div className="reply-swipe"><article className="chat-message outgoing">
       {quote && <blockquote className="chat-quote"><ReplyQuote navigate={navigate} {...quote}/></blockquote>}
-      {message.file ? (
+      {message.kind === 'audio' ? (
         <div className="chat-playback chat-audio-pending">
           <ChatIcon name="mic"/>
           <span>Audio</span>
-          {pending && (
+          {working && (
             <span className="chat-spinner" aria-hidden="true"/>
           )}
         </div>
       ) : <p>{message.content}</p>}
-      <span className="chat-delivery" role="status">{pending ? 'Enviando…' : verifying ? 'Verificando el envío…' : message.phase === 'uncertain' ? 'Sin confirmar' : 'Falló el envío'}</span>
+      <span className="chat-delivery" role="status">{phaseLabel(message, verifying)}</span>
       {children}
     </article></div>
   </li>;

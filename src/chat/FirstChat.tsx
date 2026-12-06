@@ -3,7 +3,7 @@ import { useChatDraftHeight, useChatViewport } from './useChatViewport';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useStartupDestination } from '../SessionLoading';
 import type { SessionController } from '../auth/session';
-import { ChatSession, type FirstChatClosure } from './ChatSession';
+import { ChatSession, type Delivery, type FirstChatClosure } from './ChatSession';
 import { mutualExitDeadline, chatMessageText, policy } from './contracts';
 import type { Message } from './contracts';
 import { MessageAudio } from './MessageAudio';
@@ -85,10 +85,8 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
   }, [session, controller]);
   useLayoutEffect(() => { if (!starting && !preparing) heading.current?.focus(); }, [starting, preparing]);
   useEffect(() => {
-    if (state.audioAccess === 'RESTRICTED' && !state.outgoing && reply?.type === 'MESSAGE' && reply.messageType === 'AUDIO' && reply.senderId !== session.me) setReply(null);
-  }, [state.audioAccess, state.outgoing, reply, session]);
-  const draftRevision = useRef(0), submittedRevision = useRef(-1);
-  const submittedReply = useRef(reply);
+    if (state.audioAccess === 'RESTRICTED' && reply?.type === 'MESSAGE' && reply.messageType === 'AUDIO' && reply.senderId !== session.me) setReply(null);
+  }, [state.audioAccess, reply, session]);
   const jumpToLatest = () => {
     nearBottom.current = true;
     const list = timeline.current;
@@ -96,32 +94,29 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     setUnseen(false);
   };
 
+  // Admission hands the immutable text and its captured reply to the queue; the composer is free at once.
   const sendText = () => {
-    const task = session.send(draft, reply ? { type: reply.type, targetId: reply.targetId } : null);
-    if (task) {
+    if (session.send(draft, reply)) {
       jumpToLatest();
-      submittedRevision.current = draftRevision.current;
-      submittedReply.current = reply;
       setDraft('');
+      setReply(null);
     }
   };
-  useLayoutEffect(() => {
-    const outgoing = state.outgoing;
-    if (outgoing?.content && outgoing.phase !== 'pending' && submittedRevision.current === draftRevision.current) {
-      setDraft(outgoing.content);
-    }
-  }, [state.outgoing]);
-  useLayoutEffect(() => {
-    if (!state.confirmationVersion) return;
-    if (submittedRevision.current === draftRevision.current) setDraft('');
-    if (submittedReply.current === reply) setReply(null);
-  }, [state.confirmationVersion]);
+  const editFailed = (delivery: Delivery) => {
+    if (draft) return;
+    const content = session.editFailed(delivery.clientMessageId);
+    if (content === null) return;
+    setDraft(content);
+    // The restored draft carries exactly its own reply: none, or the original target while still eligible.
+    setReply(delivery.quote && session.canSelectReply && session.replyAvailable(delivery.quote) ? { previewText: null, ...delivery.quote } : null);
+    text.current?.focus({ preventScroll: true });
+  };
   useEffect(() => {
     const list = timeline.current;
     if (!list) return;
     if (nearBottom.current) { list.scrollTop = list.scrollHeight; setUnseen(false); } else setUnseen(true);
-  }, [state.messages.length + Number(!!state.outgoing), preparing]);
-  useEffect(() => { const warn = (e: BeforeUnloadEvent) => { if (dirty.current) { e.preventDefault(); } }; window.addEventListener('beforeunload',warn); return () => window.removeEventListener('beforeunload',warn); }, [draft,state.outgoing]);
+  }, [state.messages.length + state.deliveries.length, preparing]);
+  useEffect(() => { const warn = (e: BeforeUnloadEvent) => { if (dirty.current) { e.preventDefault(); } }; window.addEventListener('beforeunload',warn); return () => window.removeEventListener('beforeunload',warn); }, []);
   const chat = state.chat, p = policy(chat,state.exits,now+state.offset), me = session.me, eligible = session.eligible, g = chat?.guidance;
   const guidanceDismissed =
     !!g?.completed && dismissedGuidanceChat === chatId;
@@ -132,11 +127,13 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     p.ordinary;
   usePresentedActivity(root, !preparing && !starting && chat?.status === 'ACTIVE' ? activityId('FIRST_CHAT', matchId, chatId) : null);
   const partner = chat?.partner.displayName.trim();
-  const disabled = state.busy || state.blocked, ordinary = p.ordinary && !disabled && !state.outgoing;
+  const disabled = state.busy || state.blocked, ordinary = p.ordinary && !disabled;
+  // Lifecycle actions other than safety wait for ordinary delivery to settle; the composer never does.
+  const settled = ordinary && !session.deliveryActive;
   const textEnabled = session.canSendText && session.replyAvailable(reply) && !audioDirty;
   const decisionPanel=!p.pending && chat?.status==='ACTIVE' && chat.myDecision==='PENDING' && chat.partnerDecision==='APPROVED';
   const decisionTitle=useRef<HTMLHeadingElement>(null);
-  const decisionDisabled=disabled || audioDirty || !p.decide || state.outgoing?.phase==='uncertain';
+  const decisionDisabled=disabled || audioDirty || !p.decide || session.deliveryActive;
   const pausedTitle = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => {
     if (!p.pending || dialog === 'safety' || dialog === 'block') return;
@@ -152,7 +149,8 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     return revealCitation(root.current, timeline.current, nearBottom, citation);
   };
   const beginReply = (target: Omit<NonNullable<Message['replyTo']>, 'previewText'>, previewText: string) => { setReply({ ...target,previewText }); text.current?.focus({ preventScroll: true }); };
-  dirty.current = !!draft || !!state.outgoing || audioDirty;
+  dirty.current = !!draft || state.deliveries.length > 0 || audioDirty;
+  const suspended = state.deliveries[0]?.phase === 'failed' || state.deliveries[0]?.phase === 'uncertain';
   const exitSeconds = p.pending ? Math.max(0, Math.ceil((mutualExitDeadline(p.pending) - Math.max(now, Date.now()) - state.offset) / 1000)) : 0;
   if (preparing) return null;
   return <section ref={root} className="first-chat" aria-label="Primer chat">
@@ -164,20 +162,19 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     <ChatMenu decisionOnly={p.decisionOnly || !!p.pending} actions={[
       ...(!decisionPanel && !p.pending ? [{ label: 'Rechazar chat', disabled: decisionDisabled, run: () => { if(!decisionDisabled)void session.action('reject'); } }] : []),
       ...(!p.decisionOnly && !p.pending ? [
-        { label: 'Salida consensuada', disabled: !ordinary, run: () => setDialog('mutual') },
+        { label: 'Salida consensuada', disabled: !settled, run: () => setDialog('mutual') },
       ] : []),
       { label: 'Reportar por seguridad', disabled: disabled || !p.safety, run: () => setDialog('safety') },
       { label: 'Bloquear', disabled: disabled || !p.safety, run: () => setDialog('block') },
     ]}/></header>
-    {state.error && !p.pending && !state.messageError && !dialog && <p className={state.reactionFeedback === 'error' ? 'chat-reaction-error' : undefined} role="alert">{state.error} <RecoveryButton recovering={state.recovering} disabled={state.busy || state.retrying} onRecover={() => void session.recover()}/></p>}
+    {state.error && !p.pending && !dialog && <p role="alert">{state.error} <RecoveryButton recovering={state.recovering} disabled={state.busy || state.retrying} onRecover={() => void session.recover()}/></p>}
     {chat && !p.pending && remaining <= 60 && <p role="status">{remaining ? `El plazo del chat termina en ${remaining} s.` : 'El plazo local terminó. Consultando el estado del servidor…'}</p>}
     {decisionPanel && <aside className="chat-panel chat-decision-card" aria-labelledby="chat-decision-title">
       <h3 ref={decisionTitle} id="chat-decision-title" tabIndex={-1}>{chat?.partner.displayName.trim() || 'La otra persona'} aprobó el chat.</h3>
       <p role="status">El chat está pausado mientras decidís. ¿Querés aprobar también?</p>
       <div className="chat-decision-actions"><button className="chat-decision-approve" aria-label="Aprobar" aria-busy={state.decisionPending==='approve'} disabled={decisionDisabled} onClick={()=>{if(!decisionDisabled)void session.action('approve');}}>{state.decisionPending==='approve'?'Aprobando…':'Aprobar'}</button><button aria-label="No aprobar" aria-busy={state.decisionPending==='reject'} disabled={decisionDisabled} onClick={()=>{if(!decisionDisabled)void session.action('reject');}}>{state.decisionPending==='reject'?'Rechazando…':'No aprobar'}</button></div>
     </aside>}
-    {p.decisionOnly && audioDirty && <p role="status">Conservamos tu borrador de audio. <button disabled={!!state.outgoing?.file} onClick={()=>{setAudioEpoch(value=>value+1);setAudioDirty(false);}}>Descartar borrador de audio</button></p>}
-    {p.decisionOnly && !p.pending && state.messageError && state.error && <p className="chat-composer-error" role="alert">{state.error} <RecoveryButton recovering={state.recovering} disabled={state.busy || state.retrying} onRecover={() => void session.recover()}/></p>}
+    {p.decisionOnly && audioDirty && <p role="status">Conservamos tu borrador de audio. <button onClick={()=>{setAudioEpoch(value=>value+1);setAudioDirty(false);}}>Descartar borrador de audio</button></p>}
       {g && !p.pending && !p.decisionOnly && !guidanceDismissed && (
         <div className="chat-guidance-viewport">
           <ReplySwipe
@@ -264,7 +261,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
                   aria-label={g.progressionAction === 'COMPLETE'
                     ? 'Finalizar preguntas'
                     : 'Otra pregunta'}
-                  disabled={!ordinary || audioDirty}
+                  disabled={!settled || audioDirty}
                   onMouseDown={event => preserveTextDraftFocus(event, text.current)}
                   onClick={() => void session.action('guidance')}
                 >
@@ -320,20 +317,30 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
         {m.messageType === 'TEXT' && m.content ? <p>{m.content}</p> : m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)}/> : <p>Mensaje no compatible.</p>}
         <time dateTime={m.sentAt}>{new Date(m.sentAt).toLocaleTimeString('es-AR',{ hour: '2-digit',minute:'2-digit' })}</time>
         </article></ReplySwipe>
-        {m.senderId === me ? m.reactionType && <span className="chat-received-heart" role="img" aria-label={(partner || 'La otra persona') + ' reaccionó con corazón'}><ChatIcon name="heart"/></span> : <ReactionLane pending={state.pendingReaction === m.id} confirmed={m.reactionType === 'HEART'} eligible={eligible.has(m.id)} disabled={!ordinary || audioDirty} react={() => session.react(m.id)}/>}
+        {m.senderId === me ? m.reactionType && <span className="chat-received-heart" role="img" aria-label={(partner || 'La otra persona') + ' reaccionó con corazón'}><ChatIcon name="heart"/></span> : <ReactionLane pending={state.reactions[m.id] === 'pending'} failed={state.reactions[m.id] === 'error'} confirmed={m.reactionType === 'HEART'} eligible={eligible.has(m.id)} disabled={!ordinary || audioDirty} react={() => session.react(m.id)}/>}
       </li>)}
-      {state.outgoing && <OutgoingMessage verifying={state.retrying} navigate={() => navigateQuote(state.outgoing?.replyTo)} message={state.outgoing} continuation={state.messages.at(-1)?.senderId === me} quote={reply && state.outgoing.replyTo?.targetId === reply.targetId ? replyPreview(reply,me,chat?.partner.userId,partner) : null}>{state.outgoing.phase !== 'pending' && <DeliveryRetryButton retrying={state.retrying} disabled={state.busy || state.recovering || !p.ordinary} onRetry={() => void session.retry()}/>}{state.outgoing.phase === 'failed' && <button disabled={disabled || state.retrying} onClick={session.editFailed}>Editar borrador</button>}</OutgoingMessage>}
+      {state.deliveries.map((d, index) => {
+        // Only the head can block dispatch, so only the head offers retry or edit.
+        const head = index === 0, quote = d.quote;
+        return <OutgoingMessage key={d.key} verifying={head && state.retrying} navigate={() => navigateQuote(quote)} message={d} continuation={index > 0 || state.messages.at(-1)?.senderId === me} quote={quote ? replyPreview({ previewText: null, ...quote },me,chat?.partner.userId,partner) : null}>
+          {head && (d.phase === 'failed' || d.phase === 'uncertain') && d.retryable && state.audioAccess !== 'RESTRICTED' && <DeliveryRetryButton retrying={state.retrying} disabled={state.busy || state.recovering || !p.ordinary} onRetry={() => void session.retry()}/>}
+          {head && d.phase === 'failed' && !d.ambiguous && d.kind === 'text' && <button disabled={disabled || state.retrying || !!draft} title={draft ? 'Enviá o borrá el mensaje actual para editar este envío.' : undefined} onClick={() => editFailed(d)}>Editar borrador</button>}
+          {((d.phase === 'failed' && !d.ambiguous) || d.phase === 'preparing' || (d.phase === 'queued' && suspended)) && <button disabled={state.retrying} onClick={() => session.discard(d.clientMessageId)}>{d.phase === 'failed' ? 'Descartar envío' : 'Cancelar envío'}</button>}
+        </OutgoingMessage>;
+      })}
     </ol>
     {unseen && <button className="chat-new-messages" onClick={() => { const l = timeline.current; if (l) l.scrollTop=l.scrollHeight; nearBottom.current=true; setUnseen(false); }}>Ver mensajes nuevos</button>}
     </div>
     {/* Hide ordinary composition while retaining draft ownership and delivery reconciliation. */}
-    <form hidden={p.decisionOnly || !!p.pending} className="chat-composer" aria-busy={state.messagePending} onSubmit={e => { e.preventDefault(); if (textEnabled && !composing.current && chatMessageText(draft)) sendText(); }}>
-      {state.error && state.messageError && !dialog && <p className="chat-composer-error" role="alert">{state.error} <RecoveryButton recovering={state.recovering} disabled={state.busy || state.retrying} onRecover={() => void session.recover()}/></p>}
-      {reply && state.outgoing?.phase !== 'pending' && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,chat?.partner.userId,chat?.partner.displayName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" disabled={!!state.outgoing} onMouseDown={event => preserveTextDraftFocus(event, text.current)} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
-      <AudioComposer key={audioEpoch} textDraft={text} textConfirmationVersion={state.confirmed !== null && state.confirmedFile === null ? state.confirmationVersion : 0} policy={chat?.audioPolicy ?? null} writeUnverified={state.blocked || state.recovering || !!state.pendingReaction} disabled={state.blocked && !state.transientReadFailure || !p.ordinary || (state.busy && !state.pendingReaction) || dialog !== null} deliveryPending={state.outgoing?.phase === 'pending'} payloadLocked={!!state.outgoing} confirmedFile={state.confirmedFile} onDirtyChange={setAudioDirty} onSend={file => { submittedRevision.current = -1; submittedReply.current = reply; const task = session.send('',reply ? { type:reply.type,targetId:reply.targetId } : null,file); if (task && session.getSnapshot().outgoing?.file === file) jumpToLatest(); return task; }}>{microphone => <>
+    <form hidden={p.decisionOnly || !!p.pending} className="chat-composer" onSubmit={e => { e.preventDefault(); if (textEnabled && !composing.current && chatMessageText(draft)) sendText(); }}>
+      {!session.hasCapacity && <p className="chat-composer-error" role="status">Hay demasiados mensajes pendientes. Esperá a que se envíen; conservamos tu borrador.</p>}
+      {reply && <aside className="chat-reply-preview" aria-label="Respuesta seleccionada"><ReplyQuote {...replyPreview(reply,me,chat?.partner.userId,chat?.partner.displayName)}/><button type="button" className="chat-icon-button" aria-label="Quitar respuesta" onMouseDown={event => preserveTextDraftFocus(event, text.current)} onClick={() => setReply(null)}><ChatIcon name="close"/></button></aside>}
+      <AudioComposer key={audioEpoch} textDraft={text} textConfirmationVersion={state.textConfirmationVersion} policy={session.audioPolicy} writeUnverified={state.blocked || state.recovering} disabled={state.blocked && !state.transientReadFailure || !p.ordinary || state.busy || dialog !== null} capacity={session.audioCapacity} onDirtyChange={setAudioDirty}
+        onSend={(file, duration) => { const admitted = !!session.send('', reply, file, duration); if (admitted) { setReply(null); jumpToLatest(); } return admitted; }}
+        reserve={() => { const reserved = session.reserveAudio(reply); if (reserved) { setReply(null); jumpToLatest(); } return reserved; }}>{microphone => <>
         {!!draft && !chatMessageText(draft) && <p>Usá texto sin caracteres de control. Máximo 1000 caracteres.</p>}
         <div className="chat-composer-row">
-      <label className="chat-visually-hidden" htmlFor="chat-draft">Mensaje</label><textarea placeholder="Mensaje" id="chat-draft" ref={setText} maxLength={1000} value={draft} onChange={e => { draftRevision.current++; setDraft(e.target.value); }} disabled={!p.ordinary || state.blocked || audioDirty} rows={1}
+      <label className="chat-visually-hidden" htmlFor="chat-draft">Mensaje</label><textarea placeholder="Mensaje" id="chat-draft" ref={setText} maxLength={1000} value={draft} onChange={e => setDraft(e.target.value)} disabled={!p.ordinary || state.blocked || audioDirty} rows={1}
         onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }} onBlur={() => { composing.current = false; }}
         onKeyDown={event => submitChatOnEnter(event, composing.current, textEnabled && chatMessageText(draft))}/>{microphone}<TextSendButton draft={text} className="chat-icon-button chat-send" disabled={!textEnabled || !chatMessageText(draft)}><ChatIcon name="send"/></TextSendButton></div><span className="chat-character-count">{draft.length}/1000</span>
       </>}</AudioComposer>

@@ -89,35 +89,68 @@ beforeEach(()=>{
   session=new ChatSession(controller,'m','c','me',home);
 });
 it('validates ownership and loads initial snapshot atomically',async()=>{await session.refresh();expect(session.getSnapshot().chat?.partner.displayName).toBe('María');expect(session.getSnapshot().blocked).toBe(false);expect(session.getSnapshot().messages).toHaveLength(1);});
-it('keeps a confirmed reaction authoritative when reconciliation fails and exposes recoverable reaction feedback',async()=>{
-  const base=request.getMockImplementation()!;await session.refresh();let failRefresh=true;
-  request.mockImplementation((path,signal,method,body)=>method==='PUT'?base(path,signal,method,body):failRefresh?Promise.reject(new ApiError('network')):base(path,signal,method,body));
-  await session.react('1');expect(session.getSnapshot()).toMatchObject({reactionFeedback:'error',busy:false,blocked:true});
-  expect(session.getSnapshot().messages[0]?.reactionType).toBe('HEART');expect(session.getSnapshot().error).toContain('confirmada');
-  failRefresh=false;await session.refresh();expect(session.getSnapshot()).toMatchObject({reactionFeedback:null,error:'',blocked:false});expect(writes()).toHaveLength(1);
+it('installs a confirmed HEART without a lifecycle reconciliation read',async()=>{
+  await session.refresh();const before=request.mock.calls.length;
+  await session.react('1');
+  expect(session.getSnapshot()).toMatchObject({reactions:{},busy:false,blocked:false,error:''});
+  expect(session.getSnapshot().messages[0]?.reactionType).toBe('HEART');
+  // Polling observes later lifecycle changes; a reaction is metadata, not conversational activity.
+  expect(request.mock.calls.slice(before).map(([path,,method])=>[path,method])).toEqual([['/chats/c/messages/1/reaction','PUT']]);
 });
-it.each(['id','matchId','chatType'])('rejects wrong snapshot %s',async field=>{Object.assign(chat,{[field]:'wrong'});await session.refresh();expect(session.getSnapshot().chat).toBeNull();expect(session.getSnapshot().blocked).toBe(true);});
+it('keeps a failed HEART local to its target and independent of other targets',async()=>{
+  messages=[messageFixture('1'),messageFixture('3')];
+  const base=request.getMockImplementation()!;let fail=true;
+  request.mockImplementation((path,signal,method,body)=>method==='PUT'&&path.includes('/messages/1/')&&fail?Promise.reject(new ApiError('network')):base(path,signal,method,body));
+  await session.refresh();
+  await session.react('1');
+  expect(session.getSnapshot()).toMatchObject({reactions:{'1':'error'},error:'',blocked:false});
+  await session.react('3');
+  expect(session.getSnapshot().messages.find(m=>m.id==='3')?.reactionType).toBe('HEART');
+  expect(session.getSnapshot().reactions).toEqual({'1':'error'});
+  fail=false;await session.react('1');
+  expect(session.getSnapshot()).toMatchObject({reactions:{}});
+  expect(session.getSnapshot().messages.find(m=>m.id==='1')?.reactionType).toBe('HEART');
+  expect(writes()).toHaveLength(3);
+});it.each(['id','matchId','chatType'])('rejects wrong snapshot %s',async field=>{Object.assign(chat,{[field]:'wrong'});await session.refresh();expect(session.getSnapshot().chat).toBeNull();expect(session.getSnapshot().blocked).toBe(true);});
 it('rejects nonparticipants before accessing chat',async()=>{request.mockResolvedValue({id:'m',userAId:'stranger',userBId:'other',state:'CHAT_ACTIVE'});await session.refresh();expect(session.getSnapshot().blocked).toBe(true);expect(request).toHaveBeenCalledTimes(1);});
-it('sends stable logical text once and confirms it',async()=>{await session.refresh();await Promise.all([session.send('¡Hola!',null),session.send('¡Hola!',null)]);expect(writes()).toHaveLength(1);expect(writes()[0]?.[3]).toMatchObject({content:'¡Hola!',clientMessageId:expect.any(String)});expect(session.getSnapshot().outgoing).toBeNull();expect(session.getSnapshot().messages).toHaveLength(2);});
-it('installs the exact confirmed reply and file with the confirmation version, retaining locks through reconciliation',async()=>{
+it('serializes admitted texts in order, one POST at a time, each with its own stable UUID',async()=>{
+  await session.refresh();const base=request.getMockImplementation()!;let inFlight=0,maxInFlight=0;
+  request.mockImplementation(async(...args)=>{if(args[2]!=='POST')return base(...args);inFlight++;maxInFlight=Math.max(maxInFlight,inFlight);await Promise.resolve();try{const m=await base(...args) as {id:string};m.id=String(10+writes().length);return m;}finally{inFlight--;}});
+  const first=session.send('¡Hola!',null),second=session.send('¡Hola!',null);
+  expect(session.getSnapshot().deliveries.map(d=>d.phase)).toEqual(['pending','queued']);
+  await Promise.all([first,second]);
+  expect(maxInFlight).toBe(1);expect(writes()).toHaveLength(2);
+  const [a,b]=writes().map(call=>call[3] as {content:string;clientMessageId:string});
+  expect(a).toMatchObject({content:'¡Hola!'});expect(b).toMatchObject({content:'¡Hola!'});expect(a?.clientMessageId).not.toBe(b?.clientMessageId);
+  await vi.waitFor(()=>expect(session.getSnapshot()).toMatchObject({deliveries:[],confirmationVersion:2,textConfirmationVersion:2}));
+  expect(session.getSnapshot().messages).toHaveLength(3);
+});
+it('replaces an acknowledged audio row atomically and never blocks the composer during reconciliation',async()=>{
   await session.refresh();const base=request.getMockImplementation()!;const file=new Blob(['aac'],{type:'audio/mp4'}),reply={type:'MESSAGE' as const,targetId:'1'};
   let release:(()=>void)|undefined;let afterPost=false;
   request.mockImplementation((path,signal,method,body)=>{
-    if(path.endsWith('/audio-messages')){afterPost=true;return Promise.resolve({...messageFixture('2','me'),clientMessageId:body instanceof FormData?body.get('clientMessageId'):null,messageType:'AUDIO',content:null,audio:{url:'https://example.test/audio',durationMillis:1000,sizeBytes:3,contentType:'audio/mp4'}});}
+    if(path.endsWith('/audio-messages')){afterPost=true;return Promise.resolve({...messageFixture('2','me'),clientMessageId:body instanceof FormData?body.get('clientMessageId'):null,messageType:'AUDIO',content:null,replyTo:{...reply,previewText:'Hola'},audio:{url:'https://example.test/audio',durationMillis:1000,sizeBytes:3,contentType:'audio/mp4'}});}
     if(afterPost&&path==='/matches/m')return new Promise(resolve=>{release=()=>{void base(path,signal,method,body).then(resolve);};});
     return base(path,signal,method,body);
   });
-  const pending=session.send('',reply,file);await vi.waitFor(()=>expect(session.getSnapshot().confirmationVersion).toBe(1));
-  expect(session.getSnapshot()).toMatchObject({busy:true,messagePending:true,confirmedReply:reply,confirmedFile:file,outgoing:null});
-  release?.();await pending;expect(session.getSnapshot()).toMatchObject({busy:false,messagePending:false,confirmedReply:reply,confirmedFile:file});
-});
-it.each(['','   ','a'.repeat(1001),'hola\t'])('rejects invalid text %s',async value=>{await session.refresh();await session.send(value,null);expect(writes()).toHaveLength(0);});
+  // No installation may show the optimistic row together with its confirmed message.
+  const overlaps:string[]=[];const unsubscribe=session.subscribe(()=>{const {deliveries,messages:rows}=session.getSnapshot();if(deliveries.length&&rows.some(m=>m.clientMessageId===deliveries[0]?.clientMessageId))overlaps.push('both');});
+  const pending=session.send('',reply,file,1000);await vi.waitFor(()=>expect(session.getSnapshot().confirmationVersion).toBe(1));
+  expect(session.getSnapshot()).toMatchObject({busy:false,deliveries:[],textConfirmationVersion:0});
+  expect(session.getSnapshot().messages.at(-1)).toMatchObject({id:'2',messageType:'AUDIO',replyTo:{targetId:'1'}});
+  expect(session.canSendText).toBe(true);
+  release?.();await pending;unsubscribe();expect(overlaps).toEqual([]);
+});it.each(['','   ','a'.repeat(1001),'hola\t'])('rejects invalid text %s',async value=>{await session.refresh();await session.send(value,null);expect(writes()).toHaveLength(0);});
 it.each([{type:'MESSAGE' as const,targetId:'1'},{type:'GUIDANCE_QUESTION' as const,targetId:'question-1'}])('preserves direct reply %s',async reply=>{await session.refresh();await session.send('Respuesta',reply);expect(writes()[0]?.[3]).toMatchObject({replyTo:reply});});
 it('rejects obsolete guidance reply identities',async()=>{await session.refresh();await session.send('Respuesta',{type:'GUIDANCE_QUESTION',targetId:'old'});expect(writes()).toHaveLength(0);});
-it('reconciles a committed send after a lost response without replay',async()=>{const base=request.getMockImplementation()!;request.mockImplementation(async(...args)=>{const value=await base(...args);if(args[2]==='POST')throw new ApiError('network');return value;});await session.refresh();await session.send('Hola',null);expect(session.getSnapshot().outgoing).toBeNull();await session.retry();expect(writes()).toHaveLength(1);});
-it('retries uncertain text with identical UUID/payload only after authoritative reads',async()=>{const base=request.getMockImplementation()!;let fail=true;request.mockImplementation(async(...args)=>{if(args[2]==='POST'&&fail)throw new ApiError('network');return base(...args);});await session.refresh();await session.send('Hola',null);expect(session.getSnapshot().outgoing?.phase).toBe('uncertain');await session.send('otro',null);expect(writes()).toHaveLength(1);fail=false;await session.retry();expect(writes()).toHaveLength(2);expect(writes()[0]?.[3]).toEqual(writes()[1]?.[3]);expect(session.getSnapshot().outgoing).toBeNull();});
-it('keeps failed drafts editable without silently discarding them',async()=>{const base=request.getMockImplementation()!;request.mockImplementation((...args)=>args[2]==='POST'?Promise.reject(new ApiError('backend',400,'CHAT_MESSAGE_INVALID')):base(...args));await session.refresh();await session.send('Hola',null);expect(session.getSnapshot().outgoing?.phase).toBe('failed');expect(session.getSnapshot().outgoing?.content).toBe('Hola');session.editFailed();expect(session.getSnapshot().outgoing).toBeNull();});
-it('does not discard an uncertain send on edit',async()=>{const base=request.getMockImplementation()!;request.mockImplementation((...args)=>args[2]==='POST'?Promise.reject(new ApiError('network')):base(...args));await session.refresh();await session.send('Hola',null);session.editFailed();expect(session.getSnapshot().outgoing?.phase).toBe('uncertain');});
+it('reconciles a committed send after a lost response without replay',async()=>{const base=request.getMockImplementation()!;request.mockImplementation(async(...args)=>{const value=await base(...args);if(args[2]==='POST')throw new ApiError('network');return value;});await session.refresh();await session.send('Hola',null);expect(session.getSnapshot().deliveries).toEqual([]);expect(session.getSnapshot().messages.some(m=>m.content==='Hola'&&m.senderId==='me')).toBe(true);await session.retry();expect(writes()).toHaveLength(1);});
+it('retries uncertain text with identical UUID/payload only after authoritative reads',async()=>{const base=request.getMockImplementation()!;let fail=true;request.mockImplementation(async(...args)=>{if(args[2]==='POST'&&fail)throw new ApiError('network');return base(...args);});await session.refresh();await session.send('Hola',null);expect(session.getSnapshot().deliveries.map(d=>d.phase)).toEqual(['uncertain']);
+  // A later intent is admitted but never overtakes the unresolved head.
+  await session.send('otro',null);expect(session.getSnapshot().deliveries.map(d=>d.phase)).toEqual(['uncertain','queued']);expect(writes()).toHaveLength(1);
+  fail=false;await session.retry();await vi.waitFor(()=>expect(session.getSnapshot().deliveries).toEqual([]));
+  expect(writes()).toHaveLength(3);expect(writes()[0]?.[3]).toEqual(writes()[1]?.[3]);expect(writes()[2]?.[3]).toMatchObject({content:'otro'});});
+it('keeps failed drafts editable without silently discarding them',async()=>{const base=request.getMockImplementation()!;request.mockImplementation((...args)=>args[2]==='POST'?Promise.reject(new ApiError('backend',400,'CHAT_MESSAGE_INVALID')):base(...args));await session.refresh();await session.send('Hola',null);const [failed]=session.getSnapshot().deliveries;expect(failed).toMatchObject({phase:'failed',content:'Hola'});expect(session.editFailed(failed!.clientMessageId)).toBe('Hola');expect(session.getSnapshot().deliveries).toEqual([]);});
+it('does not discard an uncertain send on edit',async()=>{const base=request.getMockImplementation()!;request.mockImplementation((...args)=>args[2]==='POST'?Promise.reject(new ApiError('network')):base(...args));await session.refresh();await session.send('Hola',null);const [uncertain]=session.getSnapshot().deliveries;expect(session.editFailed(uncertain!.clientMessageId)).toBeNull();expect(session.discard(uncertain!.clientMessageId)).toBeNull();expect(session.getSnapshot().deliveries.map(d=>d.phase)).toEqual(['uncertain']);});
 it('drains cursor pages and merges changed messages without duplicates',async()=>{const base=request.getMockImplementation()!;request.mockImplementation((...args)=>args[0].includes('after=1')?Promise.resolve({messages:[messageFixture('2')],hasMore:true}):args[0].includes('after=2')?Promise.resolve({messages:[messageFixture('3')],hasMore:false}):base(...args));await session.refresh();await session.refresh();await session.refresh();expect(session.getSnapshot().messages.map(m=>m.id)).toEqual(['1','2','3']);});
 it('rejects nonadvancing malformed pagination',async()=>{const base=request.getMockImplementation()!;request.mockImplementation((...args)=>args[0].includes('after=')?Promise.resolve({messages:[],hasMore:true}):base(...args));await session.refresh();await session.refresh();await session.refresh();expect(session.getSnapshot().blocked).toBe(true);});
 it('installs canonical irreversible reactions immediately',async()=>{await session.refresh();await session.react('1');expect(session.getSnapshot().messages[0]?.reactionType).toBe('HEART');await session.react('1');expect(writes()).toHaveLength(1);});
@@ -181,7 +214,7 @@ it('superseded poll cannot overwrite a confirmed send',async()=>{
 it('never resends after a confirmed mutation whose follow-up read failed',async()=>{
   await session.refresh();const base=request.getMockImplementation()!;let accepted=false;
   request.mockImplementation(async(...args)=>{if(accepted&&args[0]==='/matches/m')throw new ApiError('network');const result=await base(...args);if(args[2]==='POST')accepted=true;return result;});
-  await session.send('Confirmado',null);expect(session.getSnapshot().outgoing).toBeNull();expect(session.getSnapshot().error).toContain('acción fue confirmada');await session.retry();expect(writes()).toHaveLength(1);
+  await session.send('Confirmado',null);expect(session.getSnapshot().deliveries).toEqual([]);expect(session.getSnapshot().messages.some(m=>m.content==='Confirmado')).toBe(true);expect(session.getSnapshot().blocked).toBe(true);await session.retry();expect(writes()).toHaveLength(1);
 });
 it('automatically requests advisory mutual timeout at most once per request',async()=>{
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
@@ -399,7 +432,7 @@ it('checks an inactivity extension and then an authoritative abandonment during 
   expect(home).toHaveBeenCalledWith('El chat se cerró por inactividad. No pudimos confirmar la entrega del mensaje.',true);
   release();
   await send;
-  expect(session.getSnapshot().confirmed).toBeNull();
+  expect(session.getSnapshot().deliveries).toEqual([]);
 });
 it('times out an acknowledged creation even when its complementary history is still pending', async () => {
   vi.spyOn(document,'visibilityState','get').mockReturnValue('visible');
@@ -440,11 +473,12 @@ it('observes an incoming pause during a stalled send without losing or replaying
   now += 6000;
   exits = [exitFixture(false)];
   await session.poll();
-  expect(session.getSnapshot()).toMatchObject({exits:[{responderUserId:'me'}],outgoing:{phase:'pending'}});
+  expect(session.getSnapshot()).toMatchObject({exits:[{responderUserId:'me'}],deliveries:[{phase:'pending'}]});
   expect(session.canSendText).toBe(false);
   release();
   await sent;
-  expect(session.getSnapshot()).toMatchObject({exits:[{responderUserId:'me'}],confirmed:'Mensaje en curso',outgoing:null});
+  expect(session.getSnapshot()).toMatchObject({exits:[{responderUserId:'me'}],deliveries:[]});
+  expect(session.getSnapshot().messages.some(m=>m.content==='Mensaje en curso')).toBe(true);
   expect(writes()).toHaveLength(1);
 });
 
@@ -494,14 +528,14 @@ it.each([
     return base(...args);
   });
   const sent = session.send('Mensaje',null,media==='audio'?new Blob(['audio'],{type:'audio/mp4'}):null);
-  const calls = request.mock.calls.length;
-  await session.poll();
-  expect(request.mock.calls).toHaveLength(calls);
+  expect(session.getSnapshot().deliveries.map(d=>d.phase)).toEqual(['pending']);
+  // Delivery never suspends polling: an ordinary poll observes closure while the POST is stalled.
   now += 6000;
   await session.poll();
   const snapshot = session.getSnapshot();
   expect(home).toHaveBeenCalledTimes(closed?1:0);
-  expect(snapshot.confirmed).toBeNull();
+  if (closed) expect(home.mock.calls[0]?.[0]).toContain('No pudimos confirmar la entrega del mensaje.');
+  else expect(snapshot.deliveries.map(d=>d.phase)).toEqual(['pending']);
   expect(JSON.stringify([snapshot,home.mock.calls])).not.toContain('private report');
   release();
   await sent;
@@ -560,7 +594,7 @@ it('verifies inactivity while an earlier stalled-send check is still pending', a
       true,
     );
 
-    expect(session.getSnapshot().confirmed).toBeNull();
+    expect(session.getSnapshot().deliveries).toEqual([]);
   } finally {
     releaseReads();
     releaseSend();
@@ -589,37 +623,37 @@ it('clears a failed poll on silent recovery and supersedes a stalled poll on man
   expect(session.getSnapshot()).toMatchObject({recovering:false,blocked:false,error:''});
 });
 
-it('restores outstanding send feedback after a failed poll and manual recovery', async () => {
+it('keeps an uncertain audio intent unchanged across a failed poll and manual recovery', async () => {
   await session.refresh();
   const base = request.getMockImplementation()!;
   request.mockImplementation((...args) => args[2] === 'POST' ? Promise.reject(new ApiError('network')) : base(...args));
   const file = new Blob(['aac'],{type:'audio/mp4'});
   await session.send('',null,file);
-  const {outgoing,error} = session.getSnapshot();
-  expect(outgoing?.file).toBe(file);
-  expect(error).toBeTruthy();
+  const [uncertain] = session.getSnapshot().deliveries;
+  expect(uncertain).toMatchObject({phase:'uncertain',file,kind:'audio'});
+  // Delivery state lives on its row, not in global chat feedback.
+  expect(session.getSnapshot().error).toBe('');
   request.mockRejectedValueOnce(new ApiError('network'));
   await session.refresh(false,true);
   await session.recover();
-  expect(session.getSnapshot().outgoing).toBe(outgoing);
-  expect(session.getSnapshot().error).toBe(error);
+  expect(session.getSnapshot().deliveries).toEqual([uncertain]);
   expect(request.mock.calls.filter(call => call[2] === 'POST')).toHaveLength(1);
 });
-
-it('clears send feedback when silent history confirms the uncertain message', async () => {
+it('confirms an uncertain message by UUID when silent history contains it', async () => {
   await session.refresh();
-  request.mockRejectedValueOnce(new ApiError('network'));
+  const base0 = request.getMockImplementation()!;
+  request.mockImplementationOnce((...args) => args[2] === 'POST' ? Promise.reject(new ApiError('network')) : base0(...args));
   await session.send('Hola',null);
-  const outgoing = session.getSnapshot().outgoing;
-  if (!outgoing) throw new Error('Expected uncertain outgoing message');
-  expect(session.getSnapshot().error).toBeTruthy();
-  messages.push({...messageFixture('22','me'),content:'Hola',clientMessageId:outgoing.clientMessageId});
+  const [uncertain] = session.getSnapshot().deliveries;
+  if (!uncertain) throw new Error('Expected an uncertain intent');
+  expect(uncertain.phase).toBe('uncertain');
+  messages.push({...messageFixture('22','me'),content:'Hola',clientMessageId:uncertain.clientMessageId});
   const base = request.getMockImplementation()!;
   request.mockImplementation((...args) => args[0].includes('after=') ? Promise.resolve({messages:[messages.at(-1)],hasMore:false}) : base(...args));
   await session.refresh(false,true);
-  expect(session.getSnapshot()).toMatchObject({error:'',outgoing:null,confirmationVersion:1});
+  expect(session.getSnapshot()).toMatchObject({error:'',deliveries:[],confirmationVersion:1,textConfirmationVersion:1});
+  expect(writes()).toHaveLength(1);
 });
-
 it('rejects audio after offline, a late poll, and failed online reconciliation', async () => {
   await session.refresh();
   const base = request.getMockImplementation()!;
@@ -639,10 +673,10 @@ it('rejects audio after offline, a late poll, and failed online reconciliation',
   await session.send('',null,file);
   expect(request.mock.calls.filter(call => call[2] === 'POST')).toHaveLength(0);
   await session.recover();
-  expect(session.getSnapshot()).toMatchObject({blocked:false,error:'',outgoing:null});
+  expect(session.getSnapshot()).toMatchObject({blocked:false,error:'',deliveries:[]});
 });
 
-it('holds mutation ownership while a heart permits local reply selection', async () => {
+it('keeps text delivery independent of a pending heart', async () => {
   await session.refresh();
   let release!: () => void;
   const base = request.getMockImplementation()!;
@@ -652,8 +686,13 @@ it('holds mutation ownership while a heart permits local reply selection', async
   });
   const pending = session.react('1');
   expect(session.canSelectReply).toBe(true);
-  expect(session.send('En espera', null)).toBeUndefined();
+  const sent = session.send('En paralelo', null);
+  expect(sent).toBeDefined();
+  await sent;
+  expect(session.getSnapshot().messages.some(m => m.content === 'En paralelo')).toBe(true);
+  expect(session.getSnapshot().reactions).toEqual({'1':'pending'});
   release();
   await pending;
-  expect(writes()).toHaveLength(1);
+  expect(session.getSnapshot().reactions).toEqual({});
+  expect(writes().map(call => call[2])).toEqual(['PUT','POST']);
 });

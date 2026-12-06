@@ -141,7 +141,7 @@ it('keeps terminal-unavailable delivery until the user explicitly leaves with un
    return base(...args);
  });
  await session.send('Hola',null);
- const outgoing=session.getSnapshot().outgoing;
+ const outgoing=session.getSnapshot().deliveries[0];
  expect(outgoing?.phase).toBe('uncertain');
  render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={home} restoredSession={session}/>);
  const leave=await screen.findByRole('button',{name:'Volver a Inicio'});
@@ -150,7 +150,7 @@ it('keeps terminal-unavailable delivery until the user explicitly leaves with un
    fireEvent.click(leave);
    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('No pudimos confirmar la entrega'));
    expect(home).not.toHaveBeenCalled();
-   expect(session.getSnapshot().outgoing).toBe(outgoing);
+   expect(session.getSnapshot().deliveries[0]).toBe(outgoing);
    fireEvent.click(leave);
    expect(home).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('No pudimos confirmar la entrega'), expect.objectContaining({ connectionId: 'connection', matchId: 'm', account: 'me' }));
  } finally {confirm.mockRestore();}

@@ -195,7 +195,12 @@ it('keeps failed safety reports and their form in the dialog with local pending 
 it('announces a completion request in the initiating dialog and closes after reconciliation', async () => {
   const h = secondHarness(), pending = delay(), base = h.request.getMockImplementation()!;
   h.request.mockImplementation(async (...args) => {
-    if (args[0].endsWith('/completion-requests')) await pending.until;
+    if (args[0].endsWith('/completion-requests')) {
+      await pending.until;
+      // Backend acknowledges with the status carrying the created request.
+      h.status.canRequestMutualCompletion = false;
+      h.status.activeResolutionRequest = { id:'created',type:'MUTUAL_COMPLETION',status:'PENDING',requesterUserId:'me',responderUserId:'them',referenceMessageId:null,createdAt:h.status.serverTime,expiresAt:new Date(Date.parse(h.status.serverTime)+60000).toISOString() };
+    }
     return base(...args);
   });
   render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);

@@ -217,8 +217,9 @@ describe.each(['first','second'] as const)('%s chat participant media', kind => 
     const writes = h.request.mock.calls.filter(([, ,method]) => method === 'POST');
     expect(writes).toHaveLength(1);
     expect(h.ids()).toEqual(['1','2']);
-    expect(h.session.getSnapshot().outgoing).toMatchObject({content:'Synthetic draft',replyTo:reply,phase:'uncertain'});
-    expect(writes[0]?.[3]).toMatchObject({clientMessageId:h.session.getSnapshot().outgoing?.clientMessageId,replyTo:reply});
+    const [uncertain] = h.session.getSnapshot().deliveries;
+    expect(uncertain).toMatchObject({content:'Synthetic draft',replyTo:reply,phase:'uncertain'});
+    expect(writes[0]?.[3]).toMatchObject({clientMessageId:uncertain?.clientMessageId,replyTo:reply});
   });
 
   it('keeps the latest incoming sender boundary when its only message becomes invisible', async () => {

@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ApiError } from '../auth/api';
 import type { SessionController } from '../auth/session';
 import { additionResult, contactStatus, type ImportMode, importResult, ownerPath, type ContactStatus } from './contracts';
+import { invitationOffered, recordInvitation } from './invitationVisibility';
 import { ProviderError, providers, syntheticContacts, type Providers, type PickContacts, type ContactRow } from './providers';
 import { ContactHeader, ContactSkeleton } from './ContactLoading';
 import { Selection, type RegisterContactDialog } from './Selection';
@@ -59,6 +60,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   const fileInput = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLElement>(null);
   const [mutation, setMutation] = useState('');
+  const [reconciling, setReconciling] = useState(false);
   const lifetime = useRef<AbortSignal | null>(null);
   const read = useRef<AbortController | null>(null);
   const operation = useRef<AbortController | null>(null);
@@ -67,6 +69,8 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   const [chooser, setChooser] = useState<ImportChoice | null>(null);
   const installedRevision = useRef('');
   function install(next: ContactStatus | null) {
+    // Every authoritative status keeps the Home invitation consistent (consent accepted or withdrawn).
+    if (next) recordInvitation(controller.snapshot.account?.id, invitationOffered(next));
     if (installedRevision.current !== next?.mutationRevision) setConfirmation(null);
     installedRevision.current = next?.mutationRevision ?? '';
     setStatus(next);
@@ -104,6 +108,8 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     } catch (error) {
       if (!signal.aborted) {
         if (error instanceof ApiError && (error.kind === 'authorization' || error.kind === 'invalid')) {
+          // Definitive denial withdraws the confirmed Home invitation; transient failures keep it.
+          recordInvitation(controller.snapshot.account?.id, null);
           release(); install(null);
         }
         setStale(true); setNotice([message, 'No pudimos consultar el estado. Reintentá la consulta.'].filter(Boolean).join(' '));
@@ -226,7 +232,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     if (submitted === undefined) setIntent(null);
     setMutation(method + path);
     let message = '';
-    let reconcile = false, returnToAccount = false;
+    let reconcile = false, returnToAccount = false, failed = false;
     try {
       const raw = await controller.request(ownerPath + '/' + path, signal, method, body, undefined, expected);
       signal.throwIfAborted();
@@ -245,18 +251,21 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
         if (next.acceptedConsentVersion !== next.requiredConsentVersion) throw new ApiError('invalid');
         install(next); message = 'Consentimiento registrado. Ahora podés elegir tus contactos.';
       }
-    } catch (error) { if (!signal.aborted) { message = writeError(error); reconcile = true; } }
+    } catch (error) { if (!signal.aborted) { message = writeError(error); reconcile = true; failed = true; } }
     finally {
       if (!signal.aborted) {
         release(); setNotice(message);
-        if (reconcile) { install(null); void refresh(message); }
+        // A failed write leaves the confirmed status compatible: keep it and reconcile in place with
+        // actions locked. A successful DELETE made it obsolete, so it is withdrawn while re-reading.
+        if (failed) { setReconciling(true); void refresh(message).finally(() => setReconciling(false)); }
+        else if (reconcile) { install(null); void refresh(message); }
         if (returnToAccount) onBack();
       }
     }
   }
   const consent = status && status.acceptedConsentVersion === status.requiredConsentVersion;
   const canImport = !stale && available && (!!picker || !!sources.google || !!sources.vcard);
-  const busy = phase !== 'idle';
+  const busy = phase !== 'idle' || reconciling;
   const discovering = available && probing && !sources.google && !sources.vcard;
   const initialLoading = (!status && !stale) || (discovering && status?.acceptedConsentVersion === null);
   return <section ref={root} className="home-account contacts"><ContactHeader onBack={() => { if (phase === 'native') release(); onBack(); }}/>

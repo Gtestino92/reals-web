@@ -26,7 +26,7 @@ it.each([false,true])('does not use pre-JOIN PENDING attendance as exit permissi
 
 it('confirms a successful upload while active',async()=>{
  const h=harness();await h.session.refresh();await h.session.send('',null,file());
- expect(h.session.getSnapshot()).toMatchObject({outgoing:null,error:'',messages:[{messageType:'AUDIO'}]});
+ expect(h.session.getSnapshot()).toMatchObject({deliveries:[],error:'',messages:[{messageType:'AUDIO'}]});
 });
 it.each(['SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED','CHAT_NOT_AVAILABLE'])('reconciles %s before dropping the terminal uncommitted audio and Blob',async code=>{
  const h=harness();h.messages.push(messageFixture('1'));await h.session.refresh();const base=h.request.getMockImplementation()!;
@@ -37,41 +37,42 @@ it.each(['SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED','CHAT_NOT_AVAILABLE'])('rec
   return base(...args);
  });
  const pending=h.session.send('',null,file());await vi.waitFor(()=>expect(release).toBeDefined());
- expect(h.session.getSnapshot().outgoing?.file).toBeInstanceOf(Blob);
- release();await pending;expect(h.session.getSnapshot()).toMatchObject({outgoing:null,confirmed:null,error:'',diagnostic:null,blocked:false,messages:[{id:'1'}]});
+ // A lifecycle conflict keeps the intent pending (never a momentary failed retry) until reconciliation settles it.
+ expect(h.session.getSnapshot().deliveries).toMatchObject([{phase:'pending',file:expect.any(Blob)}]);
+ release();await pending;expect(h.session.getSnapshot()).toMatchObject({deliveries:[],error:'',diagnostic:null,blocked:false,messages:[{id:'1'}]});
  expect(h.session.getSnapshot().notice).toContain('ya no admite audios');expect(h.session.rules.readable).toBe(true);
  const posts=h.request.mock.calls.filter(c=>c[2]==='POST').length;await h.session.retry();expect(h.request.mock.calls.filter(c=>c[2]==='POST')).toHaveLength(posts);
 });
 it('retains a recoverable 409 while the authoritative chat is active',async()=>{
  const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;
  h.request.mockImplementation(async(...args)=>{if(args[0].endsWith('/audio-messages'))throw new ApiError('backend',409,'CHAT_AUDIO_WAITING_FOR_BOTH');return base(...args);});
- await h.session.send('',null,file());expect(h.session.getSnapshot()).toMatchObject({outgoing:{phase:'failed'},notice:'',blocked:false});expect(h.session.getSnapshot().outgoing?.file).toBeTruthy();
+ await h.session.send('',null,file());expect(h.session.getSnapshot()).toMatchObject({deliveries:[{phase:'failed',failure:'rejected'}],notice:'',blocked:false});expect(h.session.getSnapshot().deliveries[0]?.file).toBeTruthy();
 });
 it.each([false,true])('reconciles an ambiguous committed audio before clearing its payload, terminal=%s',async isTerminal=>{
  const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;
  h.request.mockImplementation(async(...args)=>{const result=await base(...args);if(args[0].endsWith('/audio-messages')){if(isTerminal)end(h);throw new ApiError('network');}return result;});
- await h.session.send('',null,file());expect(h.session.getSnapshot().outgoing).toBeNull();
+ await h.session.send('',null,file());expect(h.session.getSnapshot().deliveries).toEqual([]);
  expect(h.session.getSnapshot().messages[0]?.messageType).toBe('AUDIO');
- if(isTerminal){expect(h.session.getSnapshot().confirmed).toBeNull();expect(h.session.getSnapshot().notice).toContain('guardado');expect(h.session.getSnapshot().error).toBe('');}
+ if(isTerminal){expect(h.session.getSnapshot().notice).toContain('guardado');expect(h.session.getSnapshot().error).toBe('');}
  await h.session.retry();expect(h.request.mock.calls.filter(c=>c[2]==='POST')).toHaveLength(1);
 });
 it('keeps uncertainty on reconciliation failure, then safely discards on a successful terminal read',async()=>{
  const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;let failing=true;
  h.request.mockImplementation(async(...args)=>{if(args[0].endsWith('/audio-messages')){end(h);throw new ApiError('network');}if(failing&&args[0].includes('/messages?'))throw new ApiError('network');return base(...args);});
- await h.session.send('',null,file());expect(h.session.getSnapshot()).toMatchObject({blocked:true,outgoing:{phase:'uncertain'}});
- failing=false;await h.session.refresh();expect(h.session.getSnapshot()).toMatchObject({blocked:false,outgoing:null,confirmed:null,error:''});
+ await h.session.send('',null,file());expect(h.session.getSnapshot()).toMatchObject({blocked:true,deliveries:[{phase:'uncertain'}]});
+ failing=false;await h.session.refresh();expect(h.session.getSnapshot()).toMatchObject({blocked:false,deliveries:[],error:''});
 });
 it('handles an in-flight successful audio crossing a terminal transition without losing its committed message',async()=>{
  const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;let release!:()=>void;
  h.request.mockImplementation(async(...args)=>{if(args[0].endsWith('/audio-messages'))await new Promise<void>(r=>{release=r;});return base(...args);});
  const pending=h.session.send('',null,file());await vi.waitFor(()=>expect(release).toBeDefined());end(h);release();await pending;
- expect(h.session.getSnapshot()).toMatchObject({messages:[{messageType:'AUDIO'}],outgoing:null,confirmed:null,error:''});
+ expect(h.session.getSnapshot()).toMatchObject({messages:[{messageType:'AUDIO'}],deliveries:[],error:''});
  expect(h.session.getSnapshot().notice).toContain('guardado');
 });
 it('does not discard on an active transient server error; disposal releases the retained Blob',async()=>{
  const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;
  h.request.mockImplementation(async(...args)=>{if(args[0].endsWith('/audio-messages'))throw new ApiError('backend',503);return base(...args);});
- await h.session.send('',null,file());expect(h.session.getSnapshot().outgoing?.phase).toBe('uncertain');h.session.dispose();expect(h.session.getSnapshot()).toMatchObject({outgoing:null,confirmed:null,messages:[]});
+ await h.session.send('',null,file());expect(h.session.getSnapshot().deliveries.map(d=>d.phase)).toEqual(['uncertain']);h.session.dispose();expect(h.session.getSnapshot()).toMatchObject({deliveries:[],messages:[]});
 });
 it('checks beyond a full initial list before resolving a terminal audio UUID',async()=>{
  const h=harness();await h.session.refresh();const base=h.request.getMockImplementation()!;let id='';
@@ -83,6 +84,6 @@ it('checks beyond a full initial list before resolving a terminal audio UUID',as
   }
   return base(...args);
  });
- await h.session.send('',null,file());expect(h.session.getSnapshot()).toMatchObject({outgoing:null,confirmed:null,blocked:false,historyLimited:false});
+ await h.session.send('',null,file());expect(h.session.getSnapshot()).toMatchObject({deliveries:[],blocked:false,historyLimited:false});
  expect(h.session.getSnapshot().messages).toHaveLength(501);expect(h.session.getSnapshot().notice).toContain('guardado');
 });

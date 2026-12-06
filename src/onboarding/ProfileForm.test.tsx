@@ -263,6 +263,18 @@ it('keeps a stable inline confirmation slot and hides old success while editing'
   expect(status).toHaveTextContent('Cambios guardados.'); expect(screen.getByRole('button', { name:'Guardar cambios' })).toBeDisabled();
 });
 
+it.each([true,false])('returns focus after a save drops it (succeeded=%s)', succeeded => {
+  const { submit,update } = mount({ profile:existing,mode:'details' });
+  fireEvent.change(screen.getByLabelText('Ciudad'), { target:{ value:'Sevilla' } });
+  const button = screen.getByRole('button', { name:'Guardar cambios' }); button.focus();
+  fireEvent.submit(button.closest('form')!); expect(submit).toHaveBeenCalledOnce();
+  update({ busy:true,saving:true });
+  // Browsers drop focus from the disabled control; JSDOM does not, so simulate it.
+  const away = document.body.appendChild(document.createElement('input')); away.focus(); away.remove(); expect(document.activeElement).toBe(document.body);
+  update(succeeded ? { busy:false,saving:false,saved:true,profile:{ ...existing,city:'Sevilla' } } : { busy:false,saving:false });
+  expect(document.activeElement).toBe(succeeded ? screen.getByRole('status') : screen.getByRole('button', { name:'Guardar cambios' }));
+});
+
 it('shows saving only for a profile write, not loading or other busy operations', () => {
   const { update } = mount({ profile:existing,mode:'details',busy:true });
   expect(screen.getByRole('button', { name:'Guardar cambios' })).toBeDisabled();

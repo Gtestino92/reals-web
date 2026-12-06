@@ -13,6 +13,7 @@ export function useAffinityQuestionnaire(controller: SessionController, surface:
   const session = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const identity = session.phase === 'ready' ? `${session.account?.id}/${session.profile?.id}` : '';
   const [state, setState] = useState(empty), latest = useRef(empty), owner = useRef<Owner | null>(null);
+  const shown = useRef<'home' | 'questionnaire' | null>(null);
   const install = (next: State) => { latest.current = next; setState(next); };
   const valid = (r: Owner, serial: number) => owner.current === r && !r.lifetime.signal.aborted && serial === r.serial && controller.snapshot.phase === 'ready' && `${controller.snapshot.account?.id}/${controller.snapshot.profile?.id}` === r.identity;
   const refresh = async (background = false) => {
@@ -48,7 +49,11 @@ export function useAffinityQuestionnaire(controller: SessionController, surface:
       r.read = null;
       r.background = false;
     }
-    if (active && document.visibilityState === 'visible') void refresh(true);
+    // Returning Home from the questionnaire reuses its snapshot: every change made there was installed
+    // from an authoritative write response. Uncertain or missing state, entry and resume still read.
+    const returning = surface === 'home' && shown.current === 'questionnaire' && !!latest.current.catalog && !latest.current.uncertain && !r?.uncertain;
+    if (surface) shown.current = surface;
+    if (active && !returning && document.visibilityState === 'visible') void refresh(true);
   }, [controller, identity, surface]);
   const mutate = async (questionId: string, answerCode: string | null): Promise<Answer[] | null> => {
     const r = owner.current, snapshot = latest.current;

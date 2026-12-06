@@ -165,3 +165,69 @@ Resource Timing in the final fixture run (milliseconds since navigation, rounded
 |---|---:|---:|---:|---:|
 | 390 x 844 | 1553 | 1761 | 1819 | 1989 |
 | 1440 x 900 | 606 | 777 | 839 | 1012 |
+
+## Chat delivery queue and W2/W4 refinements (W3)
+
+Branch `feature/chat-delivery-and-runtime-refinements`, base `5690187`. The policy is in [frontend-architecture](frontend-architecture.md#chat-delivery-queue). This section records the review matrix, root causes and evidence.
+
+### Delivery state machine
+
+`queued → pending → (confirmed: removed) | uncertain | failed`. `preparing → queued` when a direct-send recording is fulfilled. A preparation that is abandoned, refused, cancelled or older than 15 s is removed. `failed | uncertain → queued` only through an explicit Retry after a fresh reconciliation read. Once `ambiguous`, a later attempt returns to `uncertain`, never `failed`, except on an idempotency-conflict verdict. `failed | queued | preparing → removed` through Discard, Cancel or "Editar borrador", never for an ambiguous intent. Going offline turns the queued head into `failed/offline`, or back to `uncertain` when ambiguous. Revocation removes every intent the server cannot hold. Terminal, disposal and identity replacement clear the queue.
+
+### Mutation and response ownership
+
+| Path | Owner and guard | Installation |
+| --- | --- | --- |
+| Admission | Session eligibility (`conversational` / `allowed` plus writable) and queue capacity | Queue list and draft clear in one event |
+| POST response | `delivering` UUID, `lifetime` / `owns()`, identity | Removes the intent and acknowledges the message in one install; a late response after disposal is ignored |
+| Poll / reconciliation | Read generation, identity, retirement | `confirmFrom` by UUID and payload; one install with the messages; confirmation versions are counted once |
+| Lifecycle write | `writing` / `busy`, aborts reads; post-write load | Second Chat defers a lifecycle-conflict phase until reconciliation has run |
+| Reaction | Per-target pending map, limit 4, lifetime, revocation fence | Merges the canonical message or sets a per-target error. Second Chat never merges into unreadable history |
+| Revocation (`USER_PAIR_BLOCKED`, `RESTRICTED`) | `observeAccess` and `pump` call `retireRevoked` | Retires unsent intents with one counted notice. Dispatch, admission, fulfilment, Retry and reactions are refused. Pending and ambiguous intents stay |
+| Reservation | `AudioPreparations` timer, `live()` (lifetime, identity, chat) | One explicit outcome per recording. Timers are cleared on dispose and Home return |
+| Audio quota | `AudioConsumption` token per policy read | A confirmation is counted once and dropped by the first sample read after it |
+| Offline / online | `offlineHold`; only Retry clears it | Never dispatches held intents |
+| Terminal / Home return | `returnToHome` / `finish` | Appends `unresolvedNotice`, clears the queue, retires reads |
+
+Invariants: one message POST in flight per session; no reordering; a UUID never carries a different payload; no automatic resend; a confirmed message is never shown together with its optimistic row; private content is never persisted; no ordinary dispatch after revocation; an ambiguous intent is never edited, discarded or reported as failed or unsent; confirmed audio is counted against the quota exactly once.
+
+### Independent corrective review (C01–C06)
+
+| Finding | Root cause | Correction | Tests |
+| --- | --- | --- | --- |
+| C01 Delivery after revocation | CONFIRMED: `pump()`, audio admission and reservation fulfilment did not check `RESTRICTED`; Retry checked it only for text. | A single `revoked` fence in both sessions, plus `retireRevoked()` from `observeAccess` and `pump`. A Second Chat late acknowledgement or reaction cannot reinstall unreadable or replaced history. | `fences ordinary delivery once a concurrent HEART reveals pair revocation…` (both delivery suites), `retires an in-flight intent as unsent…`, `never reinstalls history from a late acknowledgement…` |
+| C02 Uncertainty across attempts | CONFIRMED: a Retry rejected with 429 or authorization turned an `uncertain` intent into `failed`, enabling Edit/Discard and a new-UUID duplicate. | Sticky `ambiguous` and `attemptOutcome()`. Edit, Discard and the view buttons are refused while ambiguous. A later poll confirms exactly once. | `keeps an uncertain text/audio unresolved through a rejected same-UUID retry…` (both suites), `keeps an ambiguous intent uncertain…` |
+| C03 Audio quota across acknowledgements | CONFIRMED: the acknowledgement removed the audio from the queue while `remainingMessages` was stale. | `AudioConsumption` with read tokens; `session.audioPolicy` feeds the composer. | `counts an acknowledged reservation/preview audio against a stale quota…` (both suites), `counts confirmed audio…` |
+| C04 Detached preparation | CONFIRMED: a `false` fulfil resurrected cancelled, retired or unauthorized recordings as a preview. A preparation that never finished blocked the FIFO with no Cancel. | `ReservationOutcome`, a bounded 15 s preparation, "Cancelar envío" on `preparing` rows, and preview only for recoverable outcomes when the composer is idle. | `restores a recoverable recording…`, `never resurrects a … reservation…`, `never overwrites a newer recording draft…`, `abandons a deferred preparation…`, `lets a disposed composer…`, `releases a preparation that never completes…`, `retires a pending preparation with the session…` |
+| C05 Reply on "Editar borrador" | CONFIRMED: the reply was set only when the quote was valid, so an unrelated selection survived. | Exactly the failed message's own reply, or none. | `restores exactly the failed message reply…`, `keeps the non-empty draft…` (both chats) |
+| C06 Invitation dismissal | CONFIRMED: the confirmed cache initialized the card before the stored dismissal was checked. | `invitationDismissed()` takes precedence in initialization, revalidation and render. A definitive Contacts denial withdraws the cache; transient failures do not. | `keeps the invitation hidden after …`, `withdraws the confirmed invitation on definitive denial…` |
+
+Additional review:
+- Reactions keep per-target errors without claiming success (see policy).
+- Terminal notices now report mixed queues per item.
+- W2 completion and safety transitions are compatible with Backend `feature/chat-lifecycle-corrective` (`5f1e0b5`), read-only. Message writes now commit a due terminal outcome and then reject with the typed conflict already handled: First Chat `CHAT_EXPIRED`/`CHAT_ABANDONED`, Second Chat lifecycle conflicts reconciled. Reactions validate without side effects. No new public contract.
+
+Remaining: the 15 s preparation bound and the stale-quota hold are JSDOM-simulated only. A recording is recoverable only while its composer is mounted.
+
+### W2 root causes (items 13–16)
+
+| Item | Root cause | Correction |
+| --- | --- | --- |
+| 13 Completion dialog → banner flash | CONFIRMED in code: the write installed the acknowledged status (banner) while `busy` kept the dialog open. A later `.then` closed the dialog after inferring success from an empty error string. | Dialog visibility is derived from authoritative state (`p.completion` / `p.inactivity`). It closes in the same commit that renders the banner or another outcome, and stays open with its feedback on rejection. A Profiler-based test asserts that no commit shows both. |
+| 14 Safety dialog close flash | INFERRED: after a successful report or block, `returnToHome` emptied the session and the dialog unmounted. The parent navigation then ran from a passive effect, so the emptied chat could paint for a frame. Also, closing a dialog moved its failure into the main alert area. | The Home return runs in a layout effect. Dismissing a dialog dismisses only its lifecycle failure; connection errors stay. Late verifications remain ignored. |
+| 15 Pending-send warning after auto Home return | INFERRED (no physical repro): the leave policy counted draft, recording, busy and `canReturnHome` for an ended or retired session. | A retired session is never questioned. Drafts and recordings of an ended chat no longer warn. Active-chat drafts, pending delivery and unresolved terminal delivery stay protected. |
+| 16 Expired completion blocks writing | CONFIRMED: `writable` excluded any elapsed PENDING request. Backend `beforeSecondChatMessage` (deployed `8658ade` and development `3586336`) accepts a message after an expired `MUTUAL_COMPLETION` and times it out. | Only elapsed inactivity and no-show claims fence writes. Obsolete accept/reject actions are withdrawn and the copy explains that the conversation continues. |
+
+### W4 evidence
+
+| Item | Finding | Result |
+| --- | --- | --- |
+| 18 Contact invitation | CONFIRMED: each Home return remounted it with `visible=false` (pop-in), and a transient failure hid a confirmed card. | Last confirmed visibility per account in memory; silent revalidation; Contacts records each authoritative status. |
+| 18 Contacts skeleton | CONFIRMED: every write error ran `install(null)`, which showed the full skeleton. | Failed writes keep confirmed content and lock actions while reconciling. A successful DELETE (content obsolete), consent withdrawal and identity resets still clear the data. The `pagehide` reset is unchanged; whether it is a privacy decision is UNVERIFIED. |
+| 21 Affinities | CONFIRMED: Home → Afinidades → Home read each path three times. | Returning Home reuses the snapshot installed from authoritative write responses: two reads per path (test `reuses the confirmed questionnaire snapshot…`). The catalog is not cached separately, because catalog and answers are read as one consistent pair. |
+| 19 Profile save focus | CONFIRMED by code: the disabled fieldset dropped focus and nothing restored it. | Focus returns to the submit button (failed save) or to the save status. |
+| 19 Serial post-save verification | CONFIRMED: PATCH, then profile → queue → legal → photos in sequence. | Deferred. The order is asserted on purpose (`supersedes a pending Tu perfil resume and verifies a save in order`). Parallelizing needs an owner decision. Profile creation also remounts `ReadySession` (`App.tsx` key with `profile.id`); left unchanged. |
+| 20 Nested DRAFT Home | CONFIRMED: First Chat, Visual Review and Scheduling render inside `.onboarding .profile-setup` without the chat shell, and onboarding's generic styles leak into them. | Deferred. A correct fix needs App shell and Onboarding composition changes plus real-browser layout verification. The refresh-failure removal policy is intentionally tested and left unchanged. |
+| 22 Tokens | CONFIRMED: ID token and App Check were awaited sequentially and are independent. | Both now start together. Validation order, fail-closed behavior and abort are unchanged (`api.tokens.test.ts`). At cold start this saves up to the shorter acquisition per request. No hosted latency was measured. |
+| 22 Bundle | Synthetic prod build: main chunk 818.30 kB (gzip 245.24). Lazy `Onboarding` yields no separate chunk, because Home and startup modules import onboarding code statically. It only splits a shared 21.41 kB `api` chunk, leaving 798.30 kB (gzip 237.90): no net gain plus an extra request. | Not implemented. Admin and Contacts are already lazy. Firebase dominates the entry. |
+| 23 Dependabot | No configuration existed. | Weekly grouped minor/patch npm updates targeting `development`; majors ungrouped; no auto-merge. |
