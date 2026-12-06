@@ -34,6 +34,9 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const title = useId(), description = useId();
+  const addHint = useId(), replaceHint = useId();
+  const deleteHint = useId(), withdrawHint = useId();
+  const googleHint = useId(), vcardHint = useId();
   useLayoutEffect(() => {
     if (!confirmation) return;
     const node = dialog.current;
@@ -270,7 +273,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   const initialLoading = (!status && !stale) || (discovering && status?.acceptedConsentVersion === null);
   return <section ref={root} className="home-account contacts"><ContactHeader onBack={() => { if (phase === 'native') release(); onBack(); }}/>
     {initialLoading && <ContactSkeleton/>}
-    {notice && <p role="status">{notice}</p>}
+    {notice && <p className="contact-notice" role="status">{notice}</p>}
     {stale && <button onClick={() => void refresh('')}>Reintentar</button>}
     {status && !initialLoading && <>{!intent?.native && <section className="home-card">
       <h3>{status.acceptedConsentVersion === null ? 'Compartí tus contactos' : status.state === 'SYNCED' ? 'Contactos sincronizados' :
@@ -289,26 +292,37 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
       <button disabled={busy} onClick={onBack}>Ahora no</button></>}
       {consent && canImport && !intent && <>
         {status.state !== 'NOT_CONFIGURED' && !chooser ? <>
-          <p>{status.state === 'SYNCED' ? 'Agregar conserva los contactos sincronizados. Reemplazar quita los teléfonos que no incluyas en la nueva selección.' :
-            'Volvé a elegir todos los teléfonos que querés sincronizar.'}</p>
-          {status.state === 'SYNCED' && <button className="contact-primary" disabled={busy} onClick={() => chooseMode('ADD')}>Agregar contactos</button>}
-          <button className={status.state === 'SYNCED' ? undefined : 'contact-primary'} disabled={busy} onClick={() => chooseMode('REPLACE')}>Reemplazar selección</button>
+          <h4 className="contact-section-title">Administrar contactos</h4>
+          {status.state === 'SYNCED' && <div className="contact-operation">
+            <button className="contact-primary" aria-describedby={addHint} disabled={busy} onClick={() => chooseMode('ADD')}>Agregar contactos</button>
+            <p id={addHint} className="contact-operation-hint">Conservá los contactos sincronizados y agregá otros.</p>
+          </div>}
+          <div className="contact-operation">
+            <button className={status.state === 'SYNCED' ? undefined : 'contact-primary'} aria-describedby={replaceHint} disabled={busy} onClick={() => chooseMode('REPLACE')}>Reemplazar selección</button>
+            <p id={replaceHint} className="contact-operation-hint">{status.state === 'SYNCED'
+              ? 'Se quitarán los teléfonos que no incluyas en la nueva selección.'
+              : 'Volvé a elegir todos los teléfonos que querés sincronizar.'}</p>
+          </div>
         </> : <>
           {chooser && <h3>{chooser.mode === 'ADD' ? 'Agregar contactos' : 'Reemplazar selección'}</h3>}
-          <p>Elegí de dónde importar tus contactos. Después podés revisar los teléfonos.</p>
+          <h4 className="contact-section-title">Origen de los contactos</h4>
+          <p>Elegí de dónde importarlos. Podrás revisar los teléfonos antes de sincronizarlos.</p>
           {picker && <button disabled={busy} onClick={() => void pick(chooser ?? choiceFor('REPLACE', status), picker, true)}>{syntheticContacts ? 'Elegir contactos sintéticos' : 'Elegir del dispositivo'}</button>}
           {sources.vcard && <>
-            <p>Exportá tus contactos como vCard desde Contactos de iCloud o desde la agenda de tu dispositivo. Elegí el archivo para revisar sus teléfonos.</p>
+            <div className="contact-operation">
             <input key={status.mutationRevision + (chooser?.mode ?? '')} ref={fileInput} type="file" hidden accept=".vcf,text/vcard,text/x-vcard"
               aria-label="Archivo de contactos" disabled={busy} onChange={event => {
                 const file = event.currentTarget.files?.[0];
                 event.currentTarget.value = '';
                 if (file) void pick(chooser ?? choiceFor('REPLACE', status), signal => readVCard(file, signal));
               }}/>
-            <button disabled={busy} onClick={() => fileInput.current?.click()}>Importar archivo de contactos (.vcf)</button>
+              <button aria-describedby={vcardHint} disabled={busy} onClick={() => fileInput.current?.click()}>Importar archivo de contactos (.vcf)</button>
+              <p id={vcardHint} className="contact-operation-hint">Usá un archivo vCard exportado desde iCloud o la agenda de tu dispositivo.</p>
+            </div>
           </>}
-          {sources.google && <><p>Google muestra los contactos guardados en la cuenta que elijas. Tu dispositivo o iCloud pueden tener otros contactos.</p>
+          {sources.google && <div className="contact-operation">
           <button
+            aria-describedby={googleHint}
             disabled={busy || (!google && !googleFailed)}
             aria-busy={(!google && !googleFailed) || phase === 'provider'}
             onClick={() => {
@@ -322,16 +336,25 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
                 void pick(chooser ?? choiceFor('REPLACE', status), google);
               }
             }}
-          >{googleFailed ? 'Reintentar conexión con Google' : 'Importar desde Google (elegir cuenta)'}</button></>}
-          {chooser && <button disabled={busy} onClick={release}>Volver a elegir operación</button>}
+          >{googleFailed ? 'Reintentar conexión con Google' : 'Importar desde Google (elegir cuenta)'}</button>
+          <p id={googleHint} className="contact-operation-hint">Importá los contactos guardados en la cuenta de Google que elijas. Tu dispositivo o iCloud pueden tener otros contactos.</p>
+          </div>}
+          {chooser && <button className="contact-back-action" disabled={busy} onClick={release}>Volver a elegir operación</button>}
         </>}
       </>}
       {phase === 'provider' && <button onClick={release}>Cancelar</button>}
     </section>}
     {intent && <Selection registerContactDialog={registerContactDialog} pending={phase === 'writing'} disabled={stale || busy} rows={intent.rows} countryCode={controller.snapshot.profile?.countryCode} initial={intent.state === 'NOT_CONFIGURED'} mode={intent.mode} cancel={release} confirm={numbers => void mutate(intent.mode === 'ADD' ? 'selection/additions' : 'selection', 'PUT', { numbers }, intent.revision, numbers.length)}/>}
-    {status.acceptedConsentVersion !== null && <section className="home-card"><h3>Administrar participación</h3>
-      {status.state !== 'NOT_CONFIGURED' && <button aria-busy={mutation === 'DELETEselection'} disabled={busy} onClick={e => { opener.current = e.currentTarget; setConfirmation('selection'); }}>Borrar contactos compartidos</button>}
-      <button aria-busy={mutation === 'DELETEconsent'} disabled={busy} onClick={e => { opener.current = e.currentTarget; setConfirmation('consent'); }}>Deshabilitar contactos en común</button></section>}</>}
+    {status.acceptedConsentVersion !== null && <section className="home-card contact-privacy"><h3>Privacidad</h3>
+      {status.state !== 'NOT_CONFIGURED' && <div className="contact-operation">
+        <button className="contact-danger" aria-describedby={deleteHint} aria-busy={mutation === 'DELETEselection'} disabled={busy} onClick={e => { opener.current = e.currentTarget; setConfirmation('selection'); }}>Borrar contactos compartidos</button>
+        <p id={deleteHint} className="contact-operation-hint">Elimina la selección, pero conserva tu consentimiento.</p>
+      </div>}
+      <div className="contact-operation">
+        <button className="contact-danger" aria-describedby={withdrawHint} aria-busy={mutation === 'DELETEconsent'} disabled={busy} onClick={e => { opener.current = e.currentTarget; setConfirmation('consent'); }}>Deshabilitar contactos en común</button>
+        <p id={withdrawHint} className="contact-operation-hint">Elimina la selección y retira tu consentimiento.</p>
+      </div>
+    </section>}</>}
     {confirmation && <dialog ref={dialog} className="reals-sign-out-dialog" aria-labelledby={title} aria-describedby={description}
       onCancel={event => { event.preventDefault(); setConfirmation(null); }}>
       <h2 id={title}>{confirmation === 'selection' ? '¿Borrar los contactos compartidos?' : '¿Deshabilitar los contactos en común?'}</h2>

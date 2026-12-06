@@ -204,6 +204,34 @@ it('preserves review on compatible resume and discards it on an external revisio
   expect(screen.queryByRole('checkbox')).toBeNull();
   expect(request.mock.calls.every(call => call[2] === undefined)).toBe(true);
 });
+it('describes import and privacy operations without changing their actions', async () => {
+  const controller = controllerFixture();
+  const request = vi.spyOn(controller, 'request').mockResolvedValue(synced);
+  const picker = vi.fn(async () => rows);
+
+  render(<Contacts controller={controller} onBack={vi.fn()}
+    sources={{ google: async () => picker }}/>);
+
+  const add = await screen.findByRole('button', { name: 'Agregar contactos' });
+  expect(add).toHaveAccessibleDescription('Conservá los contactos sincronizados y agregá otros.');
+  expect(screen.getByRole('button', { name: 'Reemplazar selección' }))
+    .toHaveAccessibleDescription('Se quitarán los teléfonos que no incluyas en la nueva selección.');
+  expect(screen.getByRole('button', { name: 'Borrar contactos compartidos' }))
+    .toHaveAccessibleDescription('Elimina la selección, pero conserva tu consentimiento.');
+  expect(screen.getByRole('button', { name: 'Deshabilitar contactos en común' }))
+    .toHaveAccessibleDescription('Elimina la selección y retira tu consentimiento.');
+
+  fireEvent.click(add);
+  expect(screen.getByRole('heading', { name: 'Origen de los contactos' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Importar desde Google (elegir cuenta)' }))
+    .toHaveAccessibleDescription(/cuenta de Google/);
+
+  await click('Volver a elegir operación');
+  expect(screen.getByRole('button', { name: 'Agregar contactos' })).toBeEnabled();
+  expect(picker).not.toHaveBeenCalled();
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
 it('preloads Google without opening OAuth or blocking mode selection', async () => {
   const controller = controllerFixture();
   vi.spyOn(controller, 'request').mockResolvedValue(synced);

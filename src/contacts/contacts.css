@@ -11,6 +11,45 @@
   border-radius: var(--radius-row); padding: 9px 12px; font: inherit; cursor: pointer;
 }
 .contacts button:disabled { opacity: .6; cursor: default; }
+.contacts .contact-section-title {
+  margin:4px 0 0;
+  padding-top:12px;
+  border-top:1px solid var(--color-outline-variant);
+  font-size:1rem;
+}
+.contacts .contact-operation {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
+  gap:6px;
+}
+.contacts .contact-operation button {
+  min-height:44px;
+  overflow-wrap:anywhere;
+}
+.contacts .contact-operation-hint {
+  font-size:.875rem;
+  line-height:1.4;
+  color:var(--color-on-surface-variant);
+}
+.contacts button.contact-danger {
+  color:var(--color-error);
+  border-color:var(--color-error);
+}
+.contacts button.contact-back-action {
+  border-color:transparent;
+  text-decoration:underline;
+  text-underline-offset:3px;
+}
+.contacts .contact-notice {
+  margin:0;
+  padding:12px;
+  border:1px solid var(--color-outline-variant);
+  border-inline-start:3px solid var(--color-primary);
+  border-radius:var(--radius-row);
+  background:var(--color-surface);
+  color:var(--color-on-surface);
+  overflow-wrap:anywhere;
+}
 .contact-rows { display: grid; max-height: 44dvh; overflow-y: auto; }
 .contacts .contact-rows label { display: flex; align-items: center; gap: 8px; min-height: 44px; overflow-wrap: anywhere; }
 .contact-indicator { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
