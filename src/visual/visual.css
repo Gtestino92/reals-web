@@ -71,3 +71,7 @@
 .owner-preview .home-heading button { margin: 0; }
 .owner-preview .visual-profile { margin-top: .75rem; }
 .visual-profile .visual-insert h3 { margin: 0; font-size: var(--type-section-title-size); }
+
+/* A control waiting for another section's operation keeps its appearance (no dimming or label change). */
+.visual-review [data-waiting] { cursor: progress; }
+.visual-saved-message { margin: 0; padding: .5rem .75rem; border-inline-start: 3px solid currentColor; white-space: pre-wrap; overflow-wrap: anywhere; }

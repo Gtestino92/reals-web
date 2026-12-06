@@ -46,8 +46,10 @@ export function useHomeNavigation(canLeave: (target?: HomeDestination) => boolea
     contactDialog.current = close;
     return () => { if (contactDialog.current === close) contactDialog.current = null; };
   }, []);
-  const secondChat = useRef<{ canLeave: () => boolean; leave: () => void } | null>(null);
-  const registerSecondChat = useCallback((policy: { canLeave: () => boolean; leave: () => void }) => {
+  // `back` lets an in-place chat surface (the partner profile) consume Back before leaving the chat.
+  type SecondChatPolicy = { canLeave: () => boolean; leave: () => void; back?: () => boolean };
+  const secondChat = useRef<SecondChatPolicy | null>(null);
+  const registerSecondChat = useCallback((policy: SecondChatPolicy) => {
     secondChat.current = policy;
     return () => { if (secondChat.current === policy) secondChat.current = null; };
   }, []);
@@ -113,7 +115,7 @@ export function useHomeNavigation(canLeave: (target?: HomeDestination) => boolea
       }
       if(leavingVisual)approvedVisualPop.current=false;
       if (previous.trail.at(-1) === 'second-chat' && incoming?.trail.at(-1) !== 'second-chat' && secondChat.current) {
-        if (!secondChat.current.canLeave()) {
+        if (secondChat.current.back?.() || !secondChat.current.canLeave()) {
           const delta = previous.trail.length - (incoming?.trail.length ?? 1);
           if (incoming?.owner === previous.owner && delta) { moving.current = true; window.history.go(delta); }
           else window.history.replaceState(previous, '', path(previous));

@@ -152,6 +152,6 @@ it('keeps terminal-unavailable delivery until the user explicitly leaves with un
    expect(home).not.toHaveBeenCalled();
    expect(session.getSnapshot().outgoing).toBe(outgoing);
    fireEvent.click(leave);
-   expect(home).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('No pudimos confirmar la entrega'));
+   expect(home).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('No pudimos confirmar la entrega'), expect.objectContaining({ connectionId: 'connection', matchId: 'm', account: 'me' }));
  } finally {confirm.mockRestore();}
 });

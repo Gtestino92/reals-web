@@ -89,8 +89,65 @@ Browser limits (UNVERIFIED on physical devices): Chrome Android honors `overscro
 | Uncertain delivery | `DeliveryRetryButton` ("Reintentar", accessible name "Reintentar envío") first aborts any stale read and performs a fresh reconciliation read. While that read runs the row shows "Verificando el envío…" and the button "Reintentando…". If the read finds the committed message, it is installed without a resend. Otherwise the same outgoing (same clientMessageId, content and reply) is resent once, and only while eligibility still allows it. Both chats share this behavior. |
 | Second Chat loading | `SecondChatLoading` (header plus one status) covers explicit entry, restoration and initial preparation only. After the view has presented, polls, recovery, Join and lifecycle reconciliation keep the chat chrome. Readable but unverified history shows an inline "Cargando la conversación…". Initial failures replace the loader with an error and Retry. |
 | Temporary write gates | An elapsed resolution request, no-show claim or inactivity window keeps the Second Chat composer, draft, reply and focus mounted. Every send path is disabled: Enter, submit, the send button, a new recording and retry. A recording in progress is retained as unverified. A concise status appears unless the request panel already explains the wait. Terminal state, expiry, withdrawal and retention still retire content. |
-| Completion coachmark | Acknowledgement is stored per account under `reals.second-chat.completion-coachmark.v1.<account>` as at most 32 chat IDs, with no content. Unavailable storage falls back to page-lifetime memory. Like the First Chat guidance preference, it is not cleared on sign-out, and other accounts never read it. The cooldown restriction still hides the proposal; the cooldown notice is not shown. |
+| Completion coachmark | Acknowledgement is stored per account under `reals.second-chat.completion-coachmark.v1.<account>` as at most 32 chat IDs, with no content. Unavailable storage falls back to page-lifetime memory, bounded the same way (at most 32 chat IDs per account, at most 8 accounts, least recent dropped). Like the First Chat guidance preference, it is not cleared on sign-out, and other accounts never read it. The cooldown restriction still hides the proposal; the cooldown notice is not shown. |
 | Audio durations | `audioDuration.ts` formats encoded-media seconds rounded up (1 ms tolerance), with 0:00 for missing or invalid metadata. Sent messages, reply quotes and the draft preview use it; the preview uses the shared `MessageAudio` player with no renewal instead of native controls. Loaded metadata can correct the label. The recording timer remains elapsed time. |
+
+| Audio playback retirement | `stopAudioWithin(container)` stops every `MessageAudio` inside a container and cancels its pending play intent, including one waiting for a load or a signed-URL renewal. Recording start, draft-preview retirement and opening the Second Chat partner profile use it. A plain DOM `pause` while loading is not a cancellation, because Chrome pauses loading media before reporting an expired URL. |
+| Delivery retry after a failed poll | An explicit full read (delivery retry, audio renewal) that waits for an older in-flight poll still performs exactly one fresh reconciliation read when that poll fails. The same UUID is resent only if the fresh read leaves it unconfirmed and writable. |
+
+## Component independence (general invariant)
+
+A local operation owns its own feedback. It must not remount, reload, move or disable unrelated sections. This rule applies across the Web app.
+
+- Keep visual stability separate from interaction eligibility.
+  - A control that only waits for another section's operation keeps its label and appearance. It uses `aria-disabled` and its action is refused.
+  - `disabled` is reserved for genuine ineligibility: uncertainty, expiry, missing access, or the control's own pending operation.
+- Keep an operation's local pending state separate from global session uncertainty. Pending text and errors render in the section that owns the operation.
+- Preserve DOM identity, focus, scroll, drafts, image state and confirmed data across local refreshes and acknowledgements.
+- When content legitimately shrinks, such as a write-once acknowledgement, keep its footprint and move focus inside it.
+- Do not use a global loader for a local refresh.
+- Keep real dependencies, and document why. Serialization stays internal; the UI does not present it as unrelated reloading.
+- Security and access loss still retire content immediately. Never keep private content to avoid a layout change.
+
+Examples:
+
+- `VisualSession` keeps reading the partner message, saving one's own message and deciding serialized. A decision can retire access, and a read denied after a concurrent approval would report the wrong outcome.
+- Home management cards are disabled only by `busy`, not by Home's stale-data `blocked` flag. Interaction cards keep the `blocked` guard.
+
+## Second Chat terminal return and Home transitions
+
+`SecondChatSession` records the chat it presented live (ACTIVE and joined).
+
+- **Automatic return.** The session retires the live entry, with no "Volver a Inicio" and no further reads, at the first validated status that confirms that chat `FINISHED / SECOND_CHAT_MUTUAL_COMPLETION`.
+  - That status can be the decision acknowledgement (responder) or the next ordinary or foreground status sample (initiator).
+  - A contradictory consolidated `chatMetadata` sample keeps the bounded reconciliation instead.
+  - A pending or uncertain outgoing message, or a delivery-outcome notice, keeps the terminal screen until reconciliation resolves it.
+- **Historical chats.** A deliberately opened historical chat never auto-returns.
+- **Other terminal reasons.** Their presentation is unchanged.
+- **Ambiguous acceptance.** The acceptance is never repeated. The post-write status read decides the outcome.
+- **History.** Return replaces the chat entry with `['home']`. Back/Forward into an old `second-chat` entry is redirected to Home and never Joins.
+- **Lifecycle conflicts on message writes.** `SECOND_CHAT_*_RESOLVED`, `SECOND_CHAT_EXPIRED` and `CHAT_NOT_AVAILABLE` leave the outgoing row pending until reconciliation. Only a still-unconfirmed result is then shown as failed. This removes the momentary failed/retry flash during closure.
+
+Home protects the first visible frame in two ways:
+
+- **Advisory clock.** `useHomeTime` corrects its value during render when Home becomes active, or when a visible Home finds its clock more than 1 s old. A frozen inactive or background clock can no longer present an expired chat as "ya empezó". No terminal state, end reason or capacity is fabricated. Exact equality with the deadline counts as expired.
+- **Terminal evidence.** On return, the chat hands `SecondChatTerminal` evidence (connection, match, chat, account) to Home. It is sent for mutual completion, a confirmed safety cancellation and validated terminal statuses, but never for a local deadline, a block or an access denial.
+  - Before Home is revealed, `home/secondTerminal.ts` removes only that interaction's live projection (`SECOND_CHAT_AVAILABLE`/`SCHEDULED`). Read-only and entry-expired history and unrelated activities stay.
+  - The record is bounded (32 entries), scoped to the account and the Home mount, and kept like First Chat's `knownClosed`. An outdated snapshot or a failed reconciliation cannot re-expose the card.
+  - The existing return reconciliation starts immediately and installs in place.
+
+## Second Chat partner profile
+
+The Second Chat header offers "Ver perfil" while the chat is live and readable and the pair is not restricted.
+
+- **Authorization.** The backend authorizes `GET /matches/{matchId}/visual-profile` for a `VISUAL_APPROVED` match whose connection is `SECOND_CHAT` (or another non-closed state). It denies `CLOSED` connections and blocked pairs (`VisualResourceAccessPolicy`).
+- **Rendering.** The view reuses `PartnerProfile`/`PublicProfileView` in place. The same `SecondChatSession` keeps polling.
+  - The chat section is `hidden`, not unmounted, so the text draft, reply, audio draft and composer DOM survive.
+  - Opening stops chat playback and disables recording. Closing restores the timeline offset and focus.
+  - No Join, entry intent or history entry is created. Browser Back closes the profile first, through the Second Chat navigation policy's `back` hook.
+  - The profile is fetched only on explicit opening. It is concealed in the same render once the chat stops being live, is retired or becomes restricted. Denials stay inside the profile surface.
+  - Safety actions are available from the profile menu and open over the restored chat.
+- **Android difference.** Android opens the partner profile only from Home cards. The header entry is a requested Web extension.
 
 ## Initial presentation
 

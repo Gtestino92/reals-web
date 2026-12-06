@@ -212,7 +212,7 @@ it('retries a failed image explicitly without reloading an already loaded siblin
  const {controller,request}=setup();render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');const images=screen.getAllByRole('img'),loaded=images[1]!;fireEvent.load(loaded);fireEvent.error(images[0]!);fireEvent.click(screen.getByRole('button',{name:'Reintentar foto'}));await waitFor(()=>expect(screen.getAllByRole('img')).toHaveLength(4));expect(screen.getAllByRole('img')[1]).toBe(loaded);expect(request).toHaveBeenCalledTimes(4);
 });
 it('guards a pending save synchronously and confirms a single successful immutable submission',async()=>{
- const {controller,request}=setup(),pending=deferred();const base=request.getMockImplementation()!;let saved=false;request.mockImplementation(async(...args)=>{if(args[2]==='PUT'){await pending.promise;saved=true;return undefined;}if(args[0].endsWith('/visual-profile'))return visualProfile({myPersonalMessageSubmitted:saved});return base(...args);});render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');fireEvent.change(screen.getByLabelText('Mensaje personal'),{target:{value:'Hola'}});const photo=screen.getAllByRole('img')[0];const save=screen.getByRole('button',{name:'Guardar mensaje'});fireEvent.click(save);fireEvent.click(save);expect(screen.getByRole('button',{name:'Aprobar'})).toBeDisabled();await act(async()=>pending.resolve(undefined));await screen.findByText('Ya guardaste tu mensaje personal. No se puede modificar.');expect(request.mock.calls.filter(c=>c[2]==='PUT')).toHaveLength(1);expect(screen.getAllByRole('img')[0]).toBe(photo);expect(request.mock.calls.filter(c=>c[0].endsWith('/visual-profile'))).toHaveLength(1);
+ const {controller,request}=setup(),pending=deferred();const base=request.getMockImplementation()!;let saved=false;request.mockImplementation(async(...args)=>{if(args[2]==='PUT'){await pending.promise;saved=true;return undefined;}if(args[0].endsWith('/visual-profile'))return visualProfile({myPersonalMessageSubmitted:saved});return base(...args);});render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');fireEvent.change(screen.getByLabelText('Mensaje personal'),{target:{value:'Hola'}});const photo=screen.getAllByRole('img')[0];const save=screen.getByRole('button',{name:'Guardar mensaje'});fireEvent.click(save);fireEvent.click(save);const approve=screen.getByRole('button',{name:'Aprobar'});expect(approve).toHaveAttribute('aria-disabled','true');expect(approve).toBeEnabled();fireEvent.click(approve);expect(request.mock.calls.filter(c=>c[0].endsWith('/visual-decision'))).toHaveLength(0);expect(approve).toHaveTextContent('Aprobar');await act(async()=>pending.resolve(undefined));await screen.findByText('Ya guardaste tu mensaje personal. No se puede modificar.');expect(request.mock.calls.filter(c=>c[2]==='PUT')).toHaveLength(1);expect(screen.getAllByRole('img')[0]).toBe(photo);expect(request.mock.calls.filter(c=>c[0].endsWith('/visual-profile'))).toHaveLength(1);
 });
 
 it('removes protected images when the expiry timer fires in a hidden tab',async()=>{
@@ -321,11 +321,45 @@ it('keeps the draft editable and the loaded photo mounted during a delayed partn
  fireEvent.click(read);
  expect(draft).toBeEnabled();
  fireEvent.change(draft,{target:{value:'Mi borrador'}});
- expect(screen.getByRole('button',{name:'Guardar mensaje'})).toBeDisabled();
+ // Waiting for the read keeps the save control visually stable but not actionable (serialized).
+ const saveButton=screen.getByRole('button',{name:'Guardar mensaje'});
+ expect(saveButton).toHaveAttribute('aria-disabled','true');
+ fireEvent.click(saveButton);
+ expect(request.mock.calls.filter(c=>c[2]==='PUT')).toHaveLength(0);
  await act(async()=>pending.resolve({message:'Mensaje recibido'}));
  expect(screen.getByText('Mensaje recibido')).toBeVisible();
  expect(screen.getByRole('textbox')).toBe(draft);
  expect(draft).toHaveValue('Mi borrador');
  expect(screen.getAllByRole('img')[0]).toBe(photo);
  expect(photo.closest('figure')).toHaveAttribute('data-image-state','loaded');
+});
+
+it('a successful save keeps the gallery, decision controls and section footprint stable and moves focus to the acknowledgement',async()=>{
+ const {controller,request}=setup();let saved=false;const base=request.getMockImplementation()!;
+ request.mockImplementation(async(...args)=>{if(args[2]==='PUT'){saved=true;return undefined;}if(args[0].endsWith('/visual-profile'))return visualProfile({myPersonalMessageSubmitted:saved});return base(...args);});
+ const offset=vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(240);
+ render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');
+ const photoNode=screen.getAllByRole('img')[0]!,approve=screen.getByRole('button',{name:'Aprobar'}),reject=screen.getByRole('button',{name:'Rechazar'});
+ fireEvent.change(screen.getByLabelText('Mensaje personal'),{target:{value:'Hola  María'}});
+ const save=screen.getByRole('button',{name:'Guardar mensaje'});save.focus();fireEvent.click(save);
+ const status=await screen.findByText('Ya guardaste tu mensaje personal. No se puede modificar.');
+ offset.mockRestore();
+ const section=status.closest('section')!;
+ expect(section.style.minHeight).toBe('240px');
+ expect(screen.getByText('Hola María')).toBeVisible();
+ expect(document.activeElement).toBe(status);
+ expect(screen.getAllByRole('img')[0]).toBe(photoNode);
+ expect(screen.getByRole('button',{name:'Aprobar'})).toBe(approve);expect(screen.getByRole('button',{name:'Rechazar'})).toBe(reject);
+ expect(approve).toBeEnabled();expect(approve).not.toHaveAttribute('aria-disabled');
+ expect(request.mock.calls.filter(c=>c[0].endsWith('/visual-profile'))).toHaveLength(1);
+});
+
+it('a rejected decision reports its error inside the decision section and leaves the top of the profile in place',async()=>{
+ const {controller,request}=setup();const base=request.getMockImplementation()!;
+ request.mockImplementation(async(...args)=>{if(args[0].endsWith('/visual-decision'))throw new ApiError('backend',422,'REQUIREMENTS');return base(...args);});
+ render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);await screen.findByText('María');
+ fireEvent.click(screen.getByRole('button',{name:'Aprobar'}));
+ const alert=await screen.findByRole('alert');
+ expect(alert.closest('section')).toHaveTextContent('Tu decisión');
+ expect(screen.getAllByRole('alert')).toHaveLength(1);
 });

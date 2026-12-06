@@ -1,7 +1,7 @@
 import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
-import { MessageAudio } from './MessageAudio';
+import { MessageAudio, stopAudioWithin } from './MessageAudio';
 
 let play: ReturnType<typeof vi.spyOn>;
 beforeEach(()=>{
@@ -153,4 +153,29 @@ it.each(['playing','paused','loading','automatic renewal'])('retiring a player d
   fireEvent.error(element);
   expect(play).toHaveBeenCalledOnce();
   expect(document.querySelector('audio')).toBeNull();
+});
+
+it.each(['loading','renewing'] as const)('an explicit stop while %s cancels the pending intent; a late callback cannot restart playback',async stage=>{
+  let renew!: (url: string) => void;
+  const refresh=vi.fn(()=>new Promise<string | null>(resolve=>{renew=resolve;}));
+  mount(refresh);const a=await start();
+  if(stage==='renewing'){Object.defineProperty(a,'error',{value:{code:4}});fireEvent.error(a);await waitFor(()=>expect(refresh).toHaveBeenCalledOnce());}
+  expect(screen.getByRole('status',{name:'Cargando audio'})).toBeVisible();
+  act(()=>stopAudioWithin(document));
+  // The loading indicator settles immediately.
+  expect(screen.queryByRole('status',{name:'Cargando audio'})).toBeNull();
+  expect(screen.getByRole('button',{name:'Reproducir audio'})).toBeVisible();
+  const plays=play.mock.calls.length;
+  if(stage==='renewing') await act(async()=>{renew('https://media.test/renewed');});
+  else { fireEvent.playing(a); }
+  expect(play).toHaveBeenCalledTimes(plays);
+  expect(screen.queryByRole('button',{name:'Pausar audio'})).toBeNull();
+});
+
+it('an explicit stop scoped to another container leaves this player alone',async()=>{
+  mount();const a=await start();metadata(a);fireEvent.playing(a);
+  const elsewhere=document.createElement('section');document.body.append(elsewhere);
+  act(()=>stopAudioWithin(elsewhere));
+  expect(screen.getByRole('button',{name:'Pausar audio'})).toBeVisible();
+  elsewhere.remove();
 });
