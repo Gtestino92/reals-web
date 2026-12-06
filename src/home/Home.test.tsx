@@ -720,7 +720,7 @@ it('reports a match from hidden polling without navigation, then acknowledges on
   expect(screen.getByRole('alert')).toHaveTextContent(/actualizar el chat/);
   expect(document.querySelector('.search-screen')).toHaveAttribute('aria-busy', 'false');
   failChat = false;
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Reintentar conexión' })));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Reintentar' })));
   expect(screen.getByRole('heading', { name: 'María' })).toBeVisible();
   expect(document.title).toBe('Reals');
 });
@@ -859,7 +859,7 @@ it.each(['network','http'])('transient %s failure preserves a valid First Chat a
   installFirstChatBackend();const original=fetcher.getMockImplementation()!;
   fetcher.mockImplementation((url,options)=>url==='/api/matches/m/chat'?(failure==='network'?Promise.reject(new TypeError()):Promise.resolve(json({code:'SERVICE_UNAVAILABLE'},503))):original(url,options));
   home.pendingActions=[{type:'FIRST_CHAT',matchId:'m',chatId:'c'}];mount();await screen.findByRole('alert');
-  const retry = screen.getByRole('button', { name: 'Reintentar conexión' });
+  const retry = screen.getByRole('button', { name: 'Reintentar' });
   expect(screen.queryByRole('region', { name: 'Primer chat' })).toBeNull();
   act(() => window.dispatchEvent(new PopStateEvent('popstate')));
   expect(retry).toBeVisible();

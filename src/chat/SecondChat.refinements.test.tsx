@@ -1,0 +1,151 @@
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { ApiError } from '../auth/api';
+import { SecondChat } from './SecondChat';
+import { SecondChatSession } from './SecondChatSession';
+import { secondHarness } from './secondFixtures';
+
+beforeEach(() => localStorage.clear());
+type Harness = ReturnType<typeof secondHarness>;
+const posts = (h: Harness) => h.request.mock.calls.filter(c => c[2] === 'POST' && c[0].endsWith('/messages'));
+function mount(h: Harness, partnerName: string | null = 'María') {
+  const session = new SecondChatSession(h.controller, 'connection', 'm', 'me', partnerName);
+  const view = render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" partnerName={partnerName} restoredSession={session} onHome={vi.fn()}/>);
+  return { session, view };
+}
+const ready = async () => screen.findByRole('textbox', { name: 'Mensaje' });
+
+it('shows one restrained loading status with the header, then the chat, without a skeleton', async () => {
+  const h = secondHarness(); mount(h);
+  const region = screen.getByRole('region', { name: 'Segundo chat' });
+  expect(region).toHaveAttribute('aria-busy', 'true');
+  expect(within(region).getByRole('heading', { name: 'María', level: 2 })).toBeVisible();
+  expect(within(region).getAllByRole('status')).toHaveLength(1);
+  expect(within(region).getByRole('status')).toHaveTextContent('Cargando el segundo chat…');
+  expect(document.querySelector('.second-chat-skeleton')).toBeNull();
+  await ready();
+  expect(screen.queryByText('Cargando el segundo chat…')).toBeNull();
+});
+
+it('an initial failure replaces the loader with a recoverable error, never an indefinite loader', async () => {
+  const h = secondHarness(), base = h.request.getMockImplementation()!;
+  h.request.mockImplementation(async (...args) => { if (args[0].endsWith('/status')) throw new ApiError('network', 0, 'NETWORK'); return base(...args); });
+  mount(h);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Revisá tu conexión y usá Reintentar.');
+  expect(screen.queryByText('Cargando el segundo chat…')).toBeNull();
+  h.request.mockImplementation(base);
+  fireEvent.click(screen.getByRole('button', { name: 'Reintentar' }));
+  expect(await ready()).toBeEnabled(); expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the presented chat mounted during an explicit Join instead of returning to the full loader', async () => {
+  const h = secondHarness(), base = h.request.getMockImplementation()!;
+  Object.assign(h.status, { chatId: null, chatStatus: 'AVAILABLE', canJoin: true, myAttendanceStatus: 'PENDING' });
+  let release!: () => void; const gate = new Promise<void>(resolve => { release = resolve; });
+  h.request.mockImplementation(async (...args) => { if (args[0].endsWith('/join')) await gate; return base(...args); });
+  mount(h);
+  const join = await screen.findByRole('button', { name: 'Entrar al segundo chat' });
+  const heading = screen.getByRole('heading', { name: 'María', level: 2 });
+  fireEvent.click(join);
+  expect(join).toHaveTextContent('Entrando…'); expect(join).toHaveAttribute('aria-busy', 'true'); expect(join).toBeDisabled();
+  expect(screen.queryByText('Cargando el segundo chat…')).toBeNull();
+  await act(async () => release());
+  expect(await ready()).toBeEnabled();
+  expect(screen.getByRole('heading', { name: 'María', level: 2 })).toBe(heading);
+});
+
+it('keeps the composer, draft, focus and reply mounted through temporary restrictions and disables every send path', async () => {
+  const h = secondHarness(), { session } = mount(h);
+  const input = await ready();
+  fireEvent.change(input, { target: { value: 'Borrador en curso' } }); input.focus();
+  const send = screen.getByRole('button', { name: 'Enviar mensaje' });
+  const expectRestricted = () => {
+    expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input);
+    expect(input).toBeVisible(); expect(input).toHaveValue('Borrador en curso'); expect(input).toHaveFocus();
+    expect(send).toBeDisabled(); expect(input.closest('form')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByRole('button', { name: 'Grabar audio' })).toBeDisabled(); // a new recording cannot start; one in progress is kept (AudioComposer writeUnverified)
+    fireEvent.keyDown(input, { key: 'Enter' }); fireEvent.submit(input.closest('form')!); fireEvent.click(send);
+    expect(posts(h)).toHaveLength(0);
+  };
+  // An elapsed completion request waits for authoritative status; its panel already explains the wait.
+  h.status.activeResolutionRequest = { id: 'r', type: 'MUTUAL_COMPLETION', status: 'PENDING', requesterUserId: 'them', responderUserId: 'me', referenceMessageId: null, createdAt: '2026-11-13T12:10:00Z', expiresAt: '2026-11-13T12:11:00Z' };
+  await act(async () => { await session.refresh(); });
+  expectRestricted();
+  expect(screen.getByText('La solicitud venció. Actualizando estado…')).toBeVisible();
+  expect(screen.queryByText('Verificando el estado del chat…')).toBeNull();
+  // An elapsed no-show claim behaves the same.
+  h.status.activeResolutionRequest = null;
+  h.status.activeNoShowClaim = { id: 'n', type: 'PARTNER_NO_SHOW', status: 'PENDING', requesterUserId: 'them', responderUserId: 'me', referenceMessageId: null, createdAt: '2026-11-13T12:10:00Z', expiresAt: '2026-11-13T12:11:00Z' };
+  await act(async () => { await session.refresh(); });
+  expectRestricted();
+  // An elapsed inactivity window shows a concise verification status in the composer.
+  h.status.activeNoShowClaim = null; h.status.inactivityClosesAt = '2026-11-13T12:11:00Z';
+  await act(async () => { await session.refresh(); });
+  expectRestricted();
+  expect(screen.getByText('Verificando el estado del chat…')).toBeVisible();
+  // Polling keeps the same restricted state without remounting.
+  await act(async () => { await session.poll(); });
+  expectRestricted();
+  // The server resolves the window: writing resumes with the same draft. No resolution was synthesized.
+  h.status.inactivityClosesAt = null;
+  await act(async () => { await session.refresh(); });
+  expect(input).toHaveValue('Borrador en curso'); expect(send).toBeEnabled();
+  expect(screen.queryByText('Verificando el estado del chat…')).toBeNull();
+  expect(h.request.mock.calls.some(c => c[2] === 'POST' && /decision|timeout|resolution/.test(c[0]))).toBe(false);
+});
+
+it('keeps the draft through a transient network failure and recovers in place', async () => {
+  const h = secondHarness(), base = h.request.getMockImplementation()!, { session } = mount(h);
+  const input = await ready();
+  fireEvent.change(input, { target: { value: 'Sigo escribiendo' } });
+  h.request.mockImplementation(async (...args) => { if (args[0].endsWith('/status')) throw new ApiError('network', 0, 'NETWORK'); return base(...args); });
+  await act(async () => { await session.refresh(); });
+  expect(screen.getByRole('alert')).toHaveTextContent('Revisá tu conexión y usá Reintentar.');
+  expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input); expect(input).toHaveValue('Sigo escribiendo');
+  expect(screen.getByRole('button', { name: 'Enviar mensaje' })).toBeDisabled();
+  h.request.mockImplementation(base);
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Reintentar' })); });
+  expect(screen.queryByRole('alert')).toBeNull(); expect(input).toHaveValue('Sigo escribiendo');
+  expect(screen.getByRole('button', { name: 'Enviar mensaje' })).toBeEnabled();
+});
+
+it('never shows the completion cooldown notice while the cooldown still gates the proposal', async () => {
+  const h = secondHarness(); h.status.mutualCompletionCooldownUntil = '2026-11-13T12:30:00Z';
+  mount(h); await ready();
+  expect(screen.queryByText(/Podrás volver a proponer/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones del chat' }));
+  expect(screen.queryByRole('menuitem', { name: 'Finalizar de común acuerdo' })).toBeNull();
+});
+
+it('persists the completion coachmark acknowledgement per account and chat across remounts', async () => {
+  const h = secondHarness(); h.status.canRequestMutualCompletion = false;
+  const first = mount(h); await ready();
+  expect(screen.queryByText(/Ya podés proponer finalizar/)).toBeNull();
+  h.status.canRequestMutualCompletion = true;
+  await act(async () => { await first.session.refresh(); });
+  expect(screen.getByText(/Ya podés proponer finalizar/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Entendido' }));
+  expect(screen.queryByText(/Ya podés proponer finalizar/)).toBeNull();
+  expect(JSON.parse(localStorage.getItem('reals.second-chat.completion-coachmark.v1.me')!)).toEqual(['c']);
+  // A later transition in the same view, or after a remount, does not show it again.
+  h.status.canRequestMutualCompletion = false; await act(async () => { await first.session.refresh(); });
+  h.status.canRequestMutualCompletion = true; await act(async () => { await first.session.refresh(); });
+  expect(screen.queryByText(/Ya podés proponer finalizar/)).toBeNull();
+  first.view.unmount();
+  h.status.canRequestMutualCompletion = false;
+  const second = mount(h); await ready();
+  h.status.canRequestMutualCompletion = true; await act(async () => { await second.session.refresh(); });
+  expect(screen.queryByText(/Ya podés proponer finalizar/)).toBeNull();
+});
+
+it('shows the completion coachmark again after remount when it was never acknowledged', async () => {
+  const h = secondHarness(); h.status.canRequestMutualCompletion = false;
+  const first = mount(h); await ready();
+  h.status.canRequestMutualCompletion = true; await act(async () => { await first.session.refresh(); });
+  expect(screen.getByText(/Ya podés proponer finalizar/)).toBeVisible();
+  first.view.unmount(); h.status.canRequestMutualCompletion = false;
+  const second = mount(h); await ready();
+  h.status.canRequestMutualCompletion = true; await act(async () => { await second.session.refresh(); });
+  expect(screen.getByText(/Ya podés proponer finalizar/)).toBeVisible();
+  expect(localStorage.getItem('reals.second-chat.completion-coachmark.v1.me')).toBeNull();
+});

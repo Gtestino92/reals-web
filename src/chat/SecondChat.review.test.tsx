@@ -70,7 +70,7 @@ it('retains the same draft and timeline across delayed, superseded and failed fo
   await act(async () => pending[1]?.fail());
 
   expect(screen.getByRole('alert')).toHaveTextContent('No pudimos actualizar el chat');
-  expect(screen.getByRole('button', { name: 'Reintentar conexión' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Reintentar' })).toBeEnabled();
   expect(screen.getByRole('list', { name: 'Mensajes' })).toBe(list);
   expect(screen.getByText('Hola, ¿cómo estás?')).toBe(original);
   expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input);

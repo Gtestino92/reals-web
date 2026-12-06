@@ -8,7 +8,7 @@ export type FirstChatClosure = boolean | 'local-expiry';
 export type { Outgoing } from './messageRequest';
 type ExitAction = 'mutual' | 'acceptance' | 'rejection' | 'timeout';
 const finishedMatchStates = ['VISUAL_PHASE','VISUAL_APPROVED','CHAT_REJECTED','VISUAL_REJECTED','EXPIRED'];
-interface State { exitAction: ExitAction | null; textReady: boolean; foregroundVerified: boolean; pendingReaction: string | null; audioAccess: CounterpartAudioAccess; decisionPending: 'approve' | 'reject' | null; guidancePending: boolean; messageError: boolean; messagePending: boolean; confirmedReply: Reply | null; confirmedFile: Blob | null; reactionFeedback: 'pending' | 'error' | null; chat: Chat | null; messages: Message[]; exits: Exit[]; transientReadFailure: boolean; connectionError: string; recovering: boolean; busy: boolean; error: string; blocked: boolean; outgoing: Outgoing | null; confirmed: string | null; confirmationVersion: number; offset: number; historyLimited: boolean }
+interface State { exitAction: ExitAction | null; textReady: boolean; foregroundVerified: boolean; pendingReaction: string | null; audioAccess: CounterpartAudioAccess; decisionPending: 'approve' | 'reject' | null; guidancePending: boolean; messageError: boolean; messagePending: boolean; confirmedReply: Reply | null; confirmedFile: Blob | null; reactionFeedback: 'pending' | 'error' | null; chat: Chat | null; messages: Message[]; exits: Exit[]; transientReadFailure: boolean; connectionError: string; recovering: boolean; retrying: boolean; busy: boolean; error: string; blocked: boolean; outgoing: Outgoing | null; confirmed: string | null; confirmationVersion: number; offset: number; historyLimited: boolean }
 export class ChatSession {
   private network: 'online' | 'offline' | 'reconnecting' = 'online';
   offline = () => {
@@ -30,7 +30,7 @@ export class ChatSession {
     if (document.visibilityState === 'visible') return this.resume();
   };
   private mutationError = '';
-  private state: State = { exitAction: null, textReady: false, foregroundVerified: false, pendingReaction: null, audioAccess: 'UNKNOWN', decisionPending: null, guidancePending: false, messageError: false, messagePending: false, confirmedReply: null, confirmedFile: null, reactionFeedback: null, chat: null, messages: [], exits: [], recovering: false, transientReadFailure: false, connectionError: '', busy: false, error: '', blocked: true, outgoing: null, confirmed: null, confirmationVersion: 0, offset: 0, historyLimited: false };
+  private state: State = { exitAction: null, textReady: false, foregroundVerified: false, pendingReaction: null, audioAccess: 'UNKNOWN', decisionPending: null, guidancePending: false, messageError: false, messagePending: false, confirmedReply: null, confirmedFile: null, reactionFeedback: null, chat: null, messages: [], exits: [], recovering: false, retrying: false, transientReadFailure: false, connectionError: '', busy: false, error: '', blocked: true, outgoing: null, confirmed: null, confirmationVersion: 0, offset: 0, historyLimited: false };
   private readonly history: ParticipantHistory;
   get eligible() { return this.history.eligible; }
   private observeAccess = (access: CounterpartAudioAccess) => {
@@ -129,7 +129,7 @@ export class ChatSession {
     this.listeners.forEach(notify => notify());
   }
   start() { if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.read = null; this.writing = false; this.serial++; } }
-  dispose() { this.sendCheck?.abort(); this.sendCheck = null;this.postWriteRead?.abort(); this.postWriteRead = null; this.interruptedCursor = null; this.lastTextRefresh = 0; this.hideContactRange(); this.history.clear(); this.install({ textReady: false, foregroundVerified: false, pendingReaction: null, messages: [], blocked: true }); this.lifetime.abort(); this.read?.abort(); }
+  dispose() { this.sendCheck?.abort(); this.sendCheck = null;this.postWriteRead?.abort(); this.postWriteRead = null; this.interruptedCursor = null; this.lastTextRefresh = 0; this.hideContactRange(); this.history.clear(); this.install({ textReady: false, foregroundVerified: false, pendingReaction: null, messages: [], blocked: true, recovering: false, retrying: false }); this.lifetime.abort(); this.read?.abort(); }
   private hideContactRange(background = false) {
     const chat = this.state.chat;
     if (chat?.sharedContactRange) {
@@ -360,7 +360,7 @@ export class ChatSession {
     const deadline = initial ? setTimeout(() => {
       if (!this.current(serial) || this.read !== read) return;
       read.abort(); this.read = null; this.serial++;
-      this.install({ busy: false, recovering: false, blocked: true, connectionError: 'La conversación está tardando en responder. Reintentá la conexión.' });
+      this.install({ busy: false, recovering: false, blocked: true, connectionError: 'La conversación está tardando en responder. Usá Reintentar.' });
     }, 30000) : undefined;
     read.signal.addEventListener('abort', () => clearTimeout(deadline), { once: true });
     this.install({ recovering, busy: !this.state.chat });
@@ -376,7 +376,7 @@ export class ChatSession {
       if (this.current(serial) && !signal.aborted && !this.terminalError(error)) {
         this.hideContactRange();
         const transientReadFailure = error instanceof ApiError && (error.kind === 'network' || error.status >= 500 || error.status === 429 || error.status === 408);
-        this.install({ blocked: true, transientReadFailure, connectionError: 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar conexión.' });
+        this.install({ blocked: true, transientReadFailure, connectionError: 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar.' });
       }
     }
     finally { clearTimeout(deadline); if (this.current(serial)) { this.read = null; this.install({ recovering: false, busy: false }); } }
@@ -446,7 +446,7 @@ export class ChatSession {
     } catch (error) {
       if (!this.current(serial)) return;
       if (this.terminalError(error)) return;
-      if (accepted) { this.hideContactRange(); this.install({ pendingReaction: null, blocked: true, messageError: !!outgoing, reactionFeedback: method === 'PUT' ? 'error' : null, connectionError: 'La acción fue confirmada, pero no pudimos actualizar el chat. Usá Reintentar conexión; no hace falta repetirla.' }); return; }
+      if (accepted) { this.hideContactRange(); this.install({ pendingReaction: null, blocked: true, messageError: !!outgoing, reactionFeedback: method === 'PUT' ? 'error' : null, connectionError: 'La acción fue confirmada, pero no pudimos actualizar el chat. Usá Reintentar; no hace falta repetirla.' }); return; }
       const ambiguous = !(error instanceof ApiError) || error.status === 0 || error.status >= 500 || error.kind === 'invalid';
       const code = error instanceof ApiError ? error.code : '';
       this.install({ pendingReaction: null, blocked: true, messageError: !!outgoing, reactionFeedback: method === 'PUT' ? 'error' : null, error: outgoing && ambiguous ? 'Envío sin confirmar. Actualizá antes de reintentar; conservamos el mismo mensaje.' : code === 'CHAT_APPROVAL_TOO_EARLY' || code.includes('PARTICIPATION') || code.includes('APPROVAL') ? 'Todavía no se cumplen los requisitos para aprobar. Seguí conversando y actualizá el estado.' : 'No pudimos completar la acción. Actualizá el estado antes de volver a intentar.',
@@ -498,11 +498,29 @@ export class ChatSession {
     const request = messageRequest(this.chatId, o);
     return this.write(request.path, 'POST', request.body, o);
   }
+  /** An explicit user attempt may probe the network even while the browser reports offline. */
+  private explicitAttempt() {
+    if (this.network !== 'offline') return () => {};
+    this.network = 'reconnecting';
+    return () => {
+      // Keep polls suspended when the probe confirms the browser is still offline.
+      if (this.network === 'reconnecting' && navigator.onLine === false) {
+        this.network = 'offline';
+        this.install({ connectionError: 'Sin conexión. Volvé a conectarte para enviar mensajes.' });
+      }
+    };
+  }
+  /** Reconcile the retained payload first; resend the same UUID only if history did not confirm it. */
   retry = async () => {
     const o = this.state.outgoing;
-    if (!o || this.writing || this.state.busy) return;
-    await this.refresh(true);
-    if (this.state.outgoing === o && !this.state.blocked && (o.file || this.history.access !== 'RESTRICTED') && this.rules.ordinary) return this.sendOutgoing(o);
+    if (!o || this.writing || this.state.busy || this.state.retrying || this.terminal || !this.current(this.serial)) return;
+    const lifetime = this.lifetime, settle = this.explicitAttempt();
+    this.install({ retrying: true });
+    // Never reuse an older in-flight read as evidence for this retry.
+    this.read?.abort(); this.read = null;
+    try { await this.refresh(true); }
+    finally { if (lifetime === this.lifetime) { this.install({ retrying: false }); settle(); } }
+    if (lifetime === this.lifetime && this.state.outgoing === o && !this.state.blocked && (o.file || this.history.access !== 'RESTRICTED') && this.rules.ordinary) return this.sendOutgoing(o);
   };
   editFailed = () => { if (!this.writing && this.state.outgoing?.phase === 'failed') this.install({ outgoing: null }); };
   checkExitTimeout = () => {
@@ -517,11 +535,13 @@ export class ChatSession {
     return this.write(`/chats/${this.chatId}/exit-requests/${encodeURIComponent(pending.id)}/timeout`, 'POST', undefined, undefined, null, 'timeout');
   };
   recover = async () => {
-    if (this.writing || this.state.recovering) return;
+    if (this.writing || this.state.recovering || this.state.retrying) return;
+    const settle = this.explicitAttempt();
     this.read?.abort(); this.read = null;
     const attempt = this.timeoutAttempt;
     const task = this.refresh(true, false, true), serial = this.serial;
     await task;
+    settle();
     if (attempt && this.timeoutAttempt === attempt && this.current(serial) && !this.state.blocked && this.rules.pending?.id === attempt.id) {
       if (attempt.recoverable) this.timeoutAttempt = null;
       else this.install({ error: 'El servidor no permitió cerrar la conversación. Podés volver a consultar el estado.' });

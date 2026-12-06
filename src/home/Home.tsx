@@ -7,7 +7,7 @@ import { HomePriorities } from './HomePriorities';
 import { useHomeTime } from './useHomeTime';
 import { SecondChat } from '../chat/SecondChat';
 import { SecondChatCard } from './SecondChatCard';
-import { SecondChatSkeleton } from '../chat/SecondChatSkeleton';
+import { SecondChatLoading } from '../chat/SecondChatLoading';
 import { Scheduling } from '../scheduling/Scheduling';
 import { VisualDeadline } from '../visual/deadline';
 import { VisualReview } from '../visual/VisualReview';
@@ -38,6 +38,7 @@ import { isProfileQuestions } from '../profile/questions/ProfileQuestions';
 import { updateFor } from '../notifications/activityPolicy';
 import { useActivityNotificationContext } from '../notifications/useActivityNotifications';
 import { useStartupDestination } from '../SessionLoading';
+import { HomePullToRefresh } from './PullToRefresh';
 
 const labels: Record<string, string> = {
   FIRST_CHAT: 'Primer chat', VISUAL_REVIEW: 'Perfil por descubrir', SCHEDULING: 'Coordinar horarios',
@@ -225,7 +226,7 @@ function HomeOverview({ preparingFirst, preparationFailure, onAdminHomeState, re
   }, [active, chatOpen, setHomeMode]);
   const unread = notifications?.unread.size ?? 0;
   const unreadDescription = useId();
-  const { model, busy, blocked, error, canAutoOpen, refresh, refreshOnReturn, returning: returnMode, adminRevision, reconcileHome, dismissSecondChat, search, cancel, searchPhase, backFromSearch, canRetryLocation, retryLocation } = useHome(controller, active, notifications, retainOnReturn);
+  const { model, busy, blocked, error, canAutoOpen, refresh, pullRefresh, refreshOnReturn, returning: returnMode, adminRevision, reconcileHome, dismissSecondChat, search, cancel, searchPhase, backFromSearch, canRetryLocation, retryLocation } = useHome(controller, active, notifications, retainOnReturn);
   const returnRead = !!returnMode;
   const restoration = useSecondChatRestoration(controller,model?.home ?? null,!busy && !blocked,active && !returnRead,onRestoreSecond);
   const restoringChat = !restoration.ready && !!model && !restoration.error && !error;
@@ -284,13 +285,19 @@ function HomeOverview({ preparingFirst, preparationFailure, onAdminHomeState, re
   const presentation = home ? activityPresentation(home,now) : null;
   const showsSummary = !starting && active && restoration.ready && !waiting && !activityOpen && home?.profileStatus === 'ACTIVE';
   useLayoutEffect(() => { onSummaryVisible(showsSummary); }, [showsSummary, onSummaryVisible]);
+  // Pull-to-refresh belongs to the visible overview/activity surface only; never during startup, restoration,
+  // search, return verification, mutations or an open chat. It reuses ordinary polling (no extra lifecycle).
+  const pullEnabled = active && !chatOpen && !starting && restoration.ready && !!model && !busy && !returnRead &&
+    !waiting && !preparingFirst && !automaticFirst && searchPhase === 'idle';
+  const pull = <HomePullToRefresh enabled={pullEnabled} surface={root} onRefresh={pullRefresh}/>;
   const allowSchedulingReturn = returnRead && !home?.pendingActions.some(item =>
     item.type === 'FIRST_CHAT' && item.chatId && !suppressed.has(item.chatId));
   if (!preparingFirst && !restoration.ready && model) return <section aria-label="Verificando conversaciones" aria-busy={busy || (!restoration.error && !error)}>
-    {restoration.error || error ? <><p role="alert">{restoration.error || error}</p><button onClick={restoration.error ? restoration.retry : refresh}>Reintentar</button>{!busy && <SignOutButton onConfirm={controller.signOut}/>}</> : <SecondChatSkeleton/>}
+    {restoration.error || error ? <><p role="alert">{restoration.error || error}</p><button onClick={restoration.error ? restoration.retry : refresh}>Reintentar</button>{!busy && <SignOutButton onConfirm={controller.signOut}/>}</> : <SecondChatLoading/>}
   </section>;
   if (preparingFirst || automaticFirst || waiting) return <div ref={root}><SearchingScreen preparing={preparingFirst || !!automaticFirst} failure={preparationFailure} phase={searchPhase === 'idle' ? 'queued' : searchPhase} error={error} busy={busy} blocked={blocked} inQueue={!!m?.inQueue} onCancel={cancel} onRefresh={refresh} onBack={backFromSearch} canRetryLocation={canRetryLocation} onRetryLocation={retryLocation}/></div>;
   if (surface === 'activity' && home && presentation) return <div ref={root} className={`home ${busy && model ? 'home-reconciling' : ''}`} aria-busy={busy}>
+    {pull}
     <header className="home-heading"><h2>Actividad</h2><button className="login-button login-outlined" onClick={onReturnHome}>Volver a Inicio</button></header>
     <p>Descubrimientos, próximos pasos y conversaciones en un solo lugar.</p>
     {error && <p className="home-error" role="alert">{error}</p>}
@@ -300,6 +307,7 @@ function HomeOverview({ preparingFirst, preparationFailure, onAdminHomeState, re
     {presentation.notices.map((notice, index) => <aside className="home-notice" key={`${notice}-${index}`}>Hay novedades sobre tus interacciones. Revisá las opciones disponibles en Actividad.</aside>)}
   </div>;
   return <div ref={root} className={`home ${busy && model ? 'home-reconciling' : ''}`} aria-busy={busy}>
+    {pull}
     <header className="home-heading"><div><h2>Inicio</h2><p>{model ? `Hola, ${model.name}` : 'Bienvenido a Reals'}</p></div><div className="home-header-actions">{onAdmin && <AdminEntry pending={adminPending} disabled={busy || adminBlocked} onClick={onAdmin} />}</div></header>
     {notice && <p className="home-notice home-terminal-notice" role="status"><span>{notice}</span><button type="button" onClick={retireNotice} aria-label={notice === 'Preferencias guardadas' ? 'Ocultar aviso' : 'Ocultar aviso del chat'}><ChatIcon name="close"/></button></p>}
     {busy && !model && <p className="home-loading-status" role="status">Actualizando Inicio…</p>}

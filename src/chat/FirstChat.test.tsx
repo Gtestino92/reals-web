@@ -193,9 +193,9 @@ it.each(['success','failure'] as const)('reaction %s never scrolls or inserts a 
   if(outcome==='failure'){
     expect(screen.getByRole('alert')).toHaveClass('chat-reaction-error');
     expect(screen.queryByText('Actualizando…')).toBeNull();
-    expect(screen.getByRole('button',{name:'Reintentar conexión'})).toBeDisabled();
+    expect(screen.getByRole('button',{name:'Reintentar'})).toBeDisabled();
     await act(async()=>resumeRead?.());
-    fireEvent.click(screen.getByRole('button',{name:'Reintentar conexión'}));await waitFor(()=>expect(screen.queryByRole('alert')).toBeNull());
+    fireEvent.click(screen.getByRole('button',{name:'Reintentar'}));await waitFor(()=>expect(screen.queryByRole('alert')).toBeNull());
     expect(vi.mocked(controller.request).mock.calls.filter(c=>c[0].endsWith('/reaction'))).toHaveLength(1);
   }
 });

@@ -33,6 +33,16 @@ export function TextSendButton({ draft, disabled, className, children }: {
   </span>;
 }
 
+/** Connection recovery. The surrounding alert explains the problem; the label stays short. */
+export function RecoveryButton({ recovering, disabled, onRecover }: { recovering: boolean; disabled: boolean; onRecover: () => void }) {
+  return <button type="button" aria-busy={recovering} disabled={disabled || recovering} onClick={onRecover}>{recovering ? 'Reconectando\u2026' : 'Reintentar'}</button>;
+}
+
+/** Retry of an unconfirmed send: reconciles history first and resends only the same UUID when still unconfirmed. */
+export function DeliveryRetryButton({ retrying, disabled, onRetry }: { retrying: boolean; disabled: boolean; onRetry: () => void }) {
+  return <button type="button" aria-label={retrying ? 'Reintentando env\u00edo\u2026' : 'Reintentar env\u00edo'} aria-busy={retrying} disabled={disabled || retrying} onClick={onRetry}>{retrying ? 'Reintentando\u2026' : 'Reintentar'}</button>;
+}
+
 export function ConfirmDialog({ kind, verifying = false, busy, pending = busy, disabled = false, feedback, close, confirm }: {
   kind: DialogAction; verifying?: boolean; busy: boolean; pending?: boolean; disabled?: boolean; feedback?: ReactNode; close: () => void; confirm: (body?: unknown) => void;
 }) {

@@ -5,7 +5,7 @@ export async function runReloadCases(width,{run,open,click,assert,refresh,histor
  const noJoin=s=>{if(s.writes.some(w=>w.path.endsWith('/join')))throw Error('Passive restoration issued JOIN');};
  await run('reload-uncertain-join-guard',width,{joined:new Set(),status:'AVAILABLE',uncertainJoin:true},async({a,s})=>{
   await open(a);await assert(a,"!!document.querySelector('.second-chat [role=alert]') && ![...document.querySelectorAll('.second-chat button')].some(b=>b.textContent==='Volver a Inicio')");
-  s.failStatus=false;await click(a,'Reintentar conexión');await assert(a,chat);
+  s.failStatus=false;await click(a,'Reintentar');await assert(a,chat);
   await reload(a);await assert(a,chat);
   if(s.writes.filter(w=>w.path.endsWith('/join')).length!==1)throw Error('Uncertain JOIN was replayed');
  });
@@ -54,7 +54,7 @@ export async function runReloadCases(width,{run,open,click,assert,refresh,histor
   }else if(kind==='success'){
    await assert(a,"!document.querySelector('.chat-audio-draft') && !document.querySelector('.second-chat').innerText.includes('Audio pendiente')");
   }else{
-   await assert(a,"!document.querySelector('.chat-audio-draft') && !document.querySelector('#second-draft') && !document.querySelector('.second-chat').innerText.match(/Audio pendiente|Falló el envío|Reconciliar y reintentar|second-chat/)");
+   await assert(a,"!document.querySelector('.chat-audio-draft') && !document.querySelector('#second-draft') && !document.querySelector('.second-chat').innerText.match(/Audio pendiente|Falló el envío|Sin confirmar|Verificando el envío|second-chat/)");
    await assert(a,`document.querySelector('.second-chat').innerText.includes('${kind==='committed'?'Tu audio quedó guardado':'El audio pendiente no se envió'}')`);
    await assert(a,"window.activeTracks===0 && window.activeObjectUrls.size===0 && !document.querySelector('[aria-label=\"Vista previa del audio\"]')");
    if(kind==='committed')await assert(a,"!!document.querySelector('.chat-timeline [aria-label=\"Reproducir audio\"]')");

@@ -70,11 +70,11 @@ try{
   const audioMessage={id:'1',chatSessionId:'c',senderId:'b',clientMessageId:null,messageType:'AUDIO',content:null,sentAt:iso(Date.now()),replyTo:null,reactionType:null,audio:{durationMillis:1000,sizeBytes:2000,contentType:'audio/mp4'}};
   await run('refinements-active',width,{audioVersion:2,writableAudio:true,historyGate:activeHistory,messages:[audioMessage]},async({a,b,s})=>{
    try{
-    await assert(a,"!!document.querySelector('.second-chat-skeleton') && !document.querySelector('#second-draft')");
-    await captureThemes(a,width,'loading',"document.querySelector('.second-chat-skeleton [role]')===null && !document.querySelector('.second-chat-skeleton button')");
+    await assert(a,"!!document.querySelector('.second-chat-loading') && !document.querySelector('#second-draft')");
+    await captureThemes(a,width,'loading',"document.querySelectorAll('.second-chat-loading [role=status]').length===1 && !document.querySelector('.second-chat-loading button')");
     if(s.historyGate)throw Error('Expected a pending history request');
    }finally{activeHistory.resolve();}
-   await assert(a,"!!document.querySelector('#second-draft') && !document.querySelector('.second-chat-skeleton')");
+   await assert(a,"!!document.querySelector('#second-draft') && !document.querySelector('.second-chat-loading')");
    await setText(a,'#second-draft','Un borrador\ncon dos líneas');
    await captureThemes(a,width,'composer',`(()=>{
     const send=document.querySelector('.chat-send'), mic=document.querySelector('[aria-label="Grabar audio"]'), draft=document.querySelector('#second-draft');
@@ -107,7 +107,7 @@ try{
    await assert(a,"document.querySelector('.chat-playback').dataset.phase==='ended' && !document.querySelector('.chat-playback audio')");
    await click(a,'Reproducir audio de nuevo');
    await assert(a,"document.querySelector('.chat-playback').dataset.phase==='playing' && document.querySelector('audio').currentTime<document.querySelector('audio').duration");
-   await assert(a,"document.querySelector('#second-draft').value.startsWith('Un borrador') && !document.querySelector('.second-chat-skeleton')");
+   await assert(a,"document.querySelector('#second-draft').value.startsWith('Un borrador') && !document.querySelector('.second-chat-loading')");
   });
   await run('refinements-retained',width,{status:'FINISHED',endedReason:'SECOND_CHAT_MUTUAL_COMPLETION'},async({a,s})=>{
    const gate={me:'a',...Promise.withResolvers()};
@@ -116,7 +116,7 @@ try{
    try{
     await click(a,'Ver Actividad');
     await click(a,'Ver segundo chat');
-    await assert(a,"!!document.querySelector('.second-chat-skeleton') && !document.querySelector('.chat-history')");
+    await assert(a,"!!document.querySelector('.second-chat-loading') && !document.querySelector('.chat-history')");
    }finally{gate.resolve();}
    await captureThemes(a,width,'retained',`(()=>{
     const list=document.querySelector('.chat-timeline-retained');
@@ -135,7 +135,7 @@ try{
   await run('confirmed-join-read-failure-recovery',width,{joined:new Set(),status:'AVAILABLE',failChatReadOnce:true},async({a,b,s})=>{
    await open(a);await assert(a,"document.querySelector('.second-chat [role=alert]')?.innerText.includes('second-chat/chat/backend/503')");
    if(s.writes.filter(w=>w.path.endsWith('/join')).length!==1)throw Error('Unexpected entry count');
-   await click(a,'Reintentar conexi\u00f3n');await wait(a,"!!document.querySelector('#second-draft:not(:disabled)')");await open(b);await refresh(a);
+   await click(a,'Reintentar');await wait(a,"!!document.querySelector('#second-draft:not(:disabled)')");await open(b);await refresh(a);
    await assert(a,"!document.querySelector('.second-chat [role=alert]')");await assert(b,"!document.querySelector('.second-chat [role=alert]')");
    if(s.writes.filter(w=>w.path.endsWith('/join')).length!==2)throw Error('Recovery replayed successful JOIN');checks++;
   });
@@ -151,7 +151,7 @@ try{
    await open(a);await open(b);await send(a,'Mensaje pendiente de respuesta');await refresh(a);await click(a,'La otra persona no respondió');await click(a,'Enviar reclamo');await refresh(b);await assert(b,"document.querySelector('.second-chat').innerText.includes('Respondé para mantener el chat')");await send(b,'Respuesta que cancela');await refresh(a);await assert(a,"!document.querySelector('.second-chat').innerText.includes('Reclamo por falta de respuesta')");await send(a,'Otra respuesta');await click(a,'La otra persona no respondió');await click(a,'Enviar reclamo');advance(s,60000);await refresh(a);await assert(a,"document.querySelector('.second-chat').innerText.includes('terminó por falta de respuesta') && !document.querySelector('#second-draft')");
   });
   await run('completion-timeout-cooldown-message',width,{},async({a,b,s})=>{
-   await open(a);await open(b);await completion(a);advance(s,60000);await refresh(a);await assert(a,"document.querySelector('.second-chat').innerText.includes('Podrás volver a proponer')");advance(s,60000);await refresh(a);await completion(a);await send(b,'Mensaje que cancela cierre');await refresh(a);await assert(a,"!document.querySelector('.second-chat').innerText.includes('Cierre propuesto') && !!document.querySelector('#second-draft')");advance(s,60000);await refresh(a);await completion(a);await refresh(b);await click(b,'Finalizar el chat');await refresh(a);await assert(a,"document.querySelector('.second-chat').innerText.includes('Podés leerlo hasta')");await history(a,-1);await assert(a,"!document.querySelector('.second-chat')");await history(a,1);await assert(a,"!document.querySelector('.second-chat')");
+   await open(a);await open(b);await completion(a);advance(s,60000);await refresh(a);await assert(a,"!document.querySelector('.second-chat').innerText.includes('Podrás volver a proponer')");advance(s,60000);await refresh(a);await completion(a);await send(b,'Mensaje que cancela cierre');await refresh(a);await assert(a,"!document.querySelector('.second-chat').innerText.includes('Cierre propuesto') && !!document.querySelector('#second-draft')");advance(s,60000);await refresh(a);await completion(a);await refresh(b);await click(b,'Finalizar el chat');await refresh(a);await assert(a,"document.querySelector('.second-chat').innerText.includes('Podés leerlo hasta')");await history(a,-1);await assert(a,"!document.querySelector('.second-chat')");await history(a,1);await assert(a,"!document.querySelector('.second-chat')");
   });
   await run('safety-after-uncertain-message',width,{failSend:true},async({a,b,s})=>{
    await open(a);await open(b);await send(a,'Envío sin confirmar');await assert(a,"document.querySelector('.second-chat').innerText.includes('Sin confirmar')");await safety(a,'report');if(s.writes.filter(w=>w.path==='/chats/c/messages').length!==1)throw Error('Safety replayed message');checks++;await refresh(b);await wait(b,"!document.querySelector('#second-draft')");
