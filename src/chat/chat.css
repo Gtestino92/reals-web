@@ -1,6 +1,6 @@
 .first-chat { display:flex; flex-direction:column; width:100%; min-width:0; color:var(--color-on-surface); }
-.first-chat button, .first-chat select { font:inherit; min-height:44px; padding:8px 12px; border:1px solid var(--color-outline); border-radius:var(--radius-button); background:var(--color-surface); color:var(--color-on-surface); cursor:pointer; }
-.first-chat button:disabled { opacity:.5; cursor:default; }
+.first-chat button, .first-chat select, .chat-page .partner-profile-actions .chat-overflow button { font:inherit; min-height:44px; padding:8px 12px; border:1px solid var(--color-outline); border-radius:var(--radius-button); background:var(--color-surface); color:var(--color-on-surface); cursor:pointer; }
+.first-chat button:disabled, .chat-page .partner-profile-actions .chat-overflow button:disabled { opacity:.5; cursor:default; }
 .chat-heading, .chat-actions { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
 .chat-heading h2, .chat-heading p { margin:0; }
 .chat-heading > div { flex:1; }
@@ -109,14 +109,24 @@
 .chat-phase { font-size:.75rem; letter-spacing:.08em; color:var(--color-secondary); }
 .first-chat .chat-approve { background:var(--color-primary); color:var(--color-on-primary); border-color:var(--color-secondary); font-weight:600; min-height:48px; }
 .chat-overflow { position:relative; flex:none !important; }
-.chat-overflow > button { display:grid; place-items:center; min-width:44px; width:44px; padding:8px; }
+.chat-overflow > button, .chat-page .partner-profile-actions .chat-overflow > button { display:grid; place-items:center; min-width:44px; width:44px; padding:8px; }
 .chat-menu { position:absolute; right:0; top:100%; z-index:10; display:flex; flex-direction:column; box-sizing:border-box; width:260px; max-width:calc(100vw - 32px); max-height:calc(var(--chat-viewport, 100dvh) * .6); overflow:auto; padding:6px; background:var(--color-surface); border:1px solid var(--color-outline); border-radius:var(--radius-card); box-shadow:0 8px 24px #0006; }
-.first-chat .chat-menu button { width:100%; text-align:left; flex-shrink:0; border:0; border-radius:0; background:transparent; padding:10px 12px; }
-.first-chat .chat-menu button:hover:enabled { background:var(--color-surface-variant); }
-.first-chat .chat-menu button:focus-visible { background:var(--color-secondary-container); outline:2px solid var(--color-secondary); outline-offset:-2px; }
-.first-chat .chat-menu button:disabled { color:var(--color-on-surface-variant); opacity:.5; cursor:default; }
-.first-chat :focus-visible { outline:2px solid var(--color-secondary); outline-offset:2px; }
+.first-chat .chat-menu button, .chat-page .partner-profile-actions .chat-menu button { width:100%; text-align:left; flex-shrink:0; border:0; border-radius:0; background:transparent; padding:10px 12px; }
+.first-chat .chat-menu button:hover:enabled, .chat-page .partner-profile-actions .chat-menu button:hover:enabled { background:var(--color-surface-variant); }
+.first-chat .chat-menu button:focus-visible, .chat-page .partner-profile-actions .chat-menu button:focus-visible { background:var(--color-secondary-container); outline:2px solid var(--color-secondary); outline-offset:-2px; }
+.first-chat .chat-menu button:disabled, .chat-page .partner-profile-actions .chat-menu button:disabled { color:var(--color-on-surface-variant); opacity:.5; cursor:default; }
+.first-chat :focus-visible, .chat-page .partner-profile-actions .chat-overflow :focus-visible { outline:2px solid var(--color-secondary); outline-offset:2px; }
 .chat-guidance { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px; font-size:.875rem; padding:8px 12px; }
+.chat-guidance[data-progression-slot] {
+  grid-template-columns: minmax(0, 1fr) 56px;
+  grid-template-rows: minmax(48px, auto);
+}
+.chat-guidance[data-progression-slot="complete"] {
+  grid-template-columns: minmax(0, 1fr) 7rem;
+}
+.first-chat[data-compact-viewport] .chat-guidance[data-progression-slot] {
+  grid-template-rows: minmax(44px, auto);
+}
 .chat-guidance-copy { min-width:0; overflow-wrap:anywhere; }
 .chat-guidance p { margin:0; }
 .chat-guidance-ordinal, .chat-guidance-state { font-size:.75rem; color:var(--color-on-surface-variant); }
