@@ -1,10 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AudioComposer } from './AudioComposer';
 import { chatFixture } from './fixtures';
 import { admittedAudioFixture } from './audio.test-support';
 import { inspectAudio } from './audio';
 import { StrictMode } from 'react';
+import { MessageAudio } from './MessageAudio';
+import { replyPreview } from './ReplyQuote';
 class Recorder {
   static isTypeSupported = () => true;
   static last:Recorder;
@@ -101,7 +103,11 @@ it('retains the send intent callback while stop/byte validation is asynchronous'
 });
 it('reports preview playback errors without discarding the validated audio',async()=>{
   Recorder.output=admittedAudioFixture();mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));
-  const audio=await screen.findByLabelText('Vista previa del audio');fireEvent.error(audio);expect(screen.getByRole('alert')).toHaveTextContent('No pudimos reproducir');expect(audio).toBeVisible();expect(screen.getByRole('button',{name:'Eliminar grabación'})).toBeEnabled();
+  vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue();vi.spyOn(HTMLMediaElement.prototype,'load').mockImplementation(()=>{});
+  const preview=await screen.findByRole('group',{name:'Vista previa del audio'});fireEvent.click(within(preview).getByRole('button',{name:'Reproducir audio'}));
+  const audio=preview.querySelector('audio')!;Object.defineProperty(audio,'error',{value:{code:4}});fireEvent.error(audio);
+  // The local preview has no signed URL to renew: it fails once with draft-specific, actionable copy.
+  expect(await within(preview).findByRole('alert')).toHaveTextContent('No pudimos reproducir la vista previa');expect(preview).toBeVisible();expect(screen.getByRole('button',{name:'Eliminar grabación'})).toBeEnabled();expect(send).not.toHaveBeenCalled();
 });
 it('keeps text messaging available during permission and lets Escape abandon it',async()=>{
   get.mockImplementation(()=>new Promise(()=>{}));const dirty=vi.fn();
@@ -227,4 +233,15 @@ it('retires direct-send intent when the connection drops during byte preparation
   await act(async () => finish());
   expect(screen.getByLabelText('Vista previa del audio')).toBeVisible();
   expect(send).not.toHaveBeenCalled();
+});
+it('labels the draft preview with the same encoded-duration policy as the sent message player and reply quote',async()=>{
+  Recorder.output=admittedAudioFixture();mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));
+  const preview=await screen.findByRole('group',{name:'Vista previa del audio'});
+  // One accessible player: no native <audio controls> label that could contradict the clock.
+  expect(document.querySelector('audio[controls]')).toBeNull();
+  expect(within(preview).getByLabelText('Tiempo de audio')).toHaveTextContent('0:00 / 0:01');
+  expect(screen.getByText('Audio listo para enviar')).toBeVisible();
+  render(<MessageAudio source="blob:sent" durationMillis={1000}/>);
+  expect(within(screen.getByRole('group',{name:'Mensaje de audio'})).getByLabelText('Tiempo de audio')).toHaveTextContent('0:00 / 0:01');
+  expect(replyPreview({type:'MESSAGE',targetId:'a',previewText:null,senderId:'me',messageType:'AUDIO',audioDurationMillis:1000},'me',undefined,undefined).text).toBe('Mensaje de audio (0:01)');
 });

@@ -294,7 +294,7 @@ it.each(['first', 'second'] as const)('%s retains a malformed text acknowledgeme
   });
   fireEvent.change(input, {target:{value:'Sin confirmar'}});
   tap();
-  await screen.findByRole('button', {name:/Reconciliar y reintentar/});
+  await screen.findByRole('button', {name:'Reintentar envío'});
   fireEvent.submit(input.closest('form')!);
   expect(post).toHaveBeenCalledOnce();
   expect(submit()).toBeDisabled();
@@ -320,4 +320,65 @@ it.each(['first', 'second'] as const)('%s merges incoming text and reactions aro
   expect(screen.getByText('Mensaje saliente')).toBeVisible();
   expect(screen.getByText('Mensaje entrante')).toBeVisible();
   expect(screen.getByRole('img',{name:'Reaccionaste con coraz\u00f3n'})).toBeVisible();
+});
+
+// Uncertain delivery: "Reintentar" verifies the commit before resending the same clientMessageId.
+async function uncertainSend(kind: 'first' | 'second', committedLate: boolean) {
+  const chat = conversation(kind);
+  const input = await screen.findByRole('textbox', { name: 'Mensaje' });
+  await waitFor(() => expect(input).toBeEnabled());
+  const original = vi.mocked(chat.controller.request).getMockImplementation()!;
+  const posts: Record<string, unknown>[] = [];
+  let lost = true, hold: Promise<void> | null = null, release = () => {};
+  vi.mocked(chat.controller.request).mockImplementation(async (...args) => {
+    const [, , method, body] = args;
+    if (method === 'POST' && object(body) && typeof body.clientMessageId === 'string') {
+      posts.push(body);
+      if (lost) throw new ApiError('network');
+      const message = { ...messageFixture('91', 'me'), content: String(body.content), clientMessageId: body.clientMessageId, replyTo: null };
+      return message;
+    }
+    if (hold) await hold;
+    return original(...args);
+  });
+  fireEvent.change(input, { target: { value: 'Sin confirmar' } });
+  tap();
+  const retry = await screen.findByRole('button', { name: 'Reintentar envío' });
+  expect(posts).toHaveLength(1);
+  const clientMessageId = posts[0]!.clientMessageId as string;
+  lost = false;
+  if (committedLate) {
+    // The first POST was committed even though its response was lost.
+    const messages = vi.mocked(chat.controller.request);
+    const late = { ...messageFixture('90', 'me'), content: 'Sin confirmar', clientMessageId, replyTo: null };
+    const base = messages.getMockImplementation()!;
+    messages.mockImplementation(async (...args) => {
+      const value = await base(...args);
+      return args[0].includes('/messages?') && Array.isArray(value) ? [...value, late] : args[0].includes('/messages?') && object(value) && Array.isArray(value.messages) ? { ...value, messages: [...value.messages, late] } : value;
+    });
+  }
+  hold = new Promise<void>(resolve => { release = resolve; });
+  fireEvent.click(retry);
+  // Immediate feedback while reconciliation runs; repeated clicks are ignored.
+  const busy = screen.getByRole('button', { name: 'Reintentando envío…' });
+  expect(busy).toBeDisabled(); expect(busy).toHaveAttribute('aria-busy', 'true'); expect(busy).toHaveTextContent('Reintentando…');
+  expect(screen.getByText('Verificando el envío…')).toBeVisible();
+  fireEvent.click(busy); fireEvent.click(busy);
+  expect(posts).toHaveLength(1);
+  hold = null;
+  await act(async () => { release(); });
+  await waitFor(() => expect(screen.queryByRole('button', { name: /Reintentar envío|Reintentando envío/ })).toBeNull());
+  return { posts, clientMessageId };
+}
+
+it.each(['first', 'second'] as const)('%s retry reconciles a late commit without resending', async kind => {
+  const { posts } = await uncertainSend(kind, true);
+  expect(posts).toHaveLength(1);
+  expect(screen.getByText('Sin confirmar')).toBeVisible();
+});
+
+it.each(['first', 'second'] as const)('%s retry resends an uncommitted message once with the same clientMessageId', async kind => {
+  const { posts, clientMessageId } = await uncertainSend(kind, false);
+  expect(posts).toHaveLength(2);
+  expect(posts[1]).toMatchObject({ clientMessageId, content: 'Sin confirmar' });
 });

@@ -73,6 +73,25 @@ that status sample, so a marker-triggered reconciliation adds no status GET.
 | Otherwise eligible within five minutes of a known second chat or during its entry window | One status GET per 10 seconds. |
 | Active chat, Administration, all Web categories disabled, restricted/signed-out session, non-owning tab, or setup with no Home | Zero. |
 
+### Home pull-to-refresh
+
+`home/PullToRefresh.tsx` is an application-owned gesture for the Home overview and Activity surfaces. `Home.tsx` enables it only while Home is the settled foreground surface: no open chat, startup, restoration, busy/blocked mutation, ordinary-return read, queue/search phase or First Chat preparation. While enabled it adds `home-pull-refresh` (`overscroll-behavior-y: contain`) to the document root and registers document touch listeners. `touchmove` is non-passive and calls `preventDefault` only after a single-finger downward pull starts at the document top, outside editable fields, dialogs and scrolled nested content. Horizontal, upward, multitouch and cancelled gestures are ignored. Disable or unmount removes the class, the listeners and the indicator, and ignores any late completion.
+
+Release past the threshold calls `useHome().pullRefresh()`. It runs the ordinary polling read: a status GET, plus the conditional snapshot only when status changed or a boundary is due. A pull during an in-flight poll awaits that read and adds no request. A second gesture while refreshing is coalesced. Mutation ownership, a hidden or inactive Home, and account replacement refuse the pull or discard its result. The five-second cadence is unchanged. Failures use the existing Home error and Retry; the indicator always clears. The gesture never reloads the page or restarts authentication, and Home keeps the same DOM, focus and scroll.
+
+Browser limits (UNVERIFIED on physical devices): Chrome Android honors `overscroll-behavior` and cancelable `touchmove`, so its native reload should be suppressed during a committed pull. Installed PWAs have no native reload gesture, so the app gesture is the only refresh. iOS Safari has no native pull-to-reload in ordinary tabs and may rubber-band before the document reports top scroll. The gesture still works at top scroll, but the bounce may be visible. Mouse and keyboard users keep the existing Retry and foreground refresh.
+
+### Chat feedback and composer stability
+
+| Concern | Policy |
+| --- | --- |
+| Connection recovery | `RecoveryButton` reads "Reintentar", then "Reconectando…" (`aria-busy`, disabled) while the session's single recovery read runs. An explicit attempt probes the network even when the browser reports offline; if the browser is still offline, the offline copy returns. Overlapping clicks are ignored. A failed attempt keeps the error and success clears it. Automatic polling and online/foreground recovery are unchanged; there is no new retry scheduler. |
+| Uncertain delivery | `DeliveryRetryButton` ("Reintentar", accessible name "Reintentar envío") first aborts any stale read and performs a fresh reconciliation read. While that read runs the row shows "Verificando el envío…" and the button "Reintentando…". If the read finds the committed message, it is installed without a resend. Otherwise the same outgoing (same clientMessageId, content and reply) is resent once, and only while eligibility still allows it. Both chats share this behavior. |
+| Second Chat loading | `SecondChatLoading` (header plus one status) covers explicit entry, restoration and initial preparation only. After the view has presented, polls, recovery, Join and lifecycle reconciliation keep the chat chrome. Readable but unverified history shows an inline "Cargando la conversación…". Initial failures replace the loader with an error and Retry. |
+| Temporary write gates | An elapsed resolution request, no-show claim or inactivity window keeps the Second Chat composer, draft, reply and focus mounted. Every send path is disabled: Enter, submit, the send button, a new recording and retry. A recording in progress is retained as unverified. A concise status appears unless the request panel already explains the wait. Terminal state, expiry, withdrawal and retention still retire content. |
+| Completion coachmark | Acknowledgement is stored per account under `reals.second-chat.completion-coachmark.v1.<account>` as at most 32 chat IDs, with no content. Unavailable storage falls back to page-lifetime memory. Like the First Chat guidance preference, it is not cleared on sign-out, and other accounts never read it. The cooldown restriction still hides the proposal; the cooldown notice is not shown. |
+| Audio durations | `audioDuration.ts` formats encoded-media seconds rounded up (1 ms tolerance), with 0:00 for missing or invalid metadata. Sent messages, reply quotes and the draft preview use it; the preview uses the shared `MessageAudio` player with no renewal instead of native controls. Loaded metadata can correct the label. The recording timer remains elapsed time. |
+
 ## Initial presentation
 
 `OperationalApp` scopes `StartupBoundary` to a single operational mount. The

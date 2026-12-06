@@ -19,7 +19,7 @@ export function SearchingScreen({ preparing, failure, phase, error, busy, blocke
     <p role="status">{content.body}</p>
     {preparing ? failure && <>
       <p role="alert">{failure.message}</p>
-      <button className="login-button login-primary" onClick={failure.retry}>Reintentar conexión</button>
+      <button className="login-button login-primary" onClick={failure.retry}>Reintentar</button>
       <button className="login-button login-outlined" onClick={failure.leave}>Volver a Inicio</button>
     </> : <>
       {error && <p role="alert" className="home-error">{error}</p>}

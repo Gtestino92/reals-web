@@ -1,15 +1,13 @@
 import { useState, type RefObject } from 'react';
 import type { Message } from './contracts';
+import { formatAudioClock } from './audioDuration';
 
 function audioQuoteText(durationMillis?: number | null) {
   if (durationMillis == null || !Number.isFinite(durationMillis) || durationMillis <= 0) {
     return 'Mensaje de audio';
   }
 
-  const seconds = Math.ceil(durationMillis / 1000);
-  const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-
-  return `Mensaje de audio (${duration})`;
+  return `Mensaje de audio (${formatAudioClock(durationMillis / 1000)})`;
 }
 
 export function replyPreview(citation: NonNullable<Message['replyTo']>, me: string, partnerId: string | undefined, partnerName: string | undefined) {

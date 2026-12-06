@@ -1,14 +1,12 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { ChatIcon } from './ChatIcon';
+import { formatAudioClock as clock } from './audioDuration';
 
 type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'failed';
-const clock = (seconds: number) => {
-  const rounded = Math.ceil(seconds);
-  return `${Math.floor(rounded/60)}:${String(rounded%60).padStart(2,'0')}`;
-};
 
-export function MessageAudio({ source, durationMillis, refresh }: {
-  source: string; durationMillis: number; refresh: () => Promise<string | null>;
+/** Accessible player for sent messages and the local draft preview. The preview passes no renewal and its own failure copy. */
+export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje de audio', loadError }: {
+  source: string; durationMillis: number; refresh?: (() => Promise<string | null>) | undefined; label?: string; loadError?: string;
 }) {
   const slot=useRef<HTMLDivElement>(null), latest=useRef({source,refresh}); latest.current={source,refresh};
   const [state,setState]=useState({phase:'idle' as Phase,position:0,duration:durationMillis/1000,error:''});
@@ -53,13 +51,14 @@ export function MessageAudio({ source, durationMillis, refresh }: {
     let handled=false,positioned=position===0;
     const failure=async (code=audio.error?.code ?? 0,permission=false) => {
       if(!owns() || !r.intent || handled)return;handled=true;
-      if(!retried && !permission && [2,4].includes(code)) {
+      const renew=latest.current.refresh;
+      if(!retried && !permission && renew && [2,4].includes(code)) {
         update({phase:'loading'});
-        try { const renewed=await latest.current.refresh();if(!owns() || !r.intent)return;
+        try { const renewed=await renew();if(!owns() || !r.intent)return;
           if(renewed){begin(renewed,r.position,true,serial);return;}
         } catch { /* Show actionable failure; never expose a signed URL or raw error. */ }
       }
-      if(owns()) { r.intent=false;update({phase:'failed',error:permission?'El navegador bloqueó la reproducción. Volvé a presionar reproducir.':code===3?'No pudimos decodificar este audio. El archivo puede estar dañado.':'No pudimos cargar este audio. Revisá tu conexión y volvé a intentar.'}); }
+      if(owns()) { r.intent=false;update({phase:'failed',error:permission?'El navegador bloqueó la reproducción. Volvé a presionar reproducir.':loadError ?? (code===3?'No pudimos decodificar este audio. El archivo puede estar dañado.':'No pudimos cargar este audio. Revisá tu conexión y volvé a intentar.')}); }
     };
     const metadata=()=>{if(owns() && Number.isFinite(audio.duration) && audio.duration>0){update({duration:audio.duration,...(r.phase==='ended'?{position:audio.duration}:{})});if(r.intent && !positioned){positioned=true;audio.currentTime=position<audio.duration?position:0;update({position:audio.currentTime});}}};
     const playing=()=>{if(owns() && r.intent && !handled)update({phase:'playing',error:''});else audio.pause();};
@@ -84,7 +83,7 @@ export function MessageAudio({ source, durationMillis, refresh }: {
     begin(latest.current.source,position,false,serial);
   };
 
-  return <div className="chat-playback" role="group" aria-label="Mensaje de audio" data-phase={state.phase}>
+  return <div className="chat-playback" role="group" aria-label={label} data-phase={state.phase}>
     <div ref={slot} hidden />
     <div className="chat-playback-row"><button type="button" className="chat-icon-button" aria-label={state.phase==='loading'?'Cancelar carga de audio':state.phase==='playing'?'Pausar audio':state.phase==='ended'?'Reproducir audio de nuevo':'Reproducir audio'} onClick={play}>
       {state.phase==='loading'?<span className="chat-spinner" role="status" aria-label="Cargando audio"/>:<ChatIcon name={state.phase==='playing'?'pause':'play'}/>}</button>

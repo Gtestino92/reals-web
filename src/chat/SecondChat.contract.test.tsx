@@ -75,17 +75,18 @@ it('validates malformed JOIN results and reconciles committed attendance without
 it.each(['Nombre <seguro>',null,'   '])('keeps Home name as React text through StrictMode, or falls back safely: %s', async name => {
   const h=secondHarness();
   render(<StrictMode><SecondChat controller={h.controller} connectionId="connection" matchId="m" partnerName={name} onHome={vi.fn()}/></StrictMode>);
-  expect(await screen.findByRole('heading',{name:name?.trim() || 'Segundo chat',level:2})).toBeVisible();
+  // The restrained loading state and the initialized chat both render the name as React text in a single heading.
   expect(await screen.findByRole('textbox',{name:'Mensaje'})).toBeEnabled();expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('heading',{name:name?.trim() || 'Segundo chat',level:2})).toBeVisible();
 });
 
 it('shows a connection error and enables retry after a 503 without disclosing private data', async () => {
   const h=secondHarness(),base=h.request.getMockImplementation()!;
   h.request.mockImplementation(async (...args) => { if(args[0]==='/chats/c')throw new ApiError('backend',503,'SECRET_CODE',{message:'private message, token or URL'});return base(...args); });
   render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" onHome={vi.fn()}/>);
-  const alert=await screen.findByRole('alert');expect(alert).toHaveTextContent('No pudimos actualizar el chat. Revisá tu conexión y reintentá.');
+  const alert=await screen.findByRole('alert');expect(alert).toHaveTextContent('No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar.');
   expect(alert).not.toHaveTextContent(/SECRET_CODE|private message|token|URL/);
-  expect(screen.getByRole('button',{name:'Reintentar conexión'})).toBeEnabled();
+  expect(screen.getByRole('button',{name:'Reintentar'})).toBeEnabled();
 });
 it.each(['retained','unavailable','conflicting','ended-active'] as const)('reconciles %s closure observed between JOIN and history',async outcome=>{
  const h=secondHarness(), base=h.request.getMockImplementation()!;

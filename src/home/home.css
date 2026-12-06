@@ -111,3 +111,31 @@ html:has(.home) { scrollbar-gutter: stable; }
   font: 600 .75rem/1.5 var(--font-body);
   vertical-align: middle;
 }
+/* Home pull-to-refresh: suppress the browser reload only while Home owns the gesture. */
+html.home-pull-refresh, html.home-pull-refresh body { overscroll-behavior-y: contain; }
+.home-pull {
+  position: fixed;
+  top: env(safe-area-inset-top, 0px);
+  left: 50%;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: 50%;
+  background: var(--color-surface);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 16%);
+  pointer-events: none;
+}
+.home-pull-indicator {
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--color-outline-variant);
+  border-top-color: var(--color-secondary);
+  border-radius: 50%;
+}
+.home-pull[data-state="ready"] .home-pull-indicator, .home-pull[data-state="refreshing"] .home-pull-indicator { border-top-color: var(--color-primary); }
+@media (prefers-reduced-motion: no-preference) {
+  .home-pull[data-state="refreshing"] .home-pull-indicator { animation: startup-spin 900ms linear infinite; }
+}

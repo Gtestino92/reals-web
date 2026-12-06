@@ -202,7 +202,7 @@ it('expires only the stalled initial read and ignores its eventual terminal resu
     const stalled = session.refresh();
     await vi.advanceTimersByTimeAsync(30000);
     expect(session.getSnapshot()).toMatchObject({ busy: false, blocked: true, chat: null });
-    expect(session.getSnapshot().error).toContain('Reintentá');
+    expect(session.getSnapshot().error).toContain('Usá Reintentar');
     await session.refresh();
     release({ id: 'm', userAId: 'me', userBId: 'them', state: 'EXPIRED' });
     await stalled;

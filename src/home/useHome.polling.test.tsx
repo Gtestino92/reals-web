@@ -310,3 +310,74 @@ it.each([
   expect(result.current.model).toBeNull(); expect(result.current.blocked).toBe(true);
   expect(result.current.error).toBeTruthy(); expect(f.request.mock.calls.map(([path]) => path)).toEqual(['/me/home/snapshot']);
 });
+
+// Pull-to-refresh reuses the polling read path; it never adds a reload or a concurrent request.
+it('pull-to-refresh reads status only when current and the snapshot only when changed', async () => {
+  const f = fixture(null), { result } = renderHook(() => useHome(f.controller)); await settle();
+  const status = f.count('/me/home/status'), snapshots = f.count('/me/home');
+  let ok = false;
+  await act(async () => { ok = await result.current.pullRefresh(); });
+  expect(ok).toBe(true); expect(f.count('/me/home/status')).toBe(status + 1); expect(f.count('/me/home')).toBe(snapshots);
+  f.invalidate();
+  await act(async () => { ok = await result.current.pullRefresh(); });
+  expect(ok).toBe(true); expect(f.count('/me/home/status')).toBe(status + 2); expect(f.count('/me/home')).toBe(snapshots + 1);
+});
+
+it('a pull during an in-flight poll joins that read instead of starting another', async () => {
+  const f = fixture(null), { result } = renderHook(() => useHome(f.controller)); await settle();
+  const status = f.count('/me/home/status');
+  f.hold('/me/home/status'); await tick();
+  expect(f.count('/me/home/status')).toBe(status + 1);
+  let ok: boolean | undefined;
+  act(() => { void result.current.pullRefresh().then(value => { ok = value; }); }); await settle();
+  expect(ok).toBeUndefined(); expect(f.count('/me/home/status')).toBe(status + 1);
+  f.hold(); await act(async () => f.releases.shift()?.()); await settle();
+  expect(ok).toBe(true); expect(f.count('/me/home/status')).toBe(status + 1);
+  await tick(); expect(f.count('/me/home/status')).toBe(status + 2); // the polling cadence is unchanged
+});
+
+it('a failed pull keeps the retained Home with the ordinary error and the next pull recovers', async () => {
+  const f = fixture(null), { result } = renderHook(() => useHome(f.controller)); await settle();
+  const retained = result.current.model;
+  f.fail('/me/home/status'); let ok = true;
+  await act(async () => { ok = await result.current.pullRefresh(); });
+  expect(ok).toBe(false); expect(result.current.error).toMatch(/No pudimos actualizar Inicio/); expect(result.current.model).toBe(retained);
+  f.fail();
+  await act(async () => { ok = await result.current.pullRefresh(); });
+  expect(ok).toBe(true); expect(result.current.error).toBe(''); expect(result.current.model?.home).toEqual(retained?.home);
+});
+
+it('a pull is refused while inactive or after unmount, and a replaced account ignores the old completion', async () => {
+  const f = fixture(null), next = fixture(null);
+  const { result, rerender, unmount } = renderHook(({ controller, active }) => useHome(controller, active), { initialProps: { controller: f.controller, active: true } });
+  await settle();
+  const calls = f.request.mock.calls.length;
+  rerender({ controller: f.controller, active: false });
+  await act(async () => { expect(await result.current.pullRefresh()).toBe(false); });
+  expect(f.request.mock.calls.length).toBe(calls);
+  rerender({ controller: f.controller, active: true });
+  f.hold('/me/home/status'); let ok: boolean | undefined;
+  act(() => { void result.current.pullRefresh().then(value => { ok = value; }); }); await settle();
+  rerender({ controller: next.controller, active: true }); await settle();
+  f.hold(); await act(async () => f.releases.shift()?.()); await settle();
+  expect(ok).toBe(false);
+  const pull = result.current.pullRefresh, nextCalls = next.request.mock.calls.length; unmount();
+  await act(async () => { expect(await pull()).toBe(false); });
+  expect(next.request.mock.calls.length).toBe(nextCalls);
+});
+
+it('a Home pull gesture refreshes in place without remounting or moving focus', async () => {
+  const f = fixture(null); render(<Home controller={f.controller}/>); await settle();
+  const heading = screen.getByRole('heading', { level: 2 }); heading.focus();
+  const status = f.count('/me/home/status'), snapshots = f.count('/me/home');
+  expect(document.documentElement).toHaveClass('home-pull-refresh');
+  const fire = (type: string, y: number) => {
+    const event = new Event(type, { bubbles: true, cancelable: true }), touches = [{ identifier: 1, clientX: 100, clientY: y }];
+    Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : touches }); Object.defineProperty(event, 'changedTouches', { value: touches });
+    act(() => { heading.dispatchEvent(event); });
+  };
+  fire('touchstart', 100); fire('touchmove', 115); fire('touchmove', 260); fire('touchend', 260); await settle();
+  expect(f.count('/me/home/status')).toBe(status + 1); expect(f.count('/me/home')).toBe(snapshots);
+  expect(screen.getByRole('heading', { level: 2 })).toBe(heading); expect(heading).toHaveFocus();
+  expect(document.querySelector('.home-pull')).toBeNull();
+});

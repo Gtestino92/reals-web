@@ -13,7 +13,7 @@ export type SearchPhase = 'idle' | 'locating' | 'admitting' | 'queued' | 'cancel
 type QueueCheck = boolean | 'confirmed-leave';
 type ReturnRead = false | 'ordinary' | 'mandatory';
 interface State { model: Model | null; busy: boolean; blocked: boolean; error: string; returning: ReturnRead; adminRevision: number; searchPhase: SearchPhase; locationFailure: LocationFailureKind | null }
-interface Owner { lifetime: AbortController; read: AbortController | null; location: AbortController | null; serial: number; mutation: boolean; cancelRequested: boolean; version: number | null; uncertain: boolean; reconcile: boolean; foregroundVerified: boolean; refreshBoundaries: Set<number>; consumedBoundaries: Set<number> }
+interface Owner { lifetime: AbortController; read: AbortController | null; task: Promise<HomeData | null> | null; location: AbortController | null; serial: number; mutation: boolean; cancelRequested: boolean; version: number | null; uncertain: boolean; reconcile: boolean; foregroundVerified: boolean; refreshBoundaries: Set<number>; consumedBoundaries: Set<number> }
 type HomeStatus = ReturnType<typeof parseStatus>;
 interface StatusSample { status: HomeStatus; receivedAt: number; serverTime: number }
 interface HomeObserver {
@@ -116,10 +116,14 @@ export function useHome(controller: SessionController, active = true, observer?:
     }
     return null;
   };
-  const refresh = async (poll = false, returning: ReturnRead = false): Promise<HomeData | null> => {
+  const refresh = (poll = false, returning: ReturnRead = false): Promise<HomeData | null> => {
     const r = owner.current;
-    if (!r || r.mutation || r.lifetime.signal.aborted) return null;
-    if (r.read) return null;
+    if (!r || r.mutation || r.lifetime.signal.aborted || r.read) return Promise.resolve(null);
+    // The body installs r.read synchronously, so the task always belongs to that read.
+    const task = runRefresh(r, poll, returning); r.task = task;
+    return task;
+  };
+  const runRefresh = async (r: Owner, poll: boolean, returning: ReturnRead): Promise<HomeData | null> => {
     const read = new AbortController(); r.read = read;
     const signal = AbortSignal.any([read.signal, r.lifetime.signal]), serial = ++r.serial;
     if (returning) setState(s => ({ ...s, returning }));
@@ -190,6 +194,13 @@ export function useHome(controller: SessionController, active = true, observer?:
       !retained.matchmaking.inQueue && !state.busy && !state.blocked && state.searchPhase === 'idle' && !owner.current?.uncertain;
     const mode = owner.current?.reconcile ? 'mandatory' : 'ordinary';
     void refresh(false, safe ? mode : false);
+  };
+  /** Pull-to-refresh: the ordinary polling read, or the read already in flight. Never a second concurrent read. */
+  const pullRefresh = async (): Promise<boolean> => {
+    const r = owner.current;
+    if (!r || r.mutation || r.lifetime.signal.aborted || !foreground.current) return false;
+    const home = r.read && r.task ? await r.task : await refresh(true);
+    return home !== null && owner.current === r && !r.lifetime.signal.aborted;
   };
   const reconcileHome = async () => {
     const r=owner.current;
@@ -300,7 +311,7 @@ export function useHome(controller: SessionController, active = true, observer?:
     }
   };
   useLayoutEffect(() => {
-    const r: Owner = { lifetime: new AbortController(), read: null, location: null, serial: 0, mutation: false, cancelRequested: false, version: null, uncertain: false, reconcile: true, foregroundVerified: false, refreshBoundaries: new Set(), consumedBoundaries: new Set() };
+    const r: Owner = { lifetime: new AbortController(), read: null, task: null, location: null, serial: 0, mutation: false, cancelRequested: false, version: null, uncertain: false, reconcile: true, foregroundVerified: false, refreshBoundaries: new Set(), consumedBoundaries: new Set() };
     owner.current = r; latest.current = null;
     setState({ model: null, busy: true, blocked: true, returning: false, adminRevision: 0, error: '', searchPhase: 'idle', locationFailure: null });
     queueMicrotask(() => { if (!r.lifetime.signal.aborted) void refresh(); });
@@ -333,5 +344,5 @@ export function useHome(controller: SessionController, active = true, observer?:
   }, [active, retainOnReturn]);
   const canRetryLocation = state.searchPhase === 'failed' && state.locationFailure !== null && !state.busy && !state.blocked &&
     state.model?.home.profileStatus === 'ACTIVE' && state.model.home.matchmaking.canSearch && !state.model.home.matchmaking.inQueue;
-  return { ...state, canAutoOpen: () => owner.current?.foregroundVerified === true, refreshOnReturn, reconcileHome, dismissSecondChat, canRetryLocation, retryLocation: () => { if (canRetryLocation) void mutate(false); }, refresh: () => void refresh(), search: () => void mutate(false), cancel: () => void mutate(true), backFromSearch: () => { if (!state.busy && !state.blocked && !latest.current?.home.matchmaking.inQueue) setState(s => ({ ...s, searchPhase: 'idle', error: '', locationFailure: null })); } };
+  return { ...state, canAutoOpen: () => owner.current?.foregroundVerified === true, pullRefresh, refreshOnReturn, reconcileHome, dismissSecondChat, canRetryLocation, retryLocation: () => { if (canRetryLocation) void mutate(false); }, refresh: () => void refresh(), search: () => void mutate(false), cancel: () => void mutate(true), backFromSearch: () => { if (!state.busy && !state.blocked && !latest.current?.home.matchmaking.inQueue) setState(s => ({ ...s, searchPhase: 'idle', error: '', locationFailure: null })); } };
 }

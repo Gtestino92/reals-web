@@ -113,7 +113,7 @@ it('replaces failed initial history with retry and keeps loaded DOM on a failed 
   expect(screen.queryByText('Cargando el segundo chat…')).toBeNull();
   expect(screen.queryByRole('textbox')).toBeNull();
   fail = false;
-  fireEvent.click(screen.getByRole('button',{name:'Reintentar conexión'}));
+  fireEvent.click(screen.getByRole('button',{name:'Reintentar'}));
   const input = await screen.findByRole('textbox',{name:'Mensaje'});
   fireEvent.click(screen.getByRole('button',{name:'Responder mensaje de María'}));
   fireEvent.change(input,{target:{value:'Borrador'}});
