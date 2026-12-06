@@ -12,7 +12,7 @@ function mount(countryCode: string | undefined, numbers: string[]) {
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 async function choose(name: string) {
   fireEvent.click(button(/País de los números locales/));
-  fireEvent.change(screen.getByRole('searchbox'), { target: { value: name } });
+  fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar país' }), { target: { value: name } });
   fireEvent.click(button(name));
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 }
@@ -57,10 +57,106 @@ it('keeps unresolved rows excluded after clearing all, then selects eligible gro
   fireEvent.click(master);
   expect(master).toBeChecked();
 });
+it('sorts contacts alphabetically without changing the submitted order', () => {
+  const confirm = vi.fn();
+  render(<Selection countryCode="US" rows={[
+    { name: 'Zoe', number: '+12025550100' },
+    { name: '', number: '+12025550102' },
+    { name: 'Álvaro', number: '+12025550101' },
+    { name: 'Álvaro', number: '+12025550103' },
+  ]} mode="REPLACE" initial disabled={false}
+    confirm={confirm} cancel={() => {}}/>);
+
+  const labels = screen.getAllByRole('checkbox').slice(1)
+    .map(input => input.closest('label')?.textContent);
+
+  expect(labels).toEqual([
+    'Álvaro · +12025550101',
+    'Álvaro · +12025550103',
+    'Zoe · +12025550100',
+    'Sin nombre · +12025550102',
+  ]);
+
+  fireEvent.click(button('Importar contactos'));
+  expect(confirm).toHaveBeenCalledWith([
+    '+12025550100', '+12025550102',
+    '+12025550101', '+12025550103',
+  ]);
+});
+
+it('filters names, aliases and phone formats without excluding hidden contacts', () => {
+  const confirm = vi.fn();
+  render(<Selection countryCode="US" rows={[
+    { name: 'Zoe', number: '202 555 0100' },
+    { name: 'Ángel', number: '+12025550100' },
+    { name: 'Álvaro', number: '+12025550101' },
+    { name: '', number: '+12025550102' },
+  ]} mode="REPLACE" initial disabled={false}
+    confirm={confirm} cancel={() => {}}/>);
+
+  const search = screen.getByRole('searchbox', { name: 'Buscar contactos' });
+  const query = (value: string) =>
+    fireEvent.change(search, { target: { value } });
+
+  query('ANGEL');
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+  expect(screen.getByRole('checkbox', { name: /Zoe/ })).toBeChecked();
+
+  query('202 555 0100');
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+
+  query('alvaro');
+  fireEvent.click(screen.getByRole('checkbox', { name: /Álvaro/ }));
+
+  query('inexistente');
+  expect(screen.getByText('No se encontraron contactos.')).toBeVisible();
+  expect(screen.getByText('2 teléfonos seleccionados')).toBeVisible();
+
+  fireEvent.click(button('Importar contactos'));
+  expect(confirm).toHaveBeenCalledWith([
+    '+12025550100', '+12025550102',
+  ]);
+
+  query('');
+  expect(screen.getByRole('checkbox', { name: /Álvaro/ })).not.toBeChecked();
+  expect(screen.getByRole('checkbox', { name: /Zoe/ })).toBeChecked();
+});
+
+it('keeps bulk selection global while filtering', () => {
+  const confirm = mount('US', ['+12025550100', '+12025550101']);
+  const search = screen.getByRole('searchbox', { name: 'Buscar contactos' });
+
+  fireEvent.change(search, { target: { value: '0100' } });
+  fireEvent.click(screen.getByRole('checkbox', { name: /Deseleccionar todos/ }));
+
+  expect(button('Importar contactos')).toBeDisabled();
+
+  fireEvent.click(screen.getByRole('checkbox', { name: /Seleccionar todos/ }));
+  fireEvent.click(button('Importar contactos'));
+
+  expect(confirm).toHaveBeenCalledWith([
+    '+12025550100', '+12025550101',
+  ]);
+});
+
+it('keeps contact search separate from country search', async () => {
+  mount(undefined, ['2025550100', '+12025550101']);
+
+  const search = screen.getByRole('searchbox', { name: 'Buscar contactos' });
+  fireEvent.change(search, { target: { value: '0100' } });
+
+  await choose('Estados Unidos');
+
+  expect(search).toHaveValue('0100');
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2);
+  expect(screen.getByText('2 teléfonos seleccionados')).toBeVisible();
+});
+
 it('locks the region and bulk controls during submission', () => {
   render(<Selection countryCode="AR" pending disabled rows={[{ name: 'Ejemplo', number: '011 4321-1234' }]}
     mode="REPLACE" initial={false} confirm={vi.fn()} cancel={vi.fn()}/>);
   expect(button(/País de los números locales/)).toBeDisabled();
+  expect(screen.getByRole('searchbox', { name: 'Buscar contactos' })).toBeDisabled();
   expect(screen.getByRole('checkbox', { name: /Deseleccionar todos/ })).toBeDisabled();
 });
 
