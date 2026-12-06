@@ -340,3 +340,11 @@
 .chat-citation-highlight { animation: chat-citation-highlight 1s ease-out; }
 @keyframes chat-citation-highlight { from { outline: 2px solid var(--color-primary); } to { outline: 2px solid transparent; } }
 @media (prefers-reduced-motion: reduce) { .chat-citation-highlight { animation-timing-function: step-end; } }
+
+
+/* Allow document scrolling while viewing the Second Chat partner profile. */
+.chat-page:has(.second-chat[hidden] + .visual-review) {
+  height: auto;
+  min-height: 100dvh;
+  overflow: visible;
+}
