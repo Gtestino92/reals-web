@@ -50,3 +50,17 @@ it('keeps an acknowledgement for the page lifetime when storage is unavailable',
   expect(coachmark.completionCoachmarkAcknowledged('me', 'c1')).toBe(true);
   expect(coachmark.completionCoachmarkAcknowledged('other', 'c1')).toBe(false);
 });
+
+it('bounds the in-memory fallback per account and across accounts without weakening isolation', () => {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('quota', 'QuotaExceededError'); });
+  for (let i = 0; i < 40; i++) coachmark.acknowledgeCompletionCoachmark('me', `c${i}`);
+  expect(coachmark.completionCoachmarkAcknowledged('me', 'c39')).toBe(true);
+  expect(coachmark.completionCoachmarkAcknowledged('me', 'c8')).toBe(true);
+  expect(coachmark.completionCoachmarkAcknowledged('me', 'c7')).toBe(false);
+  expect(coachmark.completionCoachmarkAcknowledged('other', 'c39')).toBe(false);
+  for (let a = 0; a < 8; a++) coachmark.acknowledgeCompletionCoachmark(`account-${a}`, 'chat');
+  // Least recently acknowledged account is dropped once more than eight accounts are retained.
+  expect(coachmark.completionCoachmarkAcknowledged('me', 'c39')).toBe(false);
+  expect(coachmark.completionCoachmarkAcknowledged('account-0', 'chat')).toBe(true);
+  expect(coachmark.completionCoachmarkAcknowledged('account-7', 'chat')).toBe(true);
+});

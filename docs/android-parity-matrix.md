@@ -2392,3 +2392,37 @@ Android references (read-only): `ui/matchmaking/MatchmakingHomeScreen.kt` (`Pull
 | Audio durations | COMPLETE (focused tests) | `audioDuration.ts`; the preview uses `MessageAudio`. `audioDuration.test.ts` and `AudioComposer.test.tsx` cover preview/message/quote consistency and preview failure. | Native player chrome removed from the preview. |
 
 Validation and residual risk are listed in the delivery report. Physical-device validation was not performed.
+
+## Terminal navigation, component independence and UI stability (W2)
+
+Runtime policy is described in [frontend-architecture.md](frontend-architecture.md): Component independence, Second Chat terminal return and Home transitions, and Second Chat partner profile. The validation evidence is simulated in jsdom (Vitest + React Testing Library). No hosted or physical-device validation was performed.
+
+| Item (backlog) | Android reference | Web implementation | Status |
+| --- | --- | --- | --- |
+| Automatic Home return after confirmed mutual completion (A01, B07, B08) | `SecondChatCoordinator.kt` shows the terminal result in place (`secondChatResultCopy`) | `SecondChatSession.completedLive/finishCompleted`, `SecondChat` evidence hand-off, `Home.closeSecondChat` | PLATFORM-LIMITED: a product-requested Web deviation (automatic return plus Home notice). Other terminal reasons keep the parity presentation. |
+| Stale Second Chat card on Home transitions (A06) | Home presentation by advisory time (`HomeSecondChatAvailability.kt`) | `useHomeTime` render-phase correction, `home/secondTerminal.ts`, `Home.terminalReturn.test.tsx` (Profiler first-frame probe) | COMPLETE (simulated) |
+| Partner profile from the Second Chat header (A04) | Partner profile only from Home cards (`HomeCards.kt`, `PartnerProfileScreen.kt`) | `SecondChat.tsx` in-place `PartnerProfile`, `useHomeNavigation` `back` hook | COMPLETE for Web. This is a Web extension. Backend authorization was verified in `VisualResourceAccessPolicy` and its integration tests. |
+| Visual Review component independence (C02, C03) | `VisualReview` composables, with independent section state | `VisualReview.tsx` section-owned controls (`aria-disabled` waiting), section errors, stable acknowledgement footprint | COMPLETE (simulated). Serialization is retained internally. |
+| Application-wide audit (C04) | n/a | Management cards no longer disabled by Home's `blocked` | PARTIAL: further findings are listed below. |
+| Draft-state UI (B03) | Android setup/Home ownership | The nested setup Home no longer duplicates the non-active banner or the unusable search card | PARTIAL: the original report was not reproduced exactly. Remaining inline nested-surface findings are listed below. |
+
+Corrective review pass (W2 follow-up):
+
+- **Concealed chat surface.** `.first-chat { display:flex }` overrode `[hidden]`, so the chat stayed rendered while the partner profile was shown. This is fixed with `.first-chat[hidden] { display:none; }` and `inert`.
+  - Real-browser evidence: a temporary, uncommitted harness on the existing Second Chat CDP fixture (headless Chrome, Vite on 5175, synthetic backend) at 390 and 1280 px. Without the rule the "hidden" chat kept `display:flex` at 900 px tall. With it, the chat is `display:none` (0 px) and its textarea cannot take focus.
+  - Same harness, other observations: the profile scrolls with the document. Closing returns page scroll to 0 and the chat to top 0. The same textarea keeps its draft, and the composer is within the viewport.
+  - The profile endpoint was not served by that fixture; profile content and a physical device were not exercised.
+- **Viewport while concealed.** `useChatViewport` is suspended while hidden. Hidden-timeline scroll events cannot flip history reading to at-bottom.
+- **Terminal evidence.** It is no longer derived from a terminal sample whose consolidated metadata contradicts it.
+- **Visual Review save.** The saved-text acknowledgement is recorded only when `VisualSession` actually starts the save. Its measured footprint is dropped on a width or orientation change.
+
+
+Outstanding, prioritized for later batches. These references come from a source-only audit, not from reproduction:
+
+- Nested setup Home (DRAFT/INACTIVE):
+  - First Chat, Activity, Visual Review and Scheduling render inline inside `.profile-setup`, without the chat layout (`Onboarding.tsx` nested `<Home>`, `App.tsx` chat-layout gating).
+  - A failed background `/me/home` read on resume unmounts the nested Home. This behaviour is currently asserted by `Onboarding.test.tsx`, so it needs a product decision.
+- The contact invitation remounts and re-fetches on each Home return, and appears after scroll restoration (`ContactInvitation.tsx`, `Home.tsx` `showsSummary`).
+- Contacts replaces the section with a skeleton after a delete or a failed write (`Contacts.tsx` `install(null)`).
+- A profile text save performs a serial reconcile, including a photo re-read (`Onboarding.tsx` reconcile with `verifyWrite`).
+- Focus is lost when "Guardar cambios" becomes disabled (`ProfileForm.tsx`), and when the audio composer switches modes (`AudioComposer.tsx`).

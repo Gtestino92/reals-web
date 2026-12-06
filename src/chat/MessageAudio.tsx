@@ -3,6 +3,16 @@ import { ChatIcon } from './ChatIcon';
 import { formatAudioClock as clock } from './audioDuration';
 
 type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'failed';
+const STOP = 'reals-audio-stop';
+/**
+ * Stops every player inside `container` and cancels any pending play intent, including one waiting
+ * for a load or a signed-URL renewal, so a late callback cannot restart playback.
+ */
+export function stopAudioWithin(container: Node | null | undefined) {
+  if (!container) return;
+  container.dispatchEvent(new Event(STOP));
+  if (container instanceof Element || container instanceof Document) container.querySelectorAll('audio').forEach(audio => audio.pause());
+}
 
 /** Accessible player for sent messages and the local draft preview. The preview passes no renewal and its own failure copy. */
 export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje de audio', loadError }: {
@@ -38,8 +48,9 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
     const r=owner.current;r.alive=true;
     const hide=()=>{if(document.visibilityState!=='visible')pause(true);};
     const other=(event: Event)=>{if(event.target instanceof HTMLMediaElement && event.target!==r.audio)pause(true);};
-    document.addEventListener('visibilitychange',hide);document.addEventListener('play',other,true);
-    return ()=>{r.alive=false;r.intent=false;r.serial++;release();document.removeEventListener('visibilitychange',hide);document.removeEventListener('play',other,true);};
+    const stop=(event: Event)=>{const node=slot.current;if(node && event.target instanceof Node && event.target.contains(node))pause(true);};
+    document.addEventListener('visibilitychange',hide);document.addEventListener('play',other,true);document.addEventListener(STOP,stop,true);
+    return ()=>{r.alive=false;r.intent=false;r.serial++;release();document.removeEventListener('visibilitychange',hide);document.removeEventListener('play',other,true);document.removeEventListener(STOP,stop,true);};
   },[]);
   const begin=(url: string,position: number,retried: boolean,serial: number) => {
     const r=owner.current;
@@ -63,6 +74,8 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
     const metadata=()=>{if(owns() && Number.isFinite(audio.duration) && audio.duration>0){update({duration:audio.duration,...(r.phase==='ended'?{position:audio.duration}:{})});if(r.intent && !positioned){positioned=true;audio.currentTime=position<audio.duration?position:0;update({position:audio.currentTime});}}};
     const playing=()=>{if(owns() && r.intent && !handled)update({phase:'playing',error:''});else audio.pause();};
     const waiting=()=>{if(owns() && r.intent)update({phase:'loading'});};
+    // Chrome pauses loading media before reporting an expired URL, so a DOM pause while loading is not
+    // a cancellation. Explicit retirement uses stopAudioWithin(), which cancels the pending intent.
     const paused=()=>{if(owns() && r.intent && !audio.ended && r.phase==='playing'){r.intent=false;update({phase:'paused',position:audio.currentTime});}};
     const ended=()=>{if(owns() && r.intent && !handled)complete(audio);};
     const tick=()=>{if(owns() && r.intent && positioned && !handled)update({position:audio.currentTime});};

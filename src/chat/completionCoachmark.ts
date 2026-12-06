@@ -3,8 +3,15 @@
 const prefix = 'reals.second-chat.completion-coachmark.v1.';
 const limit = 32;
 const maxIdLength = 200;
-// Keeps an acknowledgement for this page lifetime when storage is unavailable.
-const fallback = new Set<string>();
+const accountLimit = 8;
+// Keeps acknowledgements for this page lifetime when storage is unavailable. Bounded like the
+// stored list: at most `limit` chats per account and `accountLimit` accounts (least recent dropped).
+const fallback = new Map<string, string[]>();
+function remember(accountId: string, chatId: string) {
+  const next = [...(fallback.get(accountId) ?? []).filter(id => id !== chatId), chatId].slice(-limit);
+  fallback.delete(accountId); fallback.set(accountId, next);
+  while (fallback.size > accountLimit) { const oldest = fallback.keys().next().value; if (oldest === undefined) break; fallback.delete(oldest); }
+}
 
 const key = (accountId: string) => prefix + encodeURIComponent(accountId);
 const validId = (id: unknown): id is string => typeof id === 'string' && id.length > 0 && id.length <= maxIdLength;
@@ -19,7 +26,7 @@ function read(accountId: string): string[] {
 
 export function completionCoachmarkAcknowledged(accountId: string, chatId: string | null | undefined) {
   if (!accountId || !validId(chatId)) return false;
-  return fallback.has(JSON.stringify([accountId, chatId])) || read(accountId).includes(chatId);
+  return !!fallback.get(accountId)?.includes(chatId) || read(accountId).includes(chatId);
 }
 
 export function acknowledgeCompletionCoachmark(accountId: string, chatId: string | null | undefined) {
@@ -27,5 +34,5 @@ export function acknowledgeCompletionCoachmark(accountId: string, chatId: string
   try {
     const next = [...read(accountId).filter(id => id !== chatId), chatId].slice(-limit);
     window.localStorage.setItem(key(accountId), JSON.stringify(next));
-  } catch { fallback.add(JSON.stringify([accountId, chatId])); /* Applies for this page lifetime only. */ }
+  } catch { remember(accountId, chatId); /* Applies for this page lifetime only. */ }
 }

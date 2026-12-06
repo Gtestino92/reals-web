@@ -4,7 +4,7 @@ import type { AudioPolicy } from './contracts';
 import { prepareRecording, recordingMime } from './audio';
 import { ChatIcon } from './ChatIcon';
 import { preserveTextDraftFocus } from './ChatControls';
-import { MessageAudio } from './MessageAudio';
+import { MessageAudio, stopAudioWithin } from './MessageAudio';
 
 type Phase = 'idle' | 'permission' | 'recording' | 'checking';
 type Draft = {
@@ -45,7 +45,8 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
     catch { if (r.alive) setError('No pudimos finalizar la grabación. El micrófono fue liberado.'); }
     finally { releaseTracks(); changePhase('idle'); }
   };
-  const pausePreview = () => root.current?.querySelectorAll('audio').forEach(audio => audio.pause());
+  // Cancels the preview's pending play intent too, not only an element that is already playing.
+  const pausePreview = () => stopAudioWithin(root.current);
   const discard = () => {
     pausePreview();
     if (owner.current.url) URL.revokeObjectURL(owner.current.url);
@@ -91,7 +92,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
     const mime = recordingMime(), r = owner.current;
     if (!mime || !policy?.enabled || policy.remainingMessages === 0 || writeDisabled || payloadLocked || r.phase !== 'idle' || r.url || r.sending || incompatible) return;
     const generation = ++r.generation; changePhase('permission'); setError(''); stopIntent.current = null;
-    document.querySelectorAll('audio').forEach(audio => audio.pause());
+    stopAudioWithin(document);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
       if (!r.alive || generation !== r.generation || settings.current.disabled) { stream.getTracks().forEach(track => track.stop()); return; }
