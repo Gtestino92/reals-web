@@ -17,8 +17,15 @@ with guidance for unsupported formats, missing reference countries,
 invalid local numbers and invalid international numbers. The existing
 phone validation and submission rules are unchanged.
 
-Focused regression coverage is defined in `Selection.test.tsx`.
-Physical browser, mobile keyboard and provider-import QA remain pending.
+Contact management separates ordinary import actions from destructive
+privacy actions. Each operation has an accessible description; provider
+guidance appears next to its corresponding action. Existing dialogs,
+provider activation, consent, revision checks and reconciliation are
+unchanged. The owner notice retains its existing lifecycle and position.
+
+Focused regression coverage is defined in `Selection.test.tsx` and
+`contacts.test.tsx`. Physical browser, mobile keyboard and provider-import
+QA remain pending.
 
 ## iOS Safari installation guidance
 
