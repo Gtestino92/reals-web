@@ -1060,6 +1060,17 @@ it('reads affinities once on visible Home and questionnaire entry and skips Acco
   await screen.findByRole('heading',{name:'Preguntas de afinidad'});expect(affinityReads()).toEqual(affinityPaths);
   fetcher.mockClear();await resumeTab();expect(affinityReads()).toEqual(affinityPaths);
 });
+it('reuses the confirmed questionnaire snapshot when returning Home from Afinidades',async()=>{
+  mount();await ready();
+  fetcher.mockClear();fireEvent.click(screen.getByRole('button',{name:'Afinidades'}));
+  await screen.findByRole('heading',{name:'Preguntas de afinidad'});expect(affinityReads()).toEqual(affinityPaths);
+  fetcher.mockClear();fireEvent.click(screen.getByRole('button',{name:'Volver a Inicio'}));
+  await screen.findByRole('button',{name:'Afinidades'});
+  await act(async()=>{await Promise.resolve();});
+  expect(affinityReads()).toEqual([]);
+  // A later resume still revalidates.
+  await resumeTab();expect(affinityReads()).toEqual(affinityPaths);
+});
 it.each(['healthy','failed Home','denied scheduling'] as const)('guards scheduling re-entry during a delayed %s return',async mode=>{
   home.nextSteps=[{type:'SCHEDULING',connectionId:'c',matchId:'m',requiresAction:true}];
   const n=negotiation(),snapshot={connection:{id:'c',matchId:'m',userAId:'u',userBId:'them',state:'SCHEDULING_PHASE',

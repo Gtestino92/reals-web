@@ -25,6 +25,15 @@ export function ProfileForm({ profile, catalog, countryError, retryCountries, bu
   const [saveDismissed, setSaveDismissed] = useState(false);
   useLayoutEffect(() => { setSaveDismissed(false); }, [saved, busy]);
   const form = useRef<HTMLFormElement>(null), summary = useRef<HTMLDivElement>(null);
+  const submitButton = useRef<HTMLButtonElement>(null), feedback = useRef<HTMLParagraphElement>(null), refocus = useRef(false);
+  // The disabled fieldset drops focus during a save. Return it once the save settles: to the submit
+  // button when it is actionable again (a failed save), otherwise to the save status.
+  useLayoutEffect(() => {
+    if (busy || !refocus.current) return;
+    refocus.current = false;
+    if (form.current?.contains(document.activeElement) || (document.activeElement && document.activeElement !== document.body)) return;
+    (submitButton.current && !submitButton.current.disabled ? submitButton.current : feedback.current)?.focus({ preventScroll: true });
+  }, [busy]);
   const errorId = useId();
   const initial = { ...defaults, gender: '', lookingForGenders: [], intention: '' };
   // null means automatic country selection for a new profile, never an API value.
@@ -72,7 +81,7 @@ export function ProfileForm({ profile, catalog, countryError, retryCountries, bu
     e.preventDefault();
     if (busy || (mode !== 'create' && !changed)) return;
     if (Object.keys(profileIssues(clean, catalog, mode)).length) setAttempts(value => value + 1);
-    else { setAttempts(0); submit(clean, mode); }
+    else { setAttempts(0); refocus.current = mode !== 'create' && !!form.current?.contains(document.activeElement); submit(clean, mode); }
   }}>
     <fieldset className="form-controls" disabled={busy}>
       {mode !== 'create' && validationSummary}
@@ -111,8 +120,8 @@ export function ProfileForm({ profile, catalog, countryError, retryCountries, bu
         <label><span>Distancia máxima: <strong>{fields.maxDistanceKm} km</strong></span><input {...invalidField('maxDistanceKm')} type="range" min="1" max="100" value={fields.maxDistanceKm} onChange={e => change('maxDistanceKm',Number(e.target.value))}/></label>
       </fieldset>}
 
-      {mode !== 'create' && <><button className="profile-submit" type="submit" disabled={!changed}>{saving ? 'Guardando…' : 'Guardar cambios'}</button>
-        <p className="profile-save-feedback" role="status">{saved && !busy && !saveDismissed && <><span aria-hidden="true">✓ </span>Cambios guardados.</>}</p>
+      {mode !== 'create' && <><button ref={submitButton} className="profile-submit" type="submit" disabled={!changed}>{saving ? 'Guardando…' : 'Guardar cambios'}</button>
+        <p ref={feedback} tabIndex={-1} className="profile-save-feedback" role="status">{saved && !busy && !saveDismissed && <><span aria-hidden="true">✓ </span>Cambios guardados.</>}</p>
       </>}
     </fieldset>
     {mode === 'create' && <>

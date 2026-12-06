@@ -65,13 +65,21 @@ export class ApiClient {
       if (contactRevision !== undefined && method === 'PUT' && (path === '/me/shared-contacts/consent' || path === '/me/shared-contacts/selection' || path === '/me/shared-contacts/selection/additions')) {
         headers['X-Contact-Revision'] = contactRevision;
       }
-      if (user) {
-        const token = await abortable(user.getIdToken(attempt === 1), signal);
+      // Identity and attestation are independent, so both start before either is awaited. They are
+      // still consumed in this order with unchanged validation: either failure rejects the request
+      // before any fetch (fail-closed), and abort applies to both. The no-op handlers only prevent an
+      // unhandled rejection of the second promise when the first one fails.
+      const identity = user ? abortable(user.getIdToken(attempt === 1), signal) : null;
+      const appCheck = this.appCheckToken && path !== '/ping' && !path.startsWith('/local-dev/')
+        ? abortable(this.appCheckToken(administrative ? 'administrative' : 'ordinary'), signal) : null;
+      identity?.catch(() => {}); appCheck?.catch(() => {});
+      if (identity) {
+        const token = await identity;
         if (!token.trim()) throw new ApiError('authorization', 401, 'INVALID_TOKEN');
         headers.Authorization = `Bearer ${token}`;
       }
-      if (this.appCheckToken && path !== '/ping' && !path.startsWith('/local-dev/')) {
-        const attestation = await abortable(this.appCheckToken(administrative ? 'administrative' : 'ordinary'), signal);
+      if (appCheck) {
+        const attestation = await appCheck;
         if (attestation !== null && attestation.trim()) headers['X-Firebase-AppCheck'] = attestation;
         else if (attestation !== null || administrative || this.environment.name !== 'local') throw new ApiError('backend', 503, 'APP_CHECK_VERIFICATION_UNAVAILABLE');
       }
