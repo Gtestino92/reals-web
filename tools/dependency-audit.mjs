@@ -7,9 +7,9 @@ const firestore = '@firebase/firestore';
 const compat = '@firebase/firestore-compat';
 const acceptedChain = {
   [grpc]: { version: '1.9.16', severity: 'high' },
-  [firestore]: { version: '4.19.1', severity: 'high' },
-  [compat]: { version: '0.4.17', severity: 'high' },
-  firebase: { version: '13.2.0', severity: 'high' },
+  [firestore]: { version: '4.20.0', severity: 'high' },
+  [compat]: { version: '0.4.18', severity: 'high' },
+  firebase: { version: '13.4.0', severity: 'high' },
 };
 const acceptedAdvisories = new Map([
   ['https://github.com/advisories/GHSA-m9gg-hp2v-232j', 'high'],

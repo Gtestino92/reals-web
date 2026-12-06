@@ -15,7 +15,7 @@ function fixture() {
     [firestore]: { name: firestore, severity: 'high', nodes: [`node_modules/${firestore}`], via: [grpc] },
   };
   const report = { auditReportVersion: 2, vulnerabilities, metadata: { vulnerabilities: { total: 2 } } };
-  const packages = { [`node_modules/${grpc}`]: { version: '1.9.16' }, [`node_modules/${firestore}`]: { version: '4.19.1' } };
+  const packages = { [`node_modules/${grpc}`]: { version: '1.9.16' }, [`node_modules/${firestore}`]: { version: '4.20.0' } };
   return { report, packages };
 }
 
