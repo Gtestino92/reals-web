@@ -133,7 +133,8 @@ it('browser Back while the partner profile is open closes the profile and keeps 
   h.request.mockImplementation(async (...args) => args[0] === '/matches/m/visual-profile' ? { myPersonalMessageSubmitted: false, partnerPersonalMessageSubmitted: false, partnerPersonalMessageRead: false, decisionRequiresPartnerPersonalMessageRead: false, profileId: 'pp', displayName: 'Ana', age: 30, bio: null, visualExpiresAt: null, photos: [], affinityIndicators: [], profileQuestions: [] } : base(...args));
   await openRestored(h, 'responder');
   const input = screen.getByRole('textbox', { name: 'Mensaje' });
-  fireEvent.click(screen.getByRole('button', { name: /^Ver perfil/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones del chat' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Ver perfil' }));
   await screen.findByRole('heading', { name: 'Ana, 30' });
   const owner = history.state.owner;
   await act(async () => { fireEvent(window, new PopStateEvent('popstate', { state: { owner, trail: ['home'] } })); });
