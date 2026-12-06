@@ -69,9 +69,10 @@ export function ConfirmDialogActions({ verifying = false, busy, disabled, feedba
     {pendingLabel && <p role="status">{pendingLabel}</p>}
   </>;
 }
-export function ChatMenu({ actions, decisionOnly }: { decisionOnly: boolean; actions: { label: string; disabled: boolean; run: () => void }[] }) {
+export function ChatMenu({ actions, decisionOnly, triggerRef }: { triggerRef?: RefObject<HTMLButtonElement | null> | undefined; decisionOnly: boolean; actions: { label: string; disabled: boolean; run: () => void }[] }) {
   const [open, setOpen] = useState(false);
-  const boundary = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
+  const boundary = useRef<HTMLDivElement>(null), localTrigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
+  const trigger = triggerRef ?? localTrigger;
   const previousMode=useRef(decisionOnly);
   useEffect(()=>{if(previousMode.current!==decisionOnly){previousMode.current=decisionOnly;if(open){setOpen(false);trigger.current?.focus({preventScroll:true});}}},[decisionOnly,open]);
   const activeDraft = () => {

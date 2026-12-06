@@ -21,6 +21,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
   textConfirmationVersion?: number;
 }) {
   const [phase, setPhase] = useState<Phase>('idle'), [draft, setDraft] = useState<Draft | null>(null);
+  const [showPermissionNotice, setShowPermissionNotice] = useState(false);
   const [error, setError] = useState(''), [seconds, setSeconds] = useState(0), [incompatible, setIncompatible] = useState(false), [sending, setSending] = useState(false);
   const [dismissed,setDismissed]=useState<string[]>([]), confirmedText=useRef(textConfirmationVersion), explanationId=useId();
   const unavailable=policy?.remainingMessages===0?'LIMIT_REACHED':!policy?.enabled?policy?.unavailableReason ?? 'UNAVAILABLE':null;
@@ -32,7 +33,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
   const settings = useRef({ policy, disabled: writeDisabled, payloadLocked }); settings.current = { policy, disabled: writeDisabled, payloadLocked };
   const owner = useRef({ recorder: null as MediaRecorder | null, stream: null as MediaStream | null, timer: null as number | null,
     url: null as string | null, generation: 0, alive: true, life: 0, phase: 'idle' as Phase, sending: false });
-  const changePhase = (next: Phase) => { owner.current.phase = next; setPhase(next); };
+  const changePhase = (next: Phase) => { owner.current.phase = next; if (next !== 'permission') setShowPermissionNotice(false); setPhase(next); };
   const releaseTracks = () => {
     const r = owner.current;
     if (r.timer !== null) clearInterval(r.timer); r.timer = null;
@@ -57,7 +58,12 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
     if(phase!=='permission')return;
     const generation=owner.current.generation;
     const timeout=window.setTimeout(()=>{if(owner.current.alive && owner.current.generation===generation && owner.current.phase==='permission'){cancel();setError('El permiso de micrófono sigue sin respuesta. Podés escribir o volver a solicitarlo.');}},30000);
-    return ()=>clearTimeout(timeout);
+    const notice = window.setTimeout(() => {
+      if (owner.current.alive && owner.current.generation === generation && owner.current.phase === 'permission') {
+        setShowPermissionNotice(true);
+      }
+    }, 500);
+    return () => { clearTimeout(timeout); clearTimeout(notice); };
   },[phase]);
   useEffect(() => {
     const r = owner.current; r.alive = true; r.life++;
@@ -180,7 +186,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, onSen
           (sending || confirmedFile === draft.file))
           ? <div className="chat-audio-draft"><span>Audio listo para enviar</span><div className="chat-composer-row"><MessageAudio key={draft.url} label="Vista previa del audio" source={draft.url} durationMillis={draft.duration} loadError="No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar."/><button type="button" className="chat-icon-button" aria-label="Eliminar grabación" disabled={payloadLocked || sending} onClick={discard}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => void send(draft.file)}><ChatIcon name="send" /></button></div>
       </div> : children ? children(microphone) : microphone}
-    {phase==='permission' && <div className={`chat-permission-notice ${children?'chat-permission-inline':''}`}><span role="status">Esperando permiso de micrófono…</span><button type="button" className="chat-text-action" onClick={cancel}>Cancelar solicitud</button></div>}
+    {phase==='permission' && showPermissionNotice && <div className="chat-permission-notice"><span role="status">Esperando permiso de micrófono…</span><button type="button" className="chat-text-action" onClick={cancel}>Cancelar solicitud</button></div>}
     <span id={explanationId} className="chat-visually-hidden">
     {explanation}
     </span>

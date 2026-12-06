@@ -96,7 +96,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   const [profileOpen,setProfileOpen] = useState(false);
   const profileAvailable = p.active && !p.expired && historyVisible && !state.returnHome && state.audioAccess !== 'RESTRICTED';
   const showProfile = profileOpen && profileAvailable;
-  const profileButton = useRef<HTMLButtonElement>(null), timelinePosition = useRef<number | null>(null), pagePosition = useRef(0), profileShown = useRef(false);
+  const profileMenuTrigger = useRef<HTMLButtonElement>(null), timelinePosition = useRef<number | null>(null), pagePosition = useRef(0), profileShown = useRef(false);
   useEffect(() => { if (profileOpen && !profileAvailable) setProfileOpen(false); },[profileOpen,profileAvailable]);
   useLayoutEffect(() => {
     const page = document.scrollingElement ?? document.documentElement;
@@ -109,7 +109,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     const list = timeline.current, position = timelinePosition.current;
     timelinePosition.current = null;
     if (list && position !== null) { if (atBottom.current) list.scrollTop = list.scrollHeight; else list.scrollTop = position; }
-    profileButton.current?.focus({ preventScroll: true });
+    profileMenuTrigger.current?.focus({ preventScroll: true });
   },[showProfile]);
   usePresentedActivity(root, p.active && historyVisible && !showProfile ? activityId('SECOND_CHAT_AVAILABLE', connectionId, s?.scheduledAt) : null);
   const writable = p.writable && !state.blocked, ordinary = writable && !state.busy && !state.outgoing && !audioDirty;
@@ -234,7 +234,8 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     stopAudioWithin(root.current);
     setProfileOpen(true);
   };
-  const safetyMenu = (fromProfile: boolean) => <ChatMenu decisionOnly={false} actions={[
+  const safetyMenu = (fromProfile: boolean) => <ChatMenu decisionOnly={false} triggerRef={fromProfile ? undefined : profileMenuTrigger} actions={[
+    ...(!fromProfile && profileAvailable ? [{ label: 'Ver perfil', disabled: dialog !== null, run: openProfile }] : []),
     ...(!fromProfile && p.completion ? [{ label: 'Finalizar de común acuerdo', disabled: !ordinary, run: () => setDialog('completion') }] : []),
     { label: 'Reportar por seguridad', disabled: !safety, run: () => { if (fromProfile) setProfileOpen(false); void openSafety('safety'); } },
     { label: 'Bloquear', disabled: !safety, run: () => { if (fromProfile) setProfileOpen(false); void openSafety('block'); } },
@@ -243,7 +244,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   if (loading) return <SecondChatLoading partnerName={state.partnerName}/>;
   return <><section ref={root} hidden={showProfile} inert={showProfile} className="first-chat second-chat" aria-label="Segundo chat">
     <div className="chat-chrome">
-    <header className="chat-heading chat-heading-actions second-chat-heading"><div className="chat-identity">{state.partnerName && <p className="chat-phase">SEGUNDO CHAT</p>}<h2 ref={heading} tabIndex={-1}>{state.partnerName || 'Segundo chat'}</h2></div>{profileAvailable && <button ref={profileButton} type="button" className="login-button login-outlined second-chat-profile" aria-label={partner ? `Ver perfil de ${partner}` : 'Ver perfil'} disabled={dialog !== null} onClick={openProfile}>Ver perfil</button>}{historyVisible && p.active && !p.expired && safetyMenu(false)}</header>
+    <header className="chat-heading chat-heading-actions second-chat-heading"><div className="chat-identity">{state.partnerName && <p className="chat-phase">SEGUNDO CHAT</p>}<h2 ref={heading} tabIndex={-1}>{state.partnerName || 'Segundo chat'}</h2></div>{historyVisible && p.active && !p.expired && safetyMenu(false)}</header>
     {canHome && <button onClick={home}>Volver a Inicio</button>}
     {state.notice && <p role="status">{state.notice}</p>}
     {!shownDialog && error}

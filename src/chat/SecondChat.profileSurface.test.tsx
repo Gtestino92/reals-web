@@ -20,7 +20,7 @@ async function mount(h: ReturnType<typeof secondHarness>) {
   await screen.findByRole('textbox', { name: 'Mensaje' });
   return document.querySelector<HTMLElement>('section.second-chat')!;
 }
-const openProfile = async () => { fireEvent.click(screen.getByRole('button', { name: 'Ver perfil de Ana' })); await screen.findByRole('heading', { name: 'Ana, 29' }); };
+const openProfile = async () => { fireEvent.click(screen.getByRole('button', { name: 'Opciones del chat' })); fireEvent.click(screen.getByRole('menuitem', { name: 'Ver perfil' })); await screen.findByRole('heading', { name: 'Ana, 29' }); };
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
 
 it('conceals the whole chat surface as hidden and inert while the profile is shown', async () => {

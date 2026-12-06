@@ -59,8 +59,12 @@ it('cancels recording and stops tracks on background transition',async()=>{
   expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();expect(send).not.toHaveBeenCalled();visibility.mockRestore();
 });
 it('cancels a pending permission request and releases the late stream without recording',async()=>{
+  vi.useFakeTimers();
   let resolve:((stream:unknown)=>void)|undefined;get.mockImplementation(()=>new Promise(r=>{resolve=r;}));mount();
-  fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));expect(screen.getByRole('status')).toHaveTextContent('Esperando permiso');
+  fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));
+  expect(screen.queryByRole('status')).toBeNull();
+  await act(async()=>{await vi.advanceTimersByTimeAsync(500);});
+  expect(screen.getByRole('status')).toHaveTextContent('Esperando permiso');
   expect(screen.queryByRole('button',{name:'Cancelar grabación'})).toBeNull();fireEvent.click(screen.getByRole('button',{name:'Cancelar solicitud'}));await act(async()=>resolve?.({getTracks:()=>[{stop}]}));
   expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();expect(send).not.toHaveBeenCalled();
 });

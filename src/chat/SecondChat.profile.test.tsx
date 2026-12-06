@@ -21,8 +21,9 @@ it('reads the profile only on explicit opening and returns to the same live sess
   const h = harness(); const input = await mount(h);
   expect(profileReads(h)).toBe(0);
   fireEvent.change(input, { target: { value: 'Borrador sin enviar' } });
-  const button = screen.getByRole('button', { name: 'Ver perfil de Ana' });
+  const button = screen.getByRole('button', { name: 'Opciones del chat' });
   fireEvent.click(button);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Ver perfil' }));
   expect(await screen.findByRole('heading', { name: 'Ana, 29' })).toBeInTheDocument();
   expect(document.querySelector('section.second-chat')).toHaveAttribute('hidden');
   expect(profileReads(h)).toBe(1);
@@ -40,7 +41,8 @@ it('reads the profile only on explicit opening and returns to the same live sess
 
 it('conceals the profile and discards its photos when the chat stops being live while browsing', async () => {
   const h = harness(); await mount(h);
-  fireEvent.click(screen.getByRole('button', { name: 'Ver perfil de Ana' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones del chat' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Ver perfil' }));
   const image = (await screen.findAllByRole('img'))[0]!;
   Object.assign(h.status, { chatStatus: 'CANCELLED', endedAt: h.status.serverTime });
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
@@ -50,7 +52,8 @@ it('conceals the profile and discards its photos when the chat stops being live 
 
 it('a denied profile read stays inside the profile surface and does not disturb the chat session', async () => {
   const h = harness(async () => { throw new ApiError('backend', 409, 'VISUAL_CONTENT_NOT_AVAILABLE'); }); const input = await mount(h);
-  fireEvent.click(screen.getByRole('button', { name: 'Ver perfil de Ana' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones del chat' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Ver perfil' }));
   expect(await screen.findByText(/No pudimos cargar el perfil/)).toBeInTheDocument();
   expect(screen.queryByRole('img')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Volver' }));
@@ -59,7 +62,8 @@ it('a denied profile read stays inside the profile surface and does not disturb 
 
 it('keeps safety actions reachable from the profile and opens them over the restored chat', async () => {
   const h = harness(); await mount(h);
-  fireEvent.click(screen.getByRole('button', { name: 'Ver perfil de Ana' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones del chat' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Ver perfil' }));
   await screen.findByRole('heading', { name: 'Ana, 29' });
   const menus = screen.getAllByRole('button', { name: /opciones|Más acciones/i });
   fireEvent.click(menus.at(-1)!);
@@ -72,13 +76,14 @@ it('offers no profile entry for a deliberately opened read-only conversation', a
   const h = harness(); Object.assign(h.status, { chatStatus: 'FINISHED', endedReason: 'SECOND_CHAT_MUTUAL_COMPLETION', readOnlyUntil: '2026-11-15T12:12:00Z' });
   render(<SecondChat controller={h.controller} connectionId="connection" matchId="m" partnerName="Ana" onHome={() => {}}/>);
   await screen.findByRole('list', { name: 'Mensajes' });
-  expect(screen.queryByRole('button', { name: 'Ver perfil de Ana' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Opciones del chat' })).toBeNull();
   expect(profileReads(h)).toBe(0);
 });
 
 it('confirmed mutual completion while browsing the profile retires both surfaces and returns Home with evidence', async () => {
   const h = harness(), onHome = vi.fn(); await mount(h, onHome);
-  fireEvent.click(screen.getByRole('button', { name: 'Ver perfil de Ana' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones del chat' }));
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Ver perfil' }));
   await screen.findByRole('heading', { name: 'Ana, 29' });
   Object.assign(h.status, { chatStatus: 'FINISHED', endedReason: 'SECOND_CHAT_MUTUAL_COMPLETION', endedAt: h.status.serverTime, readOnlyUntil: '2026-11-15T12:12:00Z' });
   await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
