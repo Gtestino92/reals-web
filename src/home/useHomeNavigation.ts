@@ -4,6 +4,9 @@ import { object } from '../auth/api';
 
 const destinations = ['home', 'activity', 'profile', 'preferences', 'affinities', 'account', 'contacts', 'notifications', 'affinity-categories', 'affinity-review', 'affinity-question', 'my-profile-preview', 'setup-details', 'profile-questions', 'profile-question-list', 'profile-question-editor', 'profile-question-selection', 'admin', 'visual-review', 'scheduling', 'partner-profile', 'second-chat'] as const;
 export type HomeDestination = typeof destinations[number];
+// Surfaces that only an ACTIVE profile's Home management hosts. DRAFT/INACTIVE setup retires them.
+const activeManagement: readonly HomeDestination[] = ['profile', 'preferences', 'affinities', 'affinity-categories', 'affinity-review', 'affinity-question', 'account', 'contacts', 'notifications'];
+export const activeManagementDestination = (value: HomeDestination) => activeManagement.includes(value);
 interface Entry { owner: string; trail: HomeDestination[]; question?: QuestionContext; profileQuestionId?: string; matchId?: string; connectionId?: string; partnerName?: string | null }
 function destination(value: unknown): value is HomeDestination {
   return destinations.some(item => item === value);
@@ -206,12 +209,17 @@ export function useHomeNavigation(canLeave: (target?: HomeDestination) => boolea
     const value: Entry = { owner: initial.owner, trail: ['home'] };
     window.history.replaceState(value, '', '/'); current.current = value; setState(value);
   };
+  // A confirmed non-ACTIVE profile retires ACTIVE management in place: no entry intent, guard or new entry.
+  const retireToHome = () => {
+    const value: Entry = { owner: initial.owner, trail: ['home'] };
+    window.history.replaceState(value, '', '/'); current.current = value; setState(value);
+  };
   const finishInteraction = (target: 'home' | 'activity') => {
     retiredActivity.current=target==='home';
     visualReview.current=null;afterMove.current=null;approvedVisualPop.current=false;moving.current=false;
     const value:Entry={owner:initial.owner,trail:target==='home'?['home']:['home','activity']};
     window.history.replaceState(value,'','/');current.current=value;setState(value);
   };
-  return { registerContactDialog, setSearchBack, registerVisualReview, finishInteraction, finishVisualReview: finishInteraction, registerSecondChat, openSecondChat, restoreSecondChat, closeSecondChat, trailIncludesScheduling: state.trail.includes('scheduling'), connectionId: state.connectionId, partnerName: state.partnerName, openScheduling, openPartnerProfile, trailIncludesActivity: state.trail.includes('activity'), matchId: state.matchId, openVisualReview, destination: state.trail.at(-1) ?? 'home', question: state.question, profileQuestionId: state.profileQuestionId, open, openProfileQuestion, backTo };
+  return { registerContactDialog, setSearchBack, registerVisualReview, finishInteraction, finishVisualReview: finishInteraction, registerSecondChat, openSecondChat, restoreSecondChat, closeSecondChat, trailIncludesScheduling: state.trail.includes('scheduling'), connectionId: state.connectionId, partnerName: state.partnerName, openScheduling, openPartnerProfile, trailIncludesActivity: state.trail.includes('activity'), trailIncludesActiveManagement: state.trail.some(activeManagementDestination), retireToHome, matchId: state.matchId, openVisualReview, destination: state.trail.at(-1) ?? 'home', question: state.question, profileQuestionId: state.profileQuestionId, open, openProfileQuestion, backTo };
 }
 export type HomeNavigation = ReturnType<typeof useHomeNavigation>;

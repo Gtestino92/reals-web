@@ -124,7 +124,10 @@ function ReadySession({ controller }: { controller: SessionController }) {
   const [chatActive, setChatActive] = useState(false);
   const [managementActive, setManagementActive] = useState(false);
   const [setupAccountAvailable, setSetupAccountAvailable] = useState(false);
-  const homeReady = state.profile?.status === 'ACTIVE' || managementActive;
+  // A confirmed non-ACTIVE profile belongs to setup. Home stays mounted only while one of its
+  // surfaces or chats still owns navigation (a pending write, crop, uncertain result or chat),
+  // so that work settles first; setup then retires obsolete ACTIVE-management entries.
+  const homeReady = state.profile?.status === 'ACTIVE' || ((managementActive || chatActive) && guarded);
   const chatShell = chatActive && homeReady;
   const displayingAdmin = administrative && viewReady && access.phase === 'allowed';
   const notifications = useActivityNotifications(controller, state.account?.id, administrative || intent || entryBusy);

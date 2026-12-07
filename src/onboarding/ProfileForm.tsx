@@ -8,9 +8,18 @@ type DraftFields = Omit<Fields, 'countryCode'> & { countryCode: string | null };
 const detailKeys = ['displayName', 'birthDate', 'gender', 'city', 'countryCode', 'bio'] as const;
 const filterKeys = ['lookingForGenders', 'intention', 'preferredMinAge', 'preferredMaxAge', 'maxDistanceKm'] as const;
 
+// Meaningful equality, as the server receives it: normalized text and order-independent selections.
+function comparable(key: keyof Fields, value: DraftFields[keyof Fields]) {
+  if (Array.isArray(value)) return [...value].sort();
+  if (typeof value !== 'string') return value;
+  return key === 'countryCode' ? value.trim().toUpperCase() : key === 'displayName' || key === 'city' || key === 'bio' ? value.trim() : value;
+}
+const equivalent = (key: keyof Fields, a: DraftFields[keyof Fields], b: DraftFields[keyof Fields]) =>
+  JSON.stringify(comparable(key, a)) === JSON.stringify(comparable(key, b));
+
 function mergeConfirmedFields(draft: DraftFields, previous: FullProfile, profile: FullProfile, saved: boolean) {
   const next = { ...draft };
-  const same = (key: keyof Fields) => JSON.stringify(draft[key]) === JSON.stringify(previous[key]);
+  const same = (key: keyof Fields) => equivalent(key, draft[key], previous[key]);
   const merge = <K extends keyof Fields>(key: K) => { if (saved || same(key)) next[key] = profile[key]; };
   for (const key of detailKeys) merge(key);
   for (const key of ['lookingForGenders', 'intention', 'maxDistanceKm'] as const) merge(key);
@@ -51,11 +60,15 @@ export function ProfileForm({ profile, catalog, countryError, retryCountries, bu
   }
   const keys = mode === 'create' ? [...detailKeys, ...filterKeys] : mode === 'details' ? detailKeys : filterKeys;
   const baseline = profile ?? { ...initial, countryCode: mode === 'create' ? null : '' };
-  const dirty = keys.some(key => JSON.stringify(fields[key]) !== JSON.stringify(baseline[key]));
-  useLayoutEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const [attempts, setAttempts] = useState(0);
   const countryCode = fields.countryCode ?? (catalog.some(c => c.code === 'AR') ? 'AR' : '');
   const clean = normalize({ ...fields, countryCode });
+  const confirmed = normalize({ ...baseline, countryCode: baseline.countryCode ?? countryCode });
+  // Save and unsaved-edit ownership share one meaningful comparison. Creation keeps the raw
+  // comparison so that any typed input, even whitespace, counts as a draft.
+  const changed = keys.some(key => !equivalent(key, clean[key], confirmed[key]));
+  const dirty = mode === 'create' ? keys.some(key => JSON.stringify(fields[key]) !== JSON.stringify(baseline[key])) : changed;
+  useLayoutEffect(() => { onDirtyChange?.(dirty); return () => onDirtyChange?.(false); }, [dirty, onDirtyChange]);
   const errors = attempts ? profileIssues(clean, catalog, mode) : {};
   const messages = Object.entries(errors);
   const validationSummary = messages.length > 0 && <div ref={summary} className="profile-validation" role="alert" tabIndex={-1}>{messages.map(([key, message]) => <p id={`${errorId}-${key}`} key={key}>{message}</p>)}</div>;
@@ -67,11 +80,6 @@ export function ProfileForm({ profile, catalog, countryError, retryCountries, bu
     name: key,
     'aria-invalid': !!errors[key] || undefined,
     'aria-describedby': errors[key] ? `${errorId}-${key}` : undefined,
-  });
-  const confirmed = normalize({ ...baseline, countryCode: baseline.countryCode ?? countryCode });
-  const changed = keys.some(key => {
-    const value = clean[key], saved = confirmed[key];
-    return JSON.stringify(Array.isArray(value) ? [...value].sort() : value) !== JSON.stringify(Array.isArray(saved) ? [...saved].sort() : saved);
   });
   const countryAvailable = catalog.some(c => c.code === countryCode);
   const sortedCountries = [...catalog].sort((a,b) => a.displayName.localeCompare(b.displayName, 'es', { sensitivity: 'base' }));
