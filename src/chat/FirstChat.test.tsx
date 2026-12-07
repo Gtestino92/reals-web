@@ -330,6 +330,34 @@ it('reply selection focuses input without asking the browser to scroll ancestors
   mount();await ready();const input=screen.getByRole('textbox',{name:'Mensaje'}),focus=vi.spyOn(input,'focus');
   fireEvent.click(screen.getByRole('button',{name:'Responder pregunta'}));expect(focus).toHaveBeenCalledWith({preventScroll:true});
 });
+it('presents refreshed finite audio quota without replacing the text draft', async () => {
+  vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true, value: { getUserMedia: vi.fn() }
+  });
+  try {
+    mount();
+    await ready();
+    expect(screen.getByText('Te quedan 2 audios disponibles.')).toBeVisible();
+
+    const input = screen.getByRole('textbox', { name: 'Mensaje' });
+    fireEvent.change(input, { target: { value: 'Borrador conservado' } });
+    input.focus();
+
+    chat.audioPolicy.remainingMessages = 1;
+    fireEvent(window, new Event('online'));
+    expect(await screen.findByText('Te queda 1 audio disponible.')).toBeVisible();
+    expect(screen.queryByText('Te quedan 2 audios disponibles.')).toBeNull();
+    expect(input).toHaveValue('Borrador conservado');
+    expect(input).toHaveFocus();
+    expect(vi.mocked(controller.request).mock.calls.some(c => c[2] === 'POST')).toBe(false);
+  } finally {
+    if (previous) Object.defineProperty(navigator, 'mediaDevices', previous);
+    else Reflect.deleteProperty(navigator, 'mediaDevices');
+  }
+});
+
 it.each([true,false])('hides the quota notice only for a confirmed text send: %s',async success=>{
   Object.assign(chat.audioPolicy,{enabled:false,remainingMessages:0,unavailableReason:'LIMIT_REACHED'});
   const base=vi.mocked(controller.request).getMockImplementation()!;
