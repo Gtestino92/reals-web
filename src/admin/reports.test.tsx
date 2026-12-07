@@ -134,7 +134,8 @@ it('renders text and audio evidence chronologically as literal text with opt-in 
   const region = screen.getByRole('region', { name: 'Detalle del reporte' });
   expect(region.querySelector('a, b, img, script')).toBeNull();
   expect(document.querySelector('audio')).toBeNull();
-  expect(within(items[1]!).getByRole('button', { name: 'Habilitar audio' })).toBeVisible();
+  expect(within(items[1]!).getByRole('button', { name: 'Reproducir audio' })).toBeVisible();
+  expect(within(items[1]!).getByLabelText('Tiempo de audio')).toHaveTextContent('0:00 / 1:05');
   expect(region).not.toHaveTextContent('signature=synthetic');
 });
 
@@ -146,7 +147,7 @@ it('distinguishes captured evidence metadata from the currently available conver
   expect(detail.getByText(/mensajes disponibles hoy en el chat asociado, no una copia verificada e inmutable/)).toBeVisible();
   expect(detail.getByText(/Hay 3 mensajes disponibles y la evidencia capturada registró 2/)).toHaveTextContent('por sí sola no indica una manipulación');
   expect(detail.getByText('El audio no está disponible: el servidor no envió una dirección válida.')).toBeVisible();
-  expect(detail.queryByRole('button', { name: 'Habilitar audio' })).toBeNull();
+  expect(detail.queryByRole('button', { name: 'Reproducir audio' })).toBeNull();
   expect(detail.getByText('Tipo de mensaje no admitido (IMAGE).')).toBeVisible();
 });
 
@@ -299,7 +300,7 @@ it('opens an appeal source report as a read-only workspace with a safe return', 
   const detail = within(await screen.findByRole('region', { name: 'Detalle del reporte' }));
   expect(detail.getByText('Descripción de origen')).toBeVisible();
   expect(detail.getByText('Este reporte ya fue resuelto y no admite nuevas decisiones.')).toBeVisible();
-  expect(detail.getByRole('button', { name: 'Habilitar audio' })).toBeVisible();
+  expect(detail.getByRole('button', { name: 'Reproducir audio' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Volver a Apelaciones' }));
   await screen.findByRole('button', { name: 'penalty' });
   expect(screen.queryByRole('region', { name: 'Detalle del reporte' })).toBeNull();

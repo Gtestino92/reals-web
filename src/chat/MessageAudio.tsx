@@ -19,10 +19,11 @@ export function stopAudioWithin(container: Node | null | undefined) {
  * Accessible player for sent messages and the local draft preview. The preview passes no renewal and its own failure copy.
  * `draft` names the owning chat's text draft: a pointer on the play/pause control keeps that draft's existing focus
  * (and an open virtual keyboard) without ever focusing it. The recording preview passes none and keeps native focus.
+ * `unsupportedError` replaces the copy when a freshly renewed source still reports an unsupported medium.
  */
-export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje de audio', loadError, draft }: {
+export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje de audio', loadError, unsupportedError, draft }: {
   source: string; durationMillis: number; refresh?: (() => Promise<string | null>) | undefined; label?: string; loadError?: string;
-  draft?: RefObject<HTMLTextAreaElement | null> | undefined;
+  unsupportedError?: string | undefined; draft?: RefObject<HTMLTextAreaElement | null> | undefined;
 }) {
   const slot=useRef<HTMLDivElement>(null), latest=useRef({source,refresh}); latest.current={source,refresh};
   const [state,setState]=useState({phase:'idle' as Phase,position:0,duration:durationMillis/1000,error:''});
@@ -75,7 +76,7 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
           if(renewed){begin(renewed,r.position,true,serial);return;}
         } catch { /* Show actionable failure; never expose a signed URL or raw error. */ }
       }
-      if(owns()) { r.intent=false;update({phase:'failed',error:permission?'El navegador bloqueó la reproducción. Volvé a presionar reproducir.':loadError ?? (code===3?'No pudimos decodificar este audio. El archivo puede estar dañado.':'No pudimos cargar este audio. Revisá tu conexión y volvé a intentar.')}); }
+      if(owns()) { r.intent=false;update({phase:'failed',error:permission?'El navegador bloqueó la reproducción. Volvé a presionar reproducir.':code===4 && retried && unsupportedError ? unsupportedError : loadError ?? (code===3?'No pudimos decodificar este audio. El archivo puede estar dañado.':'No pudimos cargar este audio. Revisá tu conexión y volvé a intentar.')}); }
     };
     const metadata=()=>{if(owns() && Number.isFinite(audio.duration) && audio.duration>0){update({duration:audio.duration,...(r.phase==='ended'?{position:audio.duration}:{})});if(r.intent && !positioned){positioned=true;audio.currentTime=position<audio.duration?position:0;update({position:audio.currentTime});}}};
     const playing=()=>{if(owns() && r.intent && !handled)update({phase:'playing',error:''});else audio.pause();};

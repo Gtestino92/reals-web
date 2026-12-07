@@ -1,6 +1,6 @@
 import { ApiError } from '../auth/api';
 import type { SessionController } from '../auth/session';
-import { decisionResult, detail, diagnostics, list, record, report, str } from './model';
+import { decisionResult, detail, diagnostics, list, mediaUrl, record, report, str } from './model';
 import type { Action, Row, Section } from './model';
 export interface AdminState { access: 'checking' | 'allowed' | 'denied' | 'error'; section: Section; sourceReportId: string | null; rows: Row[]; selected: Row | null; diagnostics: Row | null; busy: boolean; refreshing: boolean; blocked: boolean; error: string; notice: string }
 const initial: AdminState = { access: 'checking', section: 'photos', sourceReportId: null, rows: [], selected: null, diagnostics: null, busy: false, refreshing: false, blocked: false, error: '', notice: '' };
@@ -12,6 +12,9 @@ export class AdminStore {
   private alive = false;
   private mutation = false;
   private filters = '';
+  // Audio renewal shares the current generation's abort signal: any selection, navigation, decision,
+  // denial or disposal aborts it and changes the generation, so a late result is discarded.
+  private renewal: { generation: number; reportId: string; result: Promise<Row | null> } | null = null;
   constructor(private session: Pick<SessionController, 'request'>) {}
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
@@ -65,6 +68,41 @@ export class AdminStore {
     this.install({ section: 'reports', sourceReportId: id, rows: [], selected: null, notice: '', error: '' });
     void this.load();
   };
+  /**
+   * Refreshes the selected report detail to obtain a new read URL for one audio message. It never
+   * supersedes the selection, never clears notes and never runs during a read, a mutation or a block.
+   * Concurrent requests for the same report and generation share one GET.
+   */
+  renewAudio = async (reportId: string, messageId: string): Promise<string | null> => {
+    const s = this.state, g = this.generation;
+    if (!this.alive || s.access !== 'allowed' || this.mutation || s.busy || s.blocked || s.section !== 'reports' || !s.selected || str(record(s.selected.report),'id') !== reportId) return null;
+    let renewal = this.renewal;
+    if (!renewal || renewal.generation !== g || renewal.reportId !== reportId) {
+      const current: { generation: number; reportId: string; result: Promise<Row | null> } = { generation: g, reportId, result: this.refreshReport(reportId, g) };
+      renewal = this.renewal = current;
+      void current.result.then(() => { if (this.renewal === current) this.renewal = null; });
+    }
+    const refreshed = await renewal.result;
+    if (!refreshed || !this.current(g)) return null;
+    const message = (Array.isArray(refreshed.messages) ? refreshed.messages : []).map(record).find(m => m.id === messageId);
+    return message?.messageType === 'AUDIO' && message.audio != null ? mediaUrl(record(message.audio).url) : null;
+  };
+  private async refreshReport(reportId: string, g: number): Promise<Row | null> {
+    try {
+      const refreshed = detail(await this.session.request(`/admin/safety-reports/${encodeURIComponent(reportId)}`, this.abort.signal));
+      const s = this.state;
+      if (!this.current(g) || this.mutation || s.busy || s.blocked || !s.selected || str(record(s.selected.report),'id') !== reportId || str(record(refreshed.report),'id') !== reportId) return null;
+      // Same report: install the authoritative detail so a resolved status retires its actions at once.
+      this.install({ selected: refreshed });
+      return refreshed;
+    } catch (error) {
+      if (!this.current(g)) return null;
+      if (error instanceof ApiError && [401,403].includes(error.status)) this.failure(error);
+      else if (error instanceof ApiError && error.status === 404) this.install({ selected: null, error: 'El reporte ya no está disponible. Usá Consultar estado para actualizar la lista.' });
+      // Other failures stay with the player as a retryable media error.
+      return null;
+    }
+  }
   decide = async (action: Action, body: unknown) => {
     const s = this.state;
     if (this.mutation || s.busy || s.blocked || s.access !== 'allowed' || !s.selected) return;

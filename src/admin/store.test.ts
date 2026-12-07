@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import { ApiError } from '../auth/api';
 import { AdminStore } from './store';
 import { payload, plain } from './model';
-import { diag, photo, summary, appeal } from './fixtures';
+import { diag, photo, summary, appeal, audioMessage, reportDetail, textMessage } from './fixtures';
 const tick = async () => { for(let i=0;i<10;i++) await Promise.resolve(); };
 function setup() { const request = vi.fn(async (_path: string, _signal: AbortSignal, _method?: string, _body?: unknown): Promise<unknown> => []); const store = new AdminStore({ request }); return { request,store }; }
 async function ready() { const r = setup(); r.request.mockResolvedValueOnce(diag).mockResolvedValueOnce([photo]); r.store.start(); await tick(); return r; }
@@ -115,3 +115,94 @@ it('nonpending report has no decision path', async () => { const {store,request}
 it.each(['APPROVE','REJECT'] as const)('appeal %s accepts public DTO then refreshes queue',async action => { const {store,request} = await ready(); request.mockResolvedValueOnce([appeal]); store.navigate('appeals'); await tick(); await store.select(appeal); request.mockResolvedValueOnce({status:action==='APPROVE'?'APPROVED':'REJECTED',banActive:action!=='APPROVE'}).mockResolvedValueOnce([]); await store.decide(action,payload(action,'review','','',appeal)); expect(request.mock.calls.find(c=>c[2]==='POST')?.[0]).toBe('/admin/penalty-appeals/penalty/decision'); expect(store.getSnapshot().notice).toContain('confirmada'); });
 it('401 after access clears every private field',async () => { const {store,request} = await ready(); request.mockRejectedValueOnce(new ApiError('invalid',401)); await store.load(); expect(store.getSnapshot().access).toBe('denied'); expect(store.getSnapshot().rows).toEqual([]); expect(store.getSnapshot().diagnostics).toBeNull(); });
 it('PlainText and penalty validation match backend limits', () => { expect(plain('á ñ ü ¿¡\n\r',1000,true)).toBe(true); for(const value of ['<x>','\t','\u0080','x'.repeat(1001)]) expect(plain(value,1000)).toBe(false); for(const hours of ['0','-1','1.5','','9007199254740992']) expect(()=>payload('TEMPORARY_BAN','','reason',hours,summary)).toThrow(); expect(payload('PERMANENT_BAN','','reason','bad',summary)).toEqual({type:'PERMANENT_BAN',durationHours:null,reason:'reason',notes:null}); expect(()=>payload('APPROVE','','','',appeal)).toThrow(); expect(()=>payload('PERMANENT_BAN','','x'.repeat(256),'',summary)).toThrow(); });
+
+// Contextual audio renewal (W9): synthetic DTOs and URLs only.
+const renewedUrl = 'https://example.invalid/evidence.m4a?X-Amz-Signature=a%2Fb~c&X-Amz-Expires=600';
+const renewedDetail = (extra: Record<string, unknown> = {}) => ({ ...reportDetail, messages: [textMessage, { ...audioMessage, audio: { ...audioMessage.audio, url: renewedUrl } }], ...extra });
+async function selectedReport() {
+  const r = await ready();
+  r.request.mockResolvedValueOnce([summary, { ...summary, id: 'other' }]); r.store.navigate('reports'); await tick();
+  r.request.mockResolvedValueOnce(reportDetail); await r.store.select(summary); r.request.mockClear();
+  return r;
+}
+it('renews one audio URL by refreshing only the selected report and coalesces concurrent players', async () => {
+  const { store, request } = await selectedReport(); const rows = store.getSnapshot().rows;
+  request.mockResolvedValueOnce(renewedDetail());
+  const [first, second] = await Promise.all([store.renewAudio('report', 'message-audio'), store.renewAudio('report', 'message-audio')]);
+  expect(first).toBe(renewedUrl); expect(second).toBe(renewedUrl);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/admin/safety-reports/report', expect.any(AbortSignal));
+  expect(store.getSnapshot()).toMatchObject({ rows, busy: false, blocked: false, error: '', selected: renewedDetail() });
+  expect(store.getSnapshot().rows).toBe(rows);
+});
+it.each([
+  ['a text message', 'message-text', renewedDetail()],
+  ['a removed message', 'message-audio', renewedDetail({ messages: [textMessage] })],
+  ['an unsafe URL', 'message-audio', renewedDetail({ messages: [{ ...audioMessage, audio: { ...audioMessage.audio, url: 'javascript:alert(1)' } }] })],
+])('fails closed for %s and installs the authoritative detail', async (_name, messageId, response) => {
+  const { store, request } = await selectedReport(); request.mockResolvedValueOnce(response);
+  expect(await store.renewAudio('report', messageId)).toBeNull();
+  expect(store.getSnapshot().selected).toEqual(response);
+});
+it('installs a resolved status from renewal so stale actions retire', async () => {
+  const { store, request } = await selectedReport();
+  request.mockResolvedValueOnce(renewedDetail({ report: { ...summary, status: 'CONFIRMED' } }));
+  await store.renewAudio('report', 'message-audio');
+  await store.decide('dismissal', { notes: null });
+  expect(request.mock.calls.filter(c => c[2] === 'POST')).toHaveLength(0);
+});
+it.each([
+  ['a different report', () => ({ ...renewedDetail(), report: { ...summary, id: 'other' } })],
+  ['a malformed detail', () => ({ report: summary })],
+])('ignores %s without touching the selection', async (_name, response) => {
+  const { store, request } = await selectedReport(); const selected = store.getSnapshot().selected;
+  request.mockResolvedValueOnce(response());
+  expect(await store.renewAudio('report', 'message-audio')).toBeNull();
+  expect(store.getSnapshot()).toMatchObject({ selected, error: '', blocked: false });
+});
+it('keeps the selection for a transient renewal failure and fails closed for a removed report', async () => {
+  const { store, request } = await selectedReport(); const selected = store.getSnapshot().selected;
+  request.mockRejectedValueOnce(new ApiError('network'));
+  expect(await store.renewAudio('report', 'message-audio')).toBeNull();
+  expect(store.getSnapshot()).toMatchObject({ selected, error: '', blocked: false });
+  request.mockRejectedValueOnce(new ApiError('backend', 404));
+  expect(await store.renewAudio('report', 'message-audio')).toBeNull();
+  expect(store.getSnapshot()).toMatchObject({ selected: null, blocked: false });
+  expect(store.getSnapshot().error).toContain('ya no está disponible');
+});
+it.each([401, 403])('renewal denial %s clears administrative data', async status => {
+  const { store, request } = await selectedReport(); request.mockRejectedValueOnce(new ApiError('authorization', status));
+  expect(await store.renewAudio('report', 'message-audio')).toBeNull();
+  expect(store.getSnapshot()).toMatchObject({ access: 'denied', rows: [], selected: null });
+  expect(await store.renewAudio('report', 'message-audio')).toBeNull(); expect(request).toHaveBeenCalledOnce();
+});
+it.each(['select', 'navigate', 'decide', 'dispose'] as const)('a %s during renewal aborts it and discards its late detail', async action => {
+  const { store, request } = await selectedReport();
+  let finish!: (value: unknown) => void;
+  request.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const renewal = store.renewAudio('report', 'message-audio'), signal = request.mock.calls[0]![1];
+  const other = { ...reportDetail, report: { ...summary, id: 'other' } };
+  if (action === 'select') { request.mockResolvedValueOnce(other); await store.select({ ...summary, id: 'other' }); }
+  if (action === 'navigate') { request.mockResolvedValueOnce([appeal]); store.navigate('appeals'); await tick(); }
+  if (action === 'decide') { request.mockImplementationOnce(() => new Promise(() => {})); void store.decide('dismissal', { notes: null }); }
+  if (action === 'dispose') store.dispose();
+  const before = store.getSnapshot();
+  finish(renewedDetail({ report: { ...summary, status: 'PENDING' } })); expect(await renewal).toBeNull();
+  expect(signal.aborted).toBe(true);
+  expect(store.getSnapshot()).toBe(before);
+});
+it('refuses renewal while reading, deciding or blocked', async () => {
+  const { store, request } = await selectedReport();
+  request.mockImplementationOnce(() => new Promise(() => {})); void store.decide('dismissal', { notes: null });
+  request.mockClear();
+  expect(await store.renewAudio('report', 'message-audio')).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+  expect(await store.renewAudio('other', 'message-audio')).toBeNull();
+});
+it('renews audio inside an appeal source-report context', async () => {
+  const { store, request } = await selectedAppeal();
+  request.mockResolvedValueOnce(reportDetail); store.sourceReport('report'); await tick(); request.mockClear();
+  request.mockResolvedValueOnce(renewedDetail());
+  expect(await store.renewAudio('report', 'message-audio')).toBe(renewedUrl);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/admin/safety-reports/report', expect.any(AbortSignal));
+  expect(store.getSnapshot()).toMatchObject({ sourceReportId: 'report', rows: [] });
+});

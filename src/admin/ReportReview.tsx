@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AudioEvidence } from './AudioEvidence';
+import { MessageAudio } from '../chat/MessageAudio';
 import { Confirmation } from './Confirmation';
 import { payload } from './model';
 import type { Action, Row } from './model';
@@ -45,17 +45,19 @@ function History({ counters }: { counters: Counters | null }) {
   </section>;
 }
 
-function MessageBody({ message, onRetryAudio }: { message: Message; onRetryAudio: () => void }) {
+// The shared player creates media only after an explicit play and renews at most once per attempt.
+const unsupportedAudio = 'El navegador no puede reproducir este audio: el formato no es compatible o el archivo no está disponible.';
+function MessageBody({ message, renew }: { message: Message; renew: (messageId: string) => Promise<string | null> }) {
   if (message.kind === 'text') return message.content ? <p className="admin-message-text">{message.content}</p> : <p className="admin-hint">Mensaje de texto sin contenido disponible.</p>;
   if (message.kind === 'audio') {
     const audio = message.audio;
     const duration = audio?.durationMillis != null ? `Audio de ${formatDuration(audio.durationMillis)}` : 'Audio (duración no informada)';
-    return <div className="admin-message-audio"><p>{duration}</p>{audio?.url ? <AudioEvidence url={audio.url} onRetry={onRetryAudio} /> : <p role="note">El audio no está disponible: el servidor no envió una dirección válida.</p>}</div>;
+    return <div className="admin-message-audio"><p>{duration}</p>{audio?.url ? <MessageAudio label="Audio de evidencia" source={audio.url} durationMillis={audio.durationMillis ?? 0} refresh={() => renew(message.id)} unsupportedError={unsupportedAudio} /> : <p role="note">El audio no está disponible: el servidor no envió una dirección válida.</p>}</div>;
   }
   return <p className="admin-hint">Tipo de mensaje no admitido{message.type ? ` (${message.type})` : ''}.</p>;
 }
 
-function Conversation({ detail, onRetryAudio }: { detail: ReportDetail; onRetryAudio: () => void }) {
+function Conversation({ detail, renew }: { detail: ReportDetail; renew: (messageId: string) => Promise<string | null> }) {
   const { evidence, messages, summary } = detail;
   const captured = evidence?.messageCount ?? null;
   return <section aria-labelledby="admin-report-conversation"><h3 id="admin-report-conversation">Conversación</h3>
@@ -65,7 +67,7 @@ function Conversation({ detail, onRetryAudio }: { detail: ReportDetail; onRetryA
       {captured !== null && captured !== messages.length && <p role="note">Hay {messages.length} {messages.length === 1 ? 'mensaje disponible' : 'mensajes disponibles'} y la evidencia capturada registró {captured}. Esta diferencia es un dato a considerar; por sí sola no indica una manipulación.</p>}
       {messages.length ? <ol className="admin-conversation" aria-label="Mensajes">{messages.map(message => <li key={message.id} className="admin-message" data-role={message.role}>
         <p className="admin-message-meta"><strong>{roleLabels[message.role]}</strong> · <When value={message.sentAt} missing="Hora no informada" /></p>
-        <MessageBody message={message} onRetryAudio={onRetryAudio} />
+        <MessageBody message={message} renew={renew} />
       </li>)}</ol> : <p>No hay mensajes disponibles en el chat asociado.</p>}
     </> : <p>Este reporte no tiene una conversación asociada.</p>}
   </section>;
@@ -105,6 +107,8 @@ export function ReportReview({ store, row, onBackToList }: { store: AdminStore; 
   const heading = useRef<HTMLHeadingElement>(null), ids = useId();
   useLayoutEffect(() => { if (window.matchMedia?.('(max-width: 700px)').matches) heading.current?.focus(); }, []);
   const pending = summary.statusCode === 'PENDING';
+  // A refreshed detail that is no longer PENDING retires any open confirmation immediately.
+  useLayoutEffect(() => { if (!pending) setConfirmation(null); }, [pending]);
   const request = (action: ReportAction) => {
     try { setConfirmation({ action, body: payload(action,notes,reason,hours,row) }); setError(''); }
     catch (e) { setError(e instanceof Error ? e.message : 'Revisá los campos.'); }
@@ -130,7 +134,7 @@ export function ReportReview({ store, row, onBackToList }: { store: AdminStore; 
       <ParticipantCard title="Usuario reportado" user={summary.reported} missing="No informado." />
     </div></section>
     <History counters={summary.counters} />
-    <Conversation detail={detail} onRetryAudio={() => void store.load()} />
+    <Conversation detail={detail} renew={messageId => store.renewAudio(summary.id, messageId)} />
     <Decision detail={detail} />
     <Technical detail={detail} />
     <section aria-labelledby={`${ids}-actions`}><h3 id={`${ids}-actions`}>Acciones de moderación</h3>{pending ? <>
@@ -143,7 +147,7 @@ export function ReportReview({ store, row, onBackToList }: { store: AdminStore; 
       </fieldset>
     </> : <p>Este reporte ya fue resuelto y no admite nuevas decisiones.</p>}</section>
     {error && <p role="alert">{error}</p>}
-    {confirmation && body && <Confirmation title={actionLabels[confirmation.action]} onCancel={() => setConfirmation(null)} onConfirm={() => { const c = confirmation; setConfirmation(null); void store.decide(c.action,c.body); }}>
+    {pending && confirmation && body && <Confirmation title={actionLabels[confirmation.action]} onCancel={() => setConfirmation(null)} onConfirm={() => { const c = confirmation; setConfirmation(null); void store.decide(c.action,c.body); }}>
       {affected(confirmation.action, detail)}
       <p>{consequences[confirmation.action]}</p>
       <dl>

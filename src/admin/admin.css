@@ -49,6 +49,17 @@
 .admin-action-group label { width: 100%; }
 .admin-action-group .admin-hint { margin: 0 4px 8px; }
 .admin-back-to-list { display: none; }
+/* Shared evidence player (src/chat/MessageAudio) without importing the chat stylesheet. */
+.admin .chat-playback { width: 100%; max-width: 360px; min-width: 0; }
+.admin .chat-playback-row { display: flex; align-items: center; gap: 8px; }
+.admin .chat-playback .chat-icon-button { display: grid; place-items: center; width: 48px; height: 48px; padding: 8px; margin: 0; border-radius: 50%; }
+.admin .chat-playback .chat-icon-button svg { display: block; }
+.admin .chat-playback output { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.admin .chat-playback input[type=range] { display: block; width: 100%; min-height: 24px; height: 24px; padding: 0; margin: 4px 0; border: 0; background: transparent; accent-color: var(--color-primary); }
+.admin .chat-playback-error { overflow-wrap: anywhere; }
+.admin .chat-spinner { display: block; box-sizing: border-box; width: 20px; height: 20px; border: 2px solid var(--color-outline); border-top-color: var(--color-primary); border-radius: 50%; animation: admin-audio-pending 1s linear infinite; }
+@keyframes admin-audio-pending { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .admin .chat-spinner { animation: none; } }
 @media (max-width: 700px) {
   .admin-panels[data-view=detail] > .admin-list { display: none; }
   .admin-panels[data-view=detail] .admin-back-to-list { display: inline-block; }
