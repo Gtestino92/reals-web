@@ -3,7 +3,7 @@
 .visual-profile h3 { font-family: ui-serif, serif; font-size: 1.6rem; font-weight: 400; }
 .visual-profile h4, .visual-profile h5, .visual-profile p { margin: 0; }
 .visual-profile p { white-space: pre-wrap; overflow-wrap: anywhere; }
-.visual-insert { padding: 14px; border: 1px solid var(--color-outline-variant); border-radius: 12px; background: var(--color-surface-variant); display: grid; gap: 10px; }
+.visual-insert { padding: 14px; border: 1px solid var(--color-outline-variant); border-radius: 12px; background: var(--color-surface-variant); display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; overflow-wrap: anywhere; gap: 10px; }
 .visual-insert h5 { font-size: 1rem; }
 .visual-photo { margin: 0; position: relative; aspect-ratio: 4 / 5; background: var(--color-surface-variant); border-radius: 12px; overflow: hidden; }
 .visual-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -12,7 +12,7 @@
 .visual-photo-loading { color: var(--color-on-surface-variant); }
 .visual-photo-error p { margin: 0; }
 .scheduling-thumbnails { display: flex; min-width:0; max-width:100%; gap: .625rem; overflow-x: auto; padding: .25rem; }
-.scheduling-thumbnails button { flex: 0 0 6rem; cursor: pointer; padding: .25rem; border: 1px solid var(--color-outline); border-radius: var(--radius-row); background: var(--color-surface); color: var(--color-on-surface); }
+.scheduling-thumbnails button { flex: 0 0 6rem; min-width: 0; cursor: pointer; padding: .25rem; border: 1px solid var(--color-outline); border-radius: var(--radius-row); background: var(--color-surface); color: var(--color-on-surface); }
 @media (hover: hover) {
   .scheduling-thumbnails button:hover { background: var(--color-secondary-container); }
 }
@@ -66,6 +66,7 @@
 .partner-profile-actions { display: flex; align-items: center; gap: .5rem; }
 .partner-profile-actions .login-button { margin: 0; }
 .partner-profile-loading { margin-top: 20px; }
+.owner-preview { width: 100%; min-width: 0; overflow-wrap: anywhere; }
 .owner-preview .home-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .owner-preview .home-heading h2 { margin: 0; overflow-wrap: anywhere; }
 .owner-preview .home-heading button { margin: 0; }

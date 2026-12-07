@@ -2,6 +2,8 @@
 html:has(.home) { scrollbar-gutter: stable; }
 .login-page:has(.home) > .login-panel { width: min(100%, 960px); max-width: 960px; margin: 0 auto; }
 .home { text-align: left; display: grid; gap: 24px; min-width: 0; }
+/* The owner gallery must not enlarge the management grid through intrinsic sizing. */
+.home-management-page:has(.owner-preview) { grid-template-columns: minmax(0, 1fr); }
 .second-chat-card-actions { display:grid; gap:12px; margin-top:16px; }
 .second-chat-card-actions > button { width:100%; }
 .home[hidden] { display: none; }
