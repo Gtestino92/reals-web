@@ -157,6 +157,19 @@ Web task base `27635b1`. Android `development` `97827fb` references include [Pro
 
 Validation: `npm run test:focused -- src/onboarding/Onboarding.test.tsx src/onboarding/contracts.test.ts src/onboarding/ProfileForm.test.tsx --maxWorkers=2` passed 219 tests. The subsequent `npm run test:focused -- src/onboarding/Onboarding.test.tsx -t 'retains failed activation recovery' --maxWorkers=1` passed the added failure/identity regression. `npm run typecheck`, `npm run check:architecture` (88 modules, zero runtime cycles), and `npm run build` for both `dev` and `prod` with synthetic CI settings passed. The existing Vite chunk-size advisory remains. Headless Chrome checked 390×844 and 1440×900 in light and dark with simulated verified/unverified Firebase identities and a simulated 409. Section order, primary button width, inline error placement, and absence of horizontal overflow passed. Android pixel parity, a physical device, assistive technology and live DEV activation/photo analysis were outside the run.
 
+### W7 — Activation from the DRAFT details editor (BUG-08)
+
+Web base `1b3af9c`, Android `83e4ef7`. Android [ProfileStatusScreen](../../reals-app/app/src/main/java/com/reals/app/ui/profile/ProfileStatusScreen.kt) is one scrolling screen, so activation is always reachable beside details and preferences; Android does not block activation on unsaved section edits.
+
+| Behavior | Status | Evidence and differences |
+| --- | --- | --- |
+| Activation in "Datos y preferencias" | **MISSING → COMPLETE** (simulated browser). | [Onboarding](../src/onboarding/Onboarding.tsx) renders the one existing activation section after preferences in a DRAFT editor, otherwise on the setup screen. Only the visible surface owns it, so IDs, alerts and «Consultar estado» are not duplicated. INACTIVE keeps reactivation on the setup screen only. |
+| Unsaved changes | **Web policy (developer-requested)**. | Unsaved details or preferences disable activation on both surfaces with «Guardá los cambios…»; the handler re-checks a synchronously updated dirty record. Forms are never auto-saved, and healthy refresh merges only unchanged fields. |
+| Unverified email | **COMPLETE**. | The editor explains the requirement and «Ir a la verificación de email» returns to the existing verification section and focuses it, without requests. |
+| After activation | **PARTIAL → COMPLETE**. | ACTIVE installation swaps to Home. A top-level Home now treats a `setup-details` entry as the overview and replaces it with `home`, so Back/Forward cannot show a blank surface or reopen the DRAFT editor. |
+
+Invariants: activation still requires the owned foreground lane (one POST for double clicks or a pending save), fresh Firebase verification, server eligibility and same-profile ACTIVE reconciliation; uncertain results keep `activationNeedsCheck` until a foreground read. Tests: `src/onboarding/Onboarding.test.tsx` (editor activation, Forward after setup activation, dirty details/preferences on both surfaces, pending save, unverified route, rejection/uncertain recovery through resume, lost success, healthy resume draft, sign-out race, INACTIVE). Physical-device validation remains pending.
+
 ## Email verification recovery
 
 Reviewed Android [SessionCoordinator](../../reals-app/app/src/main/java/com/reals/app/ui/root/SessionCoordinator.kt), [FirebaseAuthRepository](../../reals-app/app/src/main/java/com/reals/app/data/repository/FirebaseAuthRepository.kt), and [ProfileOperationHandler](../../reals-app/app/src/main/java/com/reals/app/ui/root/ProfileOperationHandler.kt) at `97827fb`. Android attempts delivery on signup and then provisions the session. Resend and check remain explicit, session-owned actions.

@@ -97,9 +97,15 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   const owner = useRef<{ abort: AbortController; locked: boolean; background: boolean; navigationLocked: boolean; reading: boolean; writeUncertain: boolean; operation: AbortController | null; creationNeedsCheck: boolean; activationNeedsCheck: boolean } | null>(null);
   const accountLocked = useRef(false);
   const [dirtyForms, setDirtyForms] = useState({ create: false, details: false, filters: false });
+  // The activation handler reads this synchronously so a stale render cannot activate over unsaved edits.
+  const dirtyFormsNow = useRef(dirtyForms);
   const formDirty = Object.values(dirtyForms).some(Boolean);
+  const setupFormsDirty = dirtyForms.details || dirtyForms.filters;
   const reportFormDirty = useMemo(() => {
-    const report = (mode: 'create' | 'details' | 'filters') => (dirty: boolean) => setDirtyForms(current => current[mode] === dirty ? current : { ...current, [mode]: dirty });
+    const report = (mode: 'create' | 'details' | 'filters') => (dirty: boolean) => {
+      dirtyFormsNow.current = { ...dirtyFormsNow.current, [mode]: dirty };
+      setDirtyForms(current => current[mode] === dirty ? current : { ...current, [mode]: dirty });
+    };
     return { create: report('create'), details: report('details'), filters: report('filters') };
   }, []);
   useLayoutEffect(() => { onAdminNavigationBlockedChange?.(formDirty); return () => onAdminNavigationBlockedChange?.(false); }, [formDirty, onAdminNavigationBlockedChange]);
@@ -113,13 +119,23 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   const setupEditing = setupNavigationEnabled && !!model?.profile && navigation.destination === 'setup-details';
   const setupEditEntry = useRef<HTMLButtonElement>(null), setupEditHeading = useRef<HTMLHeadingElement>(null);
   const setupEditScroll = useRef(0), wasSetupEditing = useRef(false);
+  // Set only by the editor's verification link; consumed by the next return to the setup surface.
+  const verificationSection = useRef<HTMLElement>(null), focusVerification = useRef(false);
   useLayoutEffect(() => {
     if (setupEditing) {
+      focusVerification.current = false;
       window.scrollTo(0, 0);
       setupEditHeading.current?.focus({ preventScroll: true });
     } else if (wasSetupEditing.current && navigation.destination === 'home') {
-      setupEditEntry.current?.focus({ preventScroll: true });
-      window.scrollTo(0, setupEditScroll.current);
+      const verification = focusVerification.current ? verificationSection.current : null;
+      focusVerification.current = false;
+      if (verification) {
+        verification.focus({ preventScroll: true });
+        verification.scrollIntoView?.({ block: 'start' });
+      } else {
+        setupEditEntry.current?.focus({ preventScroll: true });
+        window.scrollTo(0, setupEditScroll.current);
+      }
     }
     wasSetupEditing.current = setupEditing;
   }, [setupEditing, navigation.destination]);
@@ -429,9 +445,10 @@ export function Onboarding({ Home, active = true, controller, management, naviga
     setPhotoError(''); cropOwned.current = true; setCrop({ file,position,photo });
   };
   const disabled = busy || blocked || accountBusy;
-  const activationDisabled = disabled || !!crop || !verified || nestedHomeBlocked || nestedManagement;
+  const activationDisabled = disabled || !!crop || !verified || nestedHomeBlocked || nestedManagement || setupFormsDirty;
   const activate = () => {
-    if (activationDisabled || cropOwned.current || nestedHomeLock.current || owner.current?.activationNeedsCheck) return;
+    if (activationDisabled || cropOwned.current || nestedHomeLock.current || owner.current?.activationNeedsCheck ||
+        dirtyFormsNow.current.details || dirtyFormsNow.current.filters) return;
     void run(async signal => {
       const emailVerified = await controller.verifyEmail(false, signal);
       signal.throwIfAborted();
@@ -449,7 +466,9 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   useLayoutEffect(() => { onAccountAvailableChange?.(accountAvailable); return () => onAccountAvailableChange?.(false); }, [accountAvailable, onAccountAvailableChange]);
   const creating = !!model && !model.profile;
   const initialDeliveryError = !verified ? controller.snapshot.verificationDeliveryError?.message : undefined;
-  const activationInline = !!error?.activation && !setupEditing && !management && !!model?.profile && model.profile.status !== 'ACTIVE';
+  // A DRAFT editor hosts the single activation section; otherwise the setup surface keeps it.
+  const activationInEditor = setupEditing && model?.profile?.status === 'DRAFT';
+  const activationInline = !!error?.activation && (!setupEditing || activationInEditor) && !management && !!model?.profile && model.profile.status !== 'ACTIVE';
   const errorAlert = error && <p id={activationInline ? activationErrorId : undefined} role="alert">{error.message}</p>;
   const checkStatus = (error || blocked) && !busy && <button type="button" aria-describedby={activationInline ? activationErrorId : undefined} disabled={!!crop || ((creating || activationInline) && accountBusy) || (activationInline && (nestedHomeBlocked || nestedManagement))} onClick={() => void run()}>Consultar estado</button>;
   const questionsSection = ['DRAFT', 'ACTIVE'].includes(model?.profile?.status ?? '') && <section className="home-card profile-question-entry"><h3>Preguntas del perfil</h3><p>Son opcionales y públicas. Podés responder varias y elegir hasta tres para mostrar en tu perfil.</p><button ref={questionsEntry} type="button" className="login-button login-primary" disabled={disabled || !!crop || nestedHomeBlocked || nestedManagement} onClick={openQuestions}>Responder o editar</button></section>;
@@ -461,6 +480,18 @@ export function Onboarding({ Home, active = true, controller, management, naviga
         busy={disabled || !!crop || (management === 'details' && mode === 'details' && loadingCountries) || (!management && !setupEditing)} submit={writeProfile}/>
     </FormSection>
   );
+  const openVerification = () => { focusVerification.current = true; navigation.backTo('home'); };
+  const activationSection = <section className="setup-activation" aria-label="Activación del perfil">
+    <h3>Tu perfil está casi listo</h3>
+    <p>Activar tu perfil es el último paso para empezar a usar Reals.</p>
+    {!verified && <p id="activation-email-guidance">Verificá tu email y presioná «Ya verifiqué» antes de activar el perfil.</p>}
+    {!verified && activationInEditor && <button type="button" className="login-button login-outlined" disabled={busy || accountBusy} onClick={openVerification}>Ir a la verificación de email</button>}
+    {setupFormsDirty && <p id="activation-unsaved-guidance">Guardá los cambios de tus datos y preferencias antes de activar el perfil.</p>}
+    {activationInline && errorAlert}
+    {activationInline && checkStatus}
+    <button type="button" className="profile-submit" aria-busy={activating} aria-describedby={[!verified && 'activation-email-guidance', setupFormsDirty && 'activation-unsaved-guidance', activationInline && activationErrorId].filter(Boolean).join(' ') || undefined} disabled={activationDisabled} onClick={activate}>Activar perfil</button>
+    <p className="setup-activation-progress" role="status">{activating ? 'Activando perfil…' : ''}</p>
+  </section>;
   const [detailsVisited, setDetailsVisited] = useState(management === 'details');
   if (management === 'details' && !detailsVisited) setDetailsVisited(true);
   const managementSkeleton = !!management && (blockingRead || (!model && !error));
@@ -492,6 +523,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
         <p>Podés editar tus datos y preferencias antes de activar el perfil.</p>
         {editForm('details', model.profile)}
         {editForm('filters', model.profile)}
+        {activationInEditor && activationSection}
       </div>}
       <div hidden={setupEditing} inert={setupEditing} className={management ? undefined : 'profile-setup'}>
       {!management && <>
@@ -504,7 +536,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       {model.interactions === true && <aside><h3>Inicio: interacciones vigentes</h3><p>Tenés interacciones en curso. Podés consultarlas y continuarlas desde Actividad.</p></aside>}
       {model.interactions === true && <Home delegateProfileQuestions active={active && !setupEditing} controller={controller} navigation={setupNavigationEnabled ? navigation : undefined} onNavigationBlockedChange={reportNestedHomeLock} onManagementActiveChange={setNestedManagement} />}
       {model.interactions === null && <aside><h3>Inicio no disponible</h3><p>No pudimos consultar tus interacciones. Su estado es desconocido. Podés seguir completando el perfil o reintentar la consulta de Inicio.</p><button disabled={disabled || !!crop} onClick={() => void run()}>Reintentar Inicio</button></aside>}
-      {!verified && <section id="email-verification" aria-label="Verificá tu email" tabIndex={-1}>
+      {!verified && <section ref={verificationSection} id="email-verification" aria-label="Verificá tu email" tabIndex={-1}>
         <h3>Verificá tu email</h3>
         <p>Abrí el link del correo de verificación y volvé para continuar.</p>
         <button type="button" disabled={disabled || sendAt > now} onClick={() => verifyEmail(true)}>Reenviar correo{sendAt > now ? ` (${Math.ceil((sendAt-now)/1000)} s)` : ''}</button>
@@ -530,15 +562,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       </PhotoSection>}
 
       {!management && questionsSection}
-      {!management && <section className="setup-activation" aria-label="Activación del perfil">
-        <h3>Tu perfil está casi listo</h3>
-        <p>Activar tu perfil es el último paso para empezar a usar Reals.</p>
-        {!verified && <p id="activation-email-guidance">Verificá tu email y presioná «Ya verifiqué» antes de activar el perfil.</p>}
-        {activationInline && errorAlert}
-        {activationInline && checkStatus}
-        <button type="button" className="profile-submit" aria-busy={activating} aria-describedby={[!verified && 'activation-email-guidance', activationInline && activationErrorId].filter(Boolean).join(' ') || undefined} disabled={activationDisabled} onClick={activate}>Activar perfil</button>
-        <p className="setup-activation-progress" role="status">{activating ? 'Activando perfil…' : ''}</p>
-      </section>}
+      {!management && !activationInEditor && activationSection}
       {['DRAFT', 'ACTIVE'].includes(model.profile.status) && <section hidden={management === 'filters'} className="home-card profile-question-entry"><button ref={previewEntry} type="button" className="login-button login-outlined" disabled={disabled || !!crop || nestedHomeBlocked || nestedManagement} onClick={() => { previewScroll.current = window.scrollY; navigation.open('my-profile-preview'); }}>Vista previa de mi perfil</button><p>{management ? 'Así se ven tus datos públicos confirmados. Los cambios sin guardar no se muestran.' : 'La vista previa es privada. Solo muestra los datos guardados y no activa ni publica tu perfil.'}</p></section>}
       </div>
     </> : null}
