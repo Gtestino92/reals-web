@@ -212,3 +212,14 @@ it('never focuses its draft, nor holds an unrelated textarea or the recording pr
   cleanup();render(<Owned preview/>);screen.getByRole('textbox',{name:'Mensaje'}).focus();
   expect(fireEvent.mouseDown(control('Reproducir audio'),{button:0})).toBe(true);
 });
+it('starting another player cancels a pending renewal, even before any media event fires',async()=>{
+  let resolve:((url:string)=>void)|undefined;const refresh=vi.fn(()=>new Promise<string>(r=>{resolve=r;}));
+  render(<StrictMode><MessageAudio label="Primero" source="https://media.test/original" durationMillis={7000} refresh={refresh}/><MessageAudio label="Segundo" source="https://media.test/second" durationMillis={7000} refresh={async()=>null}/></StrictMode>);
+  const [first,second]=[screen.getByRole('group',{name:'Primero'}),screen.getByRole('group',{name:'Segundo'})];
+  fireEvent.click(first.querySelector('button')!);await act(async()=>{});const a=first.querySelector('audio')!;Object.defineProperty(a,'error',{value:{code:4}});fireEvent.error(a);
+  await waitFor(()=>expect(refresh).toHaveBeenCalledOnce());
+  fireEvent.click(second.querySelector('button')!);await act(async()=>{});
+  await act(async()=>resolve?.('https://media.test/obsolete'));
+  expect(first.querySelector('audio')).toBeNull();expect(second.querySelector('audio')?.getAttribute('src')).toBe('https://media.test/second');expect(play).toHaveBeenCalledTimes(2);
+  expect(first).toHaveAttribute('data-phase','paused');
+});

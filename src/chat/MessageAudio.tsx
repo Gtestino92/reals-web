@@ -5,6 +5,9 @@ import { preserveTextDraftFocus } from './ChatControls';
 
 type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'failed';
 const STOP = 'reals-audio-stop';
+// An explicit play claims playback: every other player stops and cancels its pending intent, so a
+// renewal still in flight for an abandoned player cannot restart it after another one starts.
+const CLAIM = 'reals-audio-claim';
 /**
  * Stops every player inside `container` and cancels any pending play intent, including one waiting
  * for a load or a signed-URL renewal, so a late callback cannot restart playback.
@@ -19,10 +22,11 @@ export function stopAudioWithin(container: Node | null | undefined) {
  * Accessible player for sent messages and the local draft preview. The preview passes no renewal and its own failure copy.
  * `draft` names the owning chat's text draft: a pointer on the play/pause control keeps that draft's existing focus
  * (and an open virtual keyboard) without ever focusing it. The recording preview passes none and keeps native focus.
+ * `unsupportedError` replaces the copy when a freshly renewed source still reports an unsupported medium.
  */
-export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje de audio', loadError, draft }: {
+export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje de audio', loadError, unsupportedError, draft }: {
   source: string; durationMillis: number; refresh?: (() => Promise<string | null>) | undefined; label?: string; loadError?: string;
-  draft?: RefObject<HTMLTextAreaElement | null> | undefined;
+  unsupportedError?: string | undefined; draft?: RefObject<HTMLTextAreaElement | null> | undefined;
 }) {
   const slot=useRef<HTMLDivElement>(null), latest=useRef({source,refresh}); latest.current={source,refresh};
   const [state,setState]=useState({phase:'idle' as Phase,position:0,duration:durationMillis/1000,error:''});
@@ -55,8 +59,9 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
     const hide=()=>{if(document.visibilityState!=='visible')pause(true);};
     const other=(event: Event)=>{if(event.target instanceof HTMLMediaElement && event.target!==r.audio)pause(true);};
     const stop=(event: Event)=>{const node=slot.current;if(node && event.target instanceof Node && event.target.contains(node))pause(true);};
-    document.addEventListener('visibilitychange',hide);document.addEventListener('play',other,true);document.addEventListener(STOP,stop,true);
-    return ()=>{r.alive=false;r.intent=false;r.serial++;release();document.removeEventListener('visibilitychange',hide);document.removeEventListener('play',other,true);document.removeEventListener(STOP,stop,true);};
+    const claim=(event: Event)=>{if(event.target!==slot.current)pause(true);};
+    document.addEventListener('visibilitychange',hide);document.addEventListener('play',other,true);document.addEventListener(STOP,stop,true);document.addEventListener(CLAIM,claim,true);
+    return ()=>{r.alive=false;r.intent=false;r.serial++;release();document.removeEventListener('visibilitychange',hide);document.removeEventListener('play',other,true);document.removeEventListener(STOP,stop,true);document.removeEventListener(CLAIM,claim,true);};
   },[]);
   const begin=(url: string,position: number,retried: boolean,serial: number) => {
     const r=owner.current;
@@ -75,7 +80,7 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
           if(renewed){begin(renewed,r.position,true,serial);return;}
         } catch { /* Show actionable failure; never expose a signed URL or raw error. */ }
       }
-      if(owns()) { r.intent=false;update({phase:'failed',error:permission?'El navegador bloqueó la reproducción. Volvé a presionar reproducir.':loadError ?? (code===3?'No pudimos decodificar este audio. El archivo puede estar dañado.':'No pudimos cargar este audio. Revisá tu conexión y volvé a intentar.')}); }
+      if(owns()) { r.intent=false;update({phase:'failed',error:permission?'El navegador bloqueó la reproducción. Volvé a presionar reproducir.':code===4 && retried && unsupportedError ? unsupportedError : loadError ?? (code===3?'No pudimos decodificar este audio. El archivo puede estar dañado.':'No pudimos cargar este audio. Revisá tu conexión y volvé a intentar.')}); }
     };
     const metadata=()=>{if(owns() && Number.isFinite(audio.duration) && audio.duration>0){update({duration:audio.duration,...(r.phase==='ended'?{position:audio.duration}:{})});if(r.intent && !positioned){positioned=true;audio.currentTime=position<audio.duration?position:0;update({position:audio.currentTime});}}};
     const playing=()=>{if(owns() && r.intent && !handled)update({phase:'playing',error:''});else audio.pause();};
@@ -95,6 +100,7 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
     const r=owner.current;
     if (r.audio?.ended && r.intent) complete(r.audio);
     if(r.phase==='loading' || r.phase==='playing'){pause();return;}
+    slot.current?.dispatchEvent(new Event(CLAIM));
     document.querySelectorAll('audio').forEach(audio=>{if(audio!==r.audio)audio.pause();});
     const position=r.phase==='ended' || r.audio?.ended ? 0 : r.position;
     r.intent=true;const serial=++r.serial;

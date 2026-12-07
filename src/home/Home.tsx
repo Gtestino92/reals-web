@@ -159,7 +159,13 @@ export function Home({ active = true, controller, onCompleteProfile, onChatActiv
   const localNavigation = useHomeNavigation(() => !visualReturnLocked.current && !visualLocked.current && !locked.current && !accountLocked.current && !overviewLocked.current && !chat, !providedNavigation);
   const navigation = providedNavigation ?? localNavigation;
   // Draft setup owns its shared history and renders questions outside this nested Home.
-  const surface = navigation.destination === 'second-chat' || navigation.destination === 'home' || navigation.destination === 'activity' || (delegateProfileQuestions && (isProfileQuestions(navigation.destination) || ['my-profile-preview', 'setup-details'].includes(navigation.destination))) ? null : navigation.destination;
+  // The DRAFT setup editor has no Home surface: after activation its entry shows the overview.
+  const surface = navigation.destination === 'second-chat' || navigation.destination === 'home' || navigation.destination === 'activity' || navigation.destination === 'setup-details' || (delegateProfileQuestions && (isProfileQuestions(navigation.destination) || navigation.destination === 'my-profile-preview')) ? null : navigation.destination;
+  const retiredSetupEntry = !delegateProfileQuestions && navigation.destination === 'setup-details';
+  useLayoutEffect(() => {
+    // Replace the obsolete entry in place so Back/Forward cannot reopen a DRAFT editor.
+    if (retiredSetupEntry) navigation.backTo('home', true);
+  }, [retiredSetupEntry, navigation]);
   const destination = navigation.destination;
   const questionnaireVisible = destination === 'affinities' || destination.startsWith('affinity-');
   const affinitySurface = questionnaireVisible ? 'questionnaire' : destination === 'home' && summaryVisible ? 'home' : null;

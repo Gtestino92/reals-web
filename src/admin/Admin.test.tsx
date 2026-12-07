@@ -6,7 +6,7 @@ import { App, OperationalApp } from '../App';
 import { ApiClient } from '../auth/api';
 import type { AuthService, Identity } from '../auth/firebase';
 import { TabOwnershipManager } from '../tabs/TabOwnershipManager';
-import { diag, photo, summary, appeal } from './fixtures';
+import { diag, photo, summary, appeal, reportDetail, textMessage, audioMessage } from './fixtures';
 let observer: (user: Identity | null) => void;
 const user: Identity = { uid: 'admin', emailVerified: true, getIdToken: async () => 'synthetic', reload: async () => {} };
 let allowed: boolean, photos: unknown[], writes: {path:string;body:unknown}[], fetcher: ReturnType<typeof vi.fn<typeof fetch>>;
@@ -37,7 +37,7 @@ beforeEach(() => {
     if(path==='/api/admin/profile-photos/review')return json(photos);
     if(path==='/api/admin/penalty-appeals/pending')return json([appeal]);
     if(path==='/api/admin/safety-reports/pending'||path.startsWith('/api/admin/safety-reports?'))return json([summary]);
-    if(path==='/api/admin/safety-reports/report')return json({report:summary,details:'<img src=x onerror=alert(1)> https://untrusted.invalid',verdictNotes:null,evidence:{id:'e',messageCount:1},messages:[{id:'msg',content:'<script>bad</script>',audio:{url:'https://example.invalid/audio',durationMillis:1000}}],penalty:null});
+    if(path==='/api/admin/safety-reports/report')return json({...reportDetail,details:'<img src=x onerror=alert(1)> https://untrusted.invalid',messages:[{...textMessage,content:'<script>bad</script>'},audioMessage]});
     return json({code:'NOT_FOUND'},404);
   });
 });
@@ -45,7 +45,7 @@ afterEach(()=>{owners.splice(0).forEach(o=>o.stop());window.history.replaceState
 it('normal user has neutral denial and never loads lists',async()=>{allowed=false;await mount();await screen.findByText(/Acceso administrativo denegado/);expect(fetcher.mock.calls.filter(([p])=>String(p).includes('/admin/')).map(([p])=>p)).toEqual([]);expect(screen.queryByText('Lucía')).toBeNull();});
 it('unauthenticated direct route cannot query admin',async()=>{await mount(undefined,false);await screen.findByRole('button',{name:'Ingresar'});expect(fetcher.mock.calls.some(([p])=>String(p).includes('/admin/'))).toBe(false);});
 it('paginates 20 photos and handles empty queue after exact-version approval',async()=>{photos=Array.from({length:21},(_,i)=>({...photo,photoId:'p'+i,displayName:'Foto '+i}));await mount();await screen.findByRole('button',{name:/Foto 0/});expect(screen.queryByRole('button',{name:/Foto 20/})).toBeNull();fireEvent.click(screen.getByRole('button',{name:'Siguiente'}));fireEvent.click(screen.getByRole('button',{name:/Foto 20/}));fireEvent.click(screen.getByRole('button',{name:'Aprobar fotografía'}));expect(writes).toHaveLength(0);fireEvent.click(screen.getByRole('button',{name:'Confirmar decisión'}));await screen.findByText('No hay elementos.');expect(writes[0]?.body).toEqual({decision:'APPROVED',expectedPhotoVersion:42,notes:null});});
-it('renders evidence as text, never hyperlinks, and audio is opt-in',async()=>{await mount();await screen.findByText('Lucía');fireEvent.click(screen.getByRole('button',{name:'Reportes'}));fireEvent.click(await screen.findByRole('button',{name:/Prioritario/}));await screen.findByText('<script>bad</script>');expect(document.querySelector('a[href="https://untrusted.invalid"]')).toBeNull();expect(document.querySelector('audio')).toBeNull();expect(screen.getByRole('button',{name:'Habilitar audio'})).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'Desestimar por abusivo o injustificado'}));expect(screen.getByRole('dialog')).toHaveTextContent('confiabilidad del denunciante');fireEvent.click(screen.getByRole('button',{name:'Cancelar'}));});
+it('renders evidence as text, never hyperlinks, and audio is opt-in',async()=>{await mount();await screen.findByText('Lucía');fireEvent.click(screen.getByRole('button',{name:'Reportes'}));fireEvent.click(await screen.findByRole('button',{name:/Prioritario/}));await screen.findByText('<script>bad</script>');expect(document.querySelector('a[href="https://untrusted.invalid"]')).toBeNull();expect(document.querySelector('audio')).toBeNull();expect(screen.getByRole('group',{name:'Audio de evidencia'})).toBeVisible();expect(screen.getByRole('button',{name:'Reproducir audio'})).toBeVisible();fireEvent.click(screen.getByRole('button',{name:'Desestimar por abusivo o injustificado'}));expect(screen.getByRole('dialog')).toHaveTextContent('confiabilidad del denunciante');fireEvent.click(screen.getByRole('button',{name:'Cancelar'}));});
 it('appeal requires notes and opens contextual source detail with safe return and no full reports query',async()=>{
   await mount(); await screen.findByText('Lucía');
   fireEvent.click(screen.getByRole('button',{name:'Apelaciones'}));
