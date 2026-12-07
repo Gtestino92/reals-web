@@ -799,3 +799,23 @@ it('never refocuses the paused composer when an exit request arrives while compo
   expect(touchTap(screen.getByText(messages[0]!.content!))).toBe(true);
   expect(input).not.toHaveFocus();expect(input).toHaveValue('Borrador');
 });
+it('landscape touch on the menu yields composer focus without returning it, keeping safety and disabled actions',async()=>{
+  Object.defineProperty(window.screen,'orientation',{configurable:true,value:{type:'landscape-primary'}});
+  try{
+    mount();await ready();const input=screen.getByRole('textbox',{name:'Mensaje'}),trigger=screen.getByRole('button',{name:'Opciones del chat'});
+    fireEvent.change(input,{target:{value:'Borrador'}});input.focus();
+    // The trigger keeps its native focus transfer (applied by hand: jsdom does not move focus on mousedown).
+    expect(touchTap(trigger)).toBe(true);act(()=>trigger.focus());fireEvent.click(trigger);
+    expect(screen.getByRole('menuitem',{name:'Rechazar chat'})).toHaveFocus();expect(input).not.toHaveFocus();
+    expect(touchTap(screen.getByRole('menuitem',{name:'Reportar por seguridad'}))).toBe(false);fireEvent.click(screen.getByRole('menuitem',{name:'Reportar por seguridad'}));
+    const dialog=screen.getByRole('dialog');fireEvent.click(within(dialog).getByRole('button',{name:'Volver'}));
+    expect(screen.queryByRole('dialog')).toBeNull();expect(input).not.toHaveFocus();
+    expect(screen.getByRole('textbox',{name:'Mensaje'})).toBe(input);expect(input).toHaveValue('Borrador');
+    chat.inactivityExpiresAt=new Date(Date.now()-2000).toISOString();fireEvent(window,new Event('online'));
+    await waitFor(()=>expect(screen.getByRole('button',{name:'Opciones del chat'})).toBeInTheDocument());
+    touchTap(trigger);fireEvent.click(trigger);
+    const reject=await screen.findByRole('menuitem',{name:'Rechazar chat'});
+    await waitFor(()=>expect(reject).toBeDisabled());fireEvent.click(reject);
+    expect(screen.queryByRole('dialog')).toBeNull();expect(vi.mocked(controller.request).mock.calls.some(c=>c[2]==='POST'&&c[0].includes('decision'))).toBe(false);
+  }finally{Reflect.deleteProperty(window.screen,'orientation');}
+});
