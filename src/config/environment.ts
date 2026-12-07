@@ -67,6 +67,13 @@ export function appCheckSettings(env: EnvironmentVariables) {
   return { provider, siteKey };
 }
 
+export function pagesBuildRevision(pages: EnvironmentVariables): string {
+  const sha = pages.CF_PAGES_COMMIT_SHA;
+  return pages.CF_PAGES === '1' && typeof sha === 'string' && /^[a-f0-9]{40}$/i.test(sha)
+    ? sha.slice(0, 7).toLowerCase()
+    : '';
+}
+
 export function validateBuildEnvironment(env: EnvironmentVariables, pages: EnvironmentVariables = {}): void {
   const { name } = resolveEnvironment(env, true);
   if ([pages.CF_PAGES, pages.CF_PAGES_BRANCH, pages.CF_PAGES_COMMIT_SHA, pages.CF_PAGES_URL].some(value => value !== undefined)) {

@@ -17,6 +17,9 @@ const activityLabels: Record<ActivityType, readonly [title: string, description:
 };
 export function AccountSection({ controller, disabled, legalOnly = false, deletionDisabled = false, hideDeletion = false, setup = false, onBack, notificationsOpen = false, onNotificationsOpen, onContactsOpen, onNavigationBlockedChange }: { controller: SessionController; disabled: boolean; legalOnly?: boolean; deletionDisabled?: boolean; hideDeletion?: boolean; setup?: boolean; onBack?: () => void; notificationsOpen?: boolean; onNotificationsOpen?: () => void; onContactsOpen?: () => void; onNavigationBlockedChange?: (blocked: boolean) => void }) {
   const web = useActivityNotificationContext();
+  const revision = import.meta.env.VITE_REALS_BUILD_SHA;
+  const buildVersion = typeof revision === 'string' && /^[a-f0-9]{7}$/.test(revision)
+    ? revision : 'sin identificador';
   const [deleteOpen, setDeleteOpen] = useState(false);
   const dismissDelete = useCallback(() => setDeleteOpen(false), []);
   const [signOutOpen, setSignOutOpen] = useState(false);
@@ -95,6 +98,7 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
 
       {view === 'password' && <PasswordForm operationError={error} busy={blocked} onCancel={() => setView(null)} onSubmit={(current, next) => void run(async signal => { await controller.changePassword(current, next); signal.throwIfAborted(); setView(null); setMessage('Contraseña actualizada.'); })}/>}
       {error && view !== 'password' && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+      {!legalOnly && <p><small>Versión web: <code>{buildVersion}</code></small></p>}
     </div>}
   </section>;
 }

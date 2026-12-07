@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveEnvironment, validateBuildEnvironment } from './environment';
+import { pagesBuildRevision, resolveEnvironment, validateBuildEnvironment } from './environment';
 
 const local = { DEV: true, PROD: false, MODE: 'development' };
 const deployment = {
@@ -80,6 +80,23 @@ describe('public builds', () => {
     ['VITE_FIREBASE_APP_CHECK_DEBUG', 'true'], ['VITE_LOCAL_FIREBASE_EMAIL_AUTO_VERIFICATION', 'true'],
   ])('fails closed for invalid %s', (key, value) => {
     expect(() => validateBuildEnvironment({ ...deployment, [key]: value })).toThrow(key);
+  });
+});
+
+describe('Cloudflare Pages revision', () => {
+  it('exposes only the short normalized commit SHA', () => {
+    const sha = 'E4B3334D5636B4D7414CB85F7B13DBD1001F000C';
+    expect(pagesBuildRevision({ CF_PAGES: '1', CF_PAGES_COMMIT_SHA: sha })).toBe('e4b3334');
+  });
+
+  it.each([undefined, '', 'abc1234', 'invalid', 123])('does not expose invalid metadata %j', sha => {
+    expect(pagesBuildRevision({ CF_PAGES: '1', CF_PAGES_COMMIT_SHA: sha })).toBe('');
+  });
+
+  it('does not identify a non-Pages build as a Pages deployment', () => {
+    expect(pagesBuildRevision({
+      CF_PAGES_COMMIT_SHA: 'e4b3334d5636b4d7414cb85f7b13dbd1001f000c',
+    })).toBe('');
   });
 });
 

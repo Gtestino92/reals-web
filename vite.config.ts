@@ -2,7 +2,7 @@ import { devLegalFixtures } from './tools/dev-legal-fixtures.ts';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import { validateBuildEnvironment } from './src/config/environment.ts';
+import { pagesBuildRevision, validateBuildEnvironment } from './src/config/environment.ts';
 import { androidTunnelPlugin } from './tools/android-tunnel-monitor.ts';
 
 export default defineConfig({
@@ -10,6 +10,13 @@ export default defineConfig({
     {
       name: 'reals-environment',
       apply: 'build',
+      config() {
+        return {
+          define: {
+            'import.meta.env.VITE_REALS_BUILD_SHA': JSON.stringify(pagesBuildRevision(process.env)),
+          },
+        };
+      },
       configResolved({ env }) {
         // Cloudflare metadata comes from the host process, outside Vite's mode-specific env files.
         validateBuildEnvironment(env, process.env);
