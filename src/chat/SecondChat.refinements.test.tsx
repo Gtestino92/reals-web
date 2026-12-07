@@ -15,6 +15,45 @@ function mount(h: Harness, partnerName: string | null = 'María') {
 }
 const ready = async () => screen.findByRole('textbox', { name: 'Mensaje' });
 
+it('suppresses positive quota during an audio reservation and restores reconciled quota', async () => {
+  vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
+  Object.defineProperty(navigator, 'mediaDevices', {
+    configurable: true, value: { getUserMedia: vi.fn() }
+  });
+  const h = secondHarness();
+  h.status.audioPolicy = { ...h.status.audioPolicy!, remainingMessages: 2 };
+  const { session, view } = mount(h);
+
+  try {
+    const input = await ready();
+    expect(screen.getByText('Te quedan 2 audios disponibles.')).toBeVisible();
+    fireEvent.change(input, { target: { value: 'Borrador conservado' } });
+
+    let reservation: ReturnType<typeof session.reserveAudio> = null;
+    act(() => { reservation = session.reserveAudio(null); });
+    expect(reservation).not.toBeNull();
+    expect(screen.queryByText('Te quedan 2 audios disponibles.')).toBeNull();
+    expect(input).toHaveValue('Borrador conservado');
+
+    act(() => { reservation!.abandon(); });
+    expect(await screen.findByText('Te quedan 2 audios disponibles.')).toBeVisible();
+
+    h.status.audioPolicy = { ...h.status.audioPolicy!, remainingMessages: 1 };
+    await act(async () => { await session.refresh(); });
+
+    expect(screen.getByText('Te queda 1 audio disponible.')).toBeVisible();
+    expect(screen.queryByText('Te quedan 2 audios disponibles.')).toBeNull();
+    expect(input).toHaveValue('Borrador conservado');
+    expect(h.request.mock.calls.some(c => c[2] === 'POST')).toBe(false);
+  } finally {
+    view.unmount();
+    vi.unstubAllGlobals();
+    if (previous) Object.defineProperty(navigator, 'mediaDevices', previous);
+    else Reflect.deleteProperty(navigator, 'mediaDevices');
+  }
+});
+
 it('presents absolute expiry in minutes then seconds without changing the expiry lifecycle', async () => {
   const h = secondHarness();
   const session = new SecondChatSession(h.controller, 'connection', 'm', 'me', 'María');

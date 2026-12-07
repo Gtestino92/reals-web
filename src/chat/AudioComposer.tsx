@@ -20,10 +20,12 @@ export type AudioHandoff = AudioReservation;
  * queue: the composer never waits for the upload, and a direct send keeps preparing after the composer
  * is released, owned by its reservation rather than by the recorder generation.
  */
-export function AudioComposer({ policy, disabled, writeUnverified = false, capacity = true, onSend, reserve, onDirtyChange, children, textDraft, textConfirmationVersion = 0 }: {
+export function AudioComposer({ policy, disabled, writeUnverified = false, capacity = true, quotaUnsettled = false, onSend, reserve, onDirtyChange, children, textDraft, textConfirmationVersion = 0 }: {
   policy: AudioPolicy | null; disabled: boolean; writeUnverified?: boolean;
   /** Local backpressure: false while the delivery queue cannot admit another audio. */
   capacity?: boolean;
+  /** Suppress positive quota copy while an audio outcome or access is unresolved. */
+  quotaUnsettled?: boolean;
   /** Admit a previewed recording; false when nothing was admitted and the preview must be kept. */
   onSend: (file: Blob, durationMillis: number) => boolean;
   /** Reserve the queue position of a direct send before its bytes exist. */
@@ -198,17 +200,24 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   };
   const compatible = !!recordingMime() && !!navigator.mediaDevices?.getUserMedia;
   const locked = !capacity;
+  const remaining = policy?.remainingMessages;
+  const quotaNotice = policy?.enabled && policy.unavailableReason === null &&
+    !writeDisabled && !quotaUnsettled && !locked && compatible && !incompatible &&
+    typeof remaining === 'number' && Number.isInteger(remaining) && remaining > 0
+    ? remaining === 1 ? 'Te queda 1 audio disponible.' : `Te quedan ${remaining} audios disponibles.`
+    : null;
+  const noticeKey = unavailable ?? (quotaNotice ? `QUOTA_AVAILABLE:${remaining}` : null);
   const reasons: Record<string, string> = { GUIDANCE_REQUIRED: 'Avancen en las preguntas guiadas para habilitar audios.', LIMIT_REACHED: 'Alcanzaste el límite de audios.', GUIDANCE_NOT_AVAILABLE: 'Los audios se habilitarán al avanzar en las preguntas.', WAITING_FOR_BOTH: 'El audio se habilita cuando ambas personas hayan ingresado.', WAITING_DELAY: 'El audio todavía no está disponible.', CHAT_NOT_WRITABLE: 'Este chat no admite nuevos audios.' };
   const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':!compatible || incompatible?'Este navegador no puede grabar MP4/AAC compatible. Podés usar texto o Android.':locked?'Esperá a que se envíen los mensajes pendientes para grabar otro audio.':disabled?'El chat no permite grabar en este momento.':'Grabar un mensaje de audio.';
   const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button type="button" className="chat-icon-button" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || !compatible || incompatible?explanation:'Grabar audio'} disabled={!compatible || !policy.enabled || writeDisabled || incompatible || locked || phase==='permission' || policy.remainingMessages === 0} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
   return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" onKeyDown={event=>{if(event.key==='Escape' && phase==='permission'){event.preventDefault();cancel();}}}>
     {error && <p role="alert">{error}</p>}
 
-    {policy && unavailable &&
+    {policy && noticeKey &&
       policy.unavailableReason !== 'FEATURE_DISABLED' &&
-      !dismissed.includes(unavailable) &&
+      !dismissed.includes(noticeKey) &&
       <div className="chat-composer-support">
-        <p>{explanation}</p>
+        <p>{unavailable ? explanation : quotaNotice}</p>
         <button
           type="button"
           className="chat-icon-button"
@@ -217,7 +226,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
             preserveTextDraftFocus(event, textDraft?.current)
           }
           onClick={() =>
-            setDismissed(current => [...current, unavailable])
+            setDismissed(current => [...current, noticeKey])
           }
         >
           <ChatIcon name="close"/>

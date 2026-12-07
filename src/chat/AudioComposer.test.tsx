@@ -145,6 +145,69 @@ it('times out an unresolved permission request and releases a late grant without
   expect(screen.getByRole('alert')).toHaveTextContent('sin respuesta');expect(screen.getByRole('button',{name:'Grabar audio'})).toBeEnabled();
   await act(async()=>grant?.({getTracks:()=>[{stop}]}));expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();
 });
+it('shows finite available quota and allows dismissal without hiding a changed count', () => {
+  const props = { disabled: false, onSend: send, reserve, onDirtyChange: () => {} };
+  const policy = { ...chatFixture().audioPolicy, remainingMessages: 2 };
+  const view = render(<AudioComposer {...props} policy={policy}/>);
+  expect(screen.getByText('Te quedan 2 audios disponibles.')).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Ocultar aviso de audio' }));
+  view.rerender(<AudioComposer {...props} policy={{ ...policy }}/>);
+  expect(screen.queryByText('Te quedan 2 audios disponibles.')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Grabar audio' })).toBeEnabled();
+
+  view.rerender(<AudioComposer {...props} policy={{ ...policy, remainingMessages: 1 }}/>);
+  expect(screen.getByText('Te queda 1 audio disponible.')).toBeVisible();
+
+  view.rerender(<AudioComposer {...props} policy={{ ...policy, remainingMessages: 0 }}/>);
+  expect(screen.queryByText('Te queda 1 audio disponible.')).toBeNull();
+  expect(screen.getByText('Alcanzaste el límite de audios.', { selector: 'p' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Grabar audio' })).toBeDisabled();
+  expect(get).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(reserve).not.toHaveBeenCalled();
+});
+
+it('does not invent available quota during admission, recovery or policy restrictions', () => {
+  const props = { disabled: false, onSend: send, reserve, onDirtyChange: () => {} };
+  const policy = { ...chatFixture().audioPolicy, remainingMessages: 1 };
+  const copy = 'Te queda 1 audio disponible.';
+  const view = render(<AudioComposer {...props} policy={policy}/>);
+  expect(screen.getByText(copy)).toBeVisible();
+
+  view.rerender(<AudioComposer {...props} policy={policy} quotaUnsettled/>);
+  expect(screen.queryByText(copy)).toBeNull();
+
+  view.rerender(<AudioComposer {...props} policy={policy} capacity={false}/>);
+  expect(screen.queryByText(copy)).toBeNull();
+
+  view.rerender(<AudioComposer {...props} policy={policy} writeUnverified/>);
+  expect(screen.queryByText(copy)).toBeNull();
+
+  view.rerender(<AudioComposer {...props} policy={policy} disabled/>);
+  expect(screen.queryByText(copy)).toBeNull();
+
+  view.rerender(<AudioComposer {...props} policy={{ ...policy, remainingMessages: null }}/>);
+  expect(screen.queryByText(/audios? disponibles/)).toBeNull();
+
+  view.rerender(<AudioComposer {...props} policy={null}/>);
+  expect(screen.queryByText(/audios? disponibles/)).toBeNull();
+
+  view.rerender(<AudioComposer {...props} policy={{ ...policy, enabled: false, unavailableReason: 'GUIDANCE_REQUIRED' }}/>);
+  expect(screen.queryByText(copy)).toBeNull();
+  expect(screen.getByText('Avancen en las preguntas guiadas para habilitar audios.', { selector: 'p' })).toBeVisible();
+
+  view.rerender(<AudioComposer {...props} policy={{ ...policy, enabled: false, unavailableReason: 'FEATURE_DISABLED' }}/>);
+  expect(screen.queryByText(copy)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Grabar audio' })).toBeNull();
+
+  view.rerender(<AudioComposer {...props} policy={policy}/>);
+  expect(screen.getByText(copy)).toBeVisible();
+  expect(get).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(reserve).not.toHaveBeenCalled();
+});
+
 it('dismisses quota copy without changing eligibility and does not show it again on polling',()=>{
   const policy={...chatFixture().audioPolicy,enabled:false,remainingMessages:0,unavailableReason:'LIMIT_REACHED'};
   const view=render(<AudioComposer policy={policy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);
