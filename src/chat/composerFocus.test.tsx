@@ -280,3 +280,62 @@ it('does not restore obsolete focus after an unmount with a pending request', as
   expect(document.body).toHaveFocus();
   expect(document.querySelector('textarea')).toBeNull();
 });
+
+it.each(['partner request', 'cooldown'] as const)('never restores focus when polling withdraws the open dialog (%s)', async cause => {
+  const h = secondHarness(), { session } = mountSecond(h);
+  const input = await composing();
+  const dialog = await openCompletion();
+  if (cause === 'partner request') { h.status.canRequestMutualCompletion = false; h.status.activeResolutionRequest = completion(h, false); }
+  else h.status.mutualCompletionCooldownUntil = new Date(Date.parse(h.status.serverTime) + 60000).toISOString();
+  await act(async () => { await session.refresh(); });
+  expect(dialog).not.toBeInTheDocument();
+  // The chat stays writable with the same draft; focus is not reclaimed by a background read.
+  expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input);
+  expect(input).toBeEnabled(); expect(input).toHaveValue('Borrador en curso');
+  expect(input).not.toHaveFocus(); expect(document.body).toHaveFocus();
+});
+
+it.each(['another outcome', 'ambiguous failure'] as const)('never restores focus after a submitted request with %s', async cause => {
+  const h = secondHarness(), base = h.request.getMockImplementation()!;
+  h.request.mockImplementation(async (...args) => {
+    if (args[0].endsWith('/completion-requests')) {
+      h.status.canRequestMutualCompletion = false;
+      // The partner's request won, or ours exists although its write was not confirmed.
+      h.status.activeResolutionRequest = completion(h, cause === 'ambiguous failure');
+      if (cause === 'ambiguous failure') throw new ApiError('network');
+    }
+    return base(...args);
+  });
+  mountSecond(h);
+  const input = await composing();
+  fireEvent.click(within(await openCompletion()).getByRole('button', { name: 'Enviar solicitud' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input);
+  expect(input).not.toHaveFocus();
+});
+
+it('never restores focus when the request is acknowledged while the document is hidden', async () => {
+  const h = secondHarness();
+  const pending = pendingCompletion(h, () => { h.status.canRequestMutualCompletion = false; h.status.activeResolutionRequest = completion(h, true); });
+  mountSecond(h);
+  const input = await composing();
+  fireEvent.click(within(await openCompletion()).getByRole('button', { name: 'Enviar solicitud' }));
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  await act(async () => pending.release());
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('heading', { name: 'Cierre propuesto' })).toBeVisible();
+  expect(input).not.toHaveFocus();
+});
+
+it('limits focus return to completion: the inactivity claim dialog keeps native focus behavior', async () => {
+  const h = secondHarness();
+  h.status.canClaimPartnerInactivity = true;
+  mountSecond(h);
+  const input = await composing();
+  fireEvent.click(await screen.findByRole('button', { name: 'María no respondió' }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByRole('button', { name: 'Cancelar' })).toHaveFocus();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancelar' }));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(input).not.toHaveFocus();
+});

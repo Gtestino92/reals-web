@@ -235,25 +235,31 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     if (safetyDialog) closeSafety();
     else setDialog(null);
   }, [dialog, shownDialog, safetyDialog, closeSafety]);
-  // A resolution dialog opened while this composer owned focus returns it exactly once when the dialog closes
-  // (Cancel, Escape or the reconciled request), and only to the same mounted, enabled draft of the same chat while
-  // it stays writable and visible and nothing else took focus. A terminal transition, concealment or unmount never
-  // restores it; a failed request keeps its dialog open. One focus call, never a timer or a poll.
-  const resolutionShown = shownDialog === 'completion' || shownDialog === 'inactivity' ? shownDialog : null;
-  const resolutionReturn = useRef<{ draft: HTMLTextAreaElement; chat: string | null | undefined } | null>(null);
+  // A completion dialog opened while this composer owned focus returns it once, only after the user's own
+  // Cancelar/Escape or after the authoritative acknowledgement of this user's own submitted request (no failure
+  // recorded). An unsolicited withdrawal (polling, a partner action, a deadline), a failed, ambiguous or obsolete
+  // action, a hidden document, a terminal transition, concealment or unmount never restores it. The remaining guards
+  // require the same mounted, enabled draft of the same writable chat and that nothing else took focus. Inactivity
+  // claims keep native dialog focus. One focus call, never a timer or a poll.
+  const completionShown = shownDialog === 'completion';
+  const completionReturn = useRef<{ draft: HTMLTextAreaElement; chat: string | null | undefined; intent: 'cancel' | 'submit' | null } | null>(null);
+  const completionIntent = (intent: 'cancel' | 'submit') => { if (completionReturn.current) completionReturn.current.intent = intent; };
   useLayoutEffect(() => {
-    if (resolutionShown) {
+    if (completionShown) {
       // Layout effects run before the dialog's showModal(), so focus has not moved yet.
       const draft = input.current;
-      resolutionReturn.current = draft && draft.ownerDocument.activeElement === draft ? { draft, chat: s?.chatId } : null;
+      completionReturn.current = draft && draft.ownerDocument.activeElement === draft ? { draft, chat: s?.chatId, intent: null } : null;
       return;
     }
-    const owned = resolutionReturn.current, draft = input.current, active = document.activeElement;
-    resolutionReturn.current = null;
-    if (owned && draft === owned.draft && draft.isConnected && !draft.disabled && owned.chat === s?.chatId &&
+    const owned = completionReturn.current, draft = input.current, active = document.activeElement;
+    completionReturn.current = null;
+    const acknowledged = owned?.intent === 'submit' && !state.error && !state.diagnostic &&
+      p.pending?.type === 'MUTUAL_COMPLETION' && p.pending.requesterUserId === me;
+    if (owned && (owned.intent === 'cancel' || acknowledged) && document.visibilityState === 'visible' &&
+      draft === owned.draft && draft.isConnected && !draft.disabled && owned.chat === s?.chatId &&
       writable && p.active && !p.expired && !showProfile && !state.returnHome && !root.current?.hidden &&
       (!active || active === document.body)) draft.focus({ preventScroll: true });
-  }, [resolutionShown]);
+  }, [completionShown]);
   const error = state.error && <p role="alert">{state.error} <RecoveryButton recovering={state.recovering} disabled={state.busy || state.retrying} onRecover={() => void session.recover()}/></p>;
   // Temporary write gates (an elapsed request or claim awaiting authoritative status) keep the composer mounted.
   const temporarilyRestricted = p.active && !p.expired && !p.writable;
@@ -319,6 +325,6 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
         onKeyDown={event => submitChatOnEnter(event, composing.current, textEnabled && chatMessageText(draft))}/>{microphone}<TextSendButton draft={input} className="chat-icon-button chat-send" disabled={!textEnabled || !chatMessageText(draft)}><ChatIcon name="send"/></TextSendButton></div></>}</AudioComposer>
     </form>}
     {(shownDialog === 'safety' || shownDialog === 'block') && <ConfirmDialog kind={shownDialog} verifying={verification === 'checking'} busy={state.busy && state.pendingAction !== 'prepare-safety'} pending={state.pendingAction === shownDialog} disabled={state.blocked || verification !== 'ready'} feedback={verification === 'failed' ? <p role="alert">No pudimos verificar el chat. <button type="button" onClick={() => void openSafety(shownDialog)}>Reintentar verificación</button></p> : error} close={() => { session.dismissMutationError(); closeSafety(); }} confirm={body => { if (verification === 'ready') confirmAction(shownDialog,body); }}/>}
-    {(shownDialog === 'completion' || shownDialog === 'inactivity') && <ResolutionDialog partner={partner} kind={shownDialog} busy={state.busy} disabled={state.blocked} feedback={error} pendingLabel={state.pendingAction === shownDialog ? shownDialog === 'completion' ? 'Enviando solicitud…' : 'Enviando reclamo…' : undefined} close={() => { session.dismissMutationError(); setDialog(null); }} confirm={() => confirmAction(shownDialog)}/>}
+    {(shownDialog === 'completion' || shownDialog === 'inactivity') && <ResolutionDialog partner={partner} kind={shownDialog} busy={state.busy} disabled={state.blocked} feedback={error} pendingLabel={state.pendingAction === shownDialog ? shownDialog === 'completion' ? 'Enviando solicitud…' : 'Enviando reclamo…' : undefined} close={() => { if (shownDialog === 'completion') completionIntent('cancel'); session.dismissMutationError(); setDialog(null); }} confirm={() => { if (shownDialog === 'completion') completionIntent('submit'); confirmAction(shownDialog); }}/>}
   </section>{showProfile && <PartnerProfile controller={controller} matchId={matchId} partnerName={state.partnerName || null} onBack={() => setProfileOpen(false)} disabled={false} menu={safetyMenu(true)}/>}</>;
 }
