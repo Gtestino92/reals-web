@@ -5,6 +5,9 @@ import { preserveTextDraftFocus } from './ChatControls';
 
 type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'failed';
 const STOP = 'reals-audio-stop';
+// An explicit play claims playback: every other player stops and cancels its pending intent, so a
+// renewal still in flight for an abandoned player cannot restart it after another one starts.
+const CLAIM = 'reals-audio-claim';
 /**
  * Stops every player inside `container` and cancels any pending play intent, including one waiting
  * for a load or a signed-URL renewal, so a late callback cannot restart playback.
@@ -56,8 +59,9 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
     const hide=()=>{if(document.visibilityState!=='visible')pause(true);};
     const other=(event: Event)=>{if(event.target instanceof HTMLMediaElement && event.target!==r.audio)pause(true);};
     const stop=(event: Event)=>{const node=slot.current;if(node && event.target instanceof Node && event.target.contains(node))pause(true);};
-    document.addEventListener('visibilitychange',hide);document.addEventListener('play',other,true);document.addEventListener(STOP,stop,true);
-    return ()=>{r.alive=false;r.intent=false;r.serial++;release();document.removeEventListener('visibilitychange',hide);document.removeEventListener('play',other,true);document.removeEventListener(STOP,stop,true);};
+    const claim=(event: Event)=>{if(event.target!==slot.current)pause(true);};
+    document.addEventListener('visibilitychange',hide);document.addEventListener('play',other,true);document.addEventListener(STOP,stop,true);document.addEventListener(CLAIM,claim,true);
+    return ()=>{r.alive=false;r.intent=false;r.serial++;release();document.removeEventListener('visibilitychange',hide);document.removeEventListener('play',other,true);document.removeEventListener(STOP,stop,true);document.removeEventListener(CLAIM,claim,true);};
   },[]);
   const begin=(url: string,position: number,retried: boolean,serial: number) => {
     const r=owner.current;
@@ -96,6 +100,7 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
     const r=owner.current;
     if (r.audio?.ended && r.intent) complete(r.audio);
     if(r.phase==='loading' || r.phase==='playing'){pause();return;}
+    slot.current?.dispatchEvent(new Event(CLAIM));
     document.querySelectorAll('audio').forEach(audio=>{if(audio!==r.audio)audio.pause();});
     const position=r.phase==='ended' || r.audio?.ended ? 0 : r.position;
     r.intent=true;const serial=++r.serial;

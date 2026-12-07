@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { MessageAudio } from '../chat/MessageAudio';
+import { MessageAudio, stopAudioWithin } from '../chat/MessageAudio';
 import { Confirmation } from './Confirmation';
 import { payload } from './model';
 import type { Action, Row } from './model';
@@ -100,12 +100,19 @@ function affected(action: ReportAction, detail: ReportDetail) {
   return <p>Usuario afectado: <strong>Usuario reportado</strong> <code>{detail.summary.reported.userId}</code></p>;
 }
 
-export function ReportReview({ store, row, onBackToList }: { store: AdminStore; row: Row; onBackToList?: () => void }) {
+/**
+ * `concealed` keeps the same report mounted behind the narrow list so its unsaved draft survives, but
+ * retires its playback: players stop, release media and cancel any pending play or renewal intent.
+ */
+export function ReportReview({ store, row, concealed = false, onBackToList }: { store: AdminStore; row: Row; concealed?: boolean; onBackToList?: () => void }) {
   const detail = reportDetail(row), { summary } = detail;
   const [notes,setNotes] = useState(''), [reason,setReason] = useState(''), [hours,setHours] = useState('24');
   const [error,setError] = useState(''), [confirmation,setConfirmation] = useState<{ action: ReportAction; body: Record<string, unknown> } | null>(null);
-  const heading = useRef<HTMLHeadingElement>(null), ids = useId();
-  useLayoutEffect(() => { if (window.matchMedia?.('(max-width: 700px)').matches) heading.current?.focus(); }, []);
+  const root = useRef<HTMLElement>(null), heading = useRef<HTMLHeadingElement>(null), ids = useId();
+  useLayoutEffect(() => {
+    if (concealed) { stopAudioWithin(root.current); setConfirmation(null); }
+    else if (window.matchMedia?.('(max-width: 700px)').matches) heading.current?.focus();
+  }, [concealed]);
   const pending = summary.statusCode === 'PENDING';
   // A refreshed detail that is no longer PENDING retires any open confirmation immediately.
   useLayoutEffect(() => { if (!pending) setConfirmation(null); }, [pending]);
@@ -116,7 +123,7 @@ export function ReportReview({ store, row, onBackToList }: { store: AdminStore; 
   const actionButton = (action: ReportAction) => <button type="button" aria-describedby={`${ids}-${action}`} onClick={() => request(action)}>{actionLabels[action]}</button>;
   const consequence = (action: ReportAction) => <p id={`${ids}-${action}`} className="admin-hint">{consequences[action]}</p>;
   const body = confirmation?.body;
-  return <section className="admin-report" aria-labelledby={`${ids}-title`}>
+  return <section ref={root} className="admin-report" aria-labelledby={`${ids}-title`} hidden={concealed}>
     {onBackToList && <button type="button" className="admin-back-to-list" onClick={onBackToList}>Volver a la lista de reportes</button>}
     <h2 id={`${ids}-title`} ref={heading} tabIndex={-1}>Detalle del reporte</h2>
     <section aria-labelledby={`${ids}-summary`}><h3 id={`${ids}-summary`}>Resumen</h3><dl className="admin-summary">

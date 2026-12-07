@@ -206,3 +206,15 @@ it('renews audio inside an appeal source-report context', async () => {
   expect(request).toHaveBeenCalledExactlyOnceWith('/admin/safety-reports/report', expect.any(AbortSignal));
   expect(store.getSnapshot()).toMatchObject({ sourceReportId: 'report', rows: [] });
 });
+it('rejects an initial report detail whose identity differs from the requested item', async () => {
+  const { store, request } = await ready();
+  request.mockResolvedValueOnce([summary, { ...summary, id: 'other' }]); store.navigate('reports'); await tick();
+  request.mockResolvedValueOnce({ ...reportDetail, report: { ...summary, id: 'other' } });
+  await store.select(summary);
+  expect(store.getSnapshot()).toMatchObject({ selected: null, busy: false, access: 'allowed' });
+  expect(store.getSnapshot().error).toContain('No se pudo obtener el estado');
+  await store.decide('dismissal', { notes: null });
+  expect(await store.renewAudio('other', 'message-audio')).toBeNull();
+  expect(request.mock.calls.filter(c => c[2] === 'POST')).toHaveLength(0);
+  expect(request.mock.calls.at(-1)?.[0]).toBe('/admin/safety-reports/report');
+});

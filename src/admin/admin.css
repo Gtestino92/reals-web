@@ -48,6 +48,8 @@
 .admin-action-group h4,.admin-action-group legend { margin: 0; font-weight: 600; }
 .admin-action-group label { width: 100%; }
 .admin-action-group .admin-hint { margin: 0 4px 8px; }
+/* Admin.tsx hides the inactive narrow surface; [hidden] must win over each panel's display. */
+.admin-panels > [hidden] { display: none; }
 .admin-back-to-list { display: none; }
 /* Shared evidence player (src/chat/MessageAudio) without importing the chat stylesheet. */
 .admin .chat-playback { width: 100%; max-width: 360px; min-width: 0; }
@@ -61,7 +63,6 @@
 @keyframes admin-audio-pending { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .admin .chat-spinner { animation: none; } }
 @media (max-width: 700px) {
-  .admin-panels[data-view=detail] > .admin-list { display: none; }
   .admin-panels[data-view=detail] .admin-back-to-list { display: inline-block; }
   .admin-message { max-width: 100%; }
 }

@@ -51,7 +51,7 @@ beforeEach(() => {
     return json({ code: 'NOT_FOUND' }, 404);
   });
 });
-afterEach(() => { window.history.replaceState(null, '', '/'); });
+afterEach(() => { window.history.replaceState(null, '', '/'); vi.unstubAllGlobals(); });
 
 it('labels report filters in Spanish while sending the unchanged API values', async () => {
   await mount();
@@ -273,18 +273,61 @@ it('never lets a different report inherit unsaved moderation notes', async () =>
   expect(again.getByLabelText(/Notas/)).toHaveValue('');
 });
 
-it('offers a list-to-detail flow for narrow layouts and returns focus to the selected report', async () => {
+// jsdom has no layout: the stub only answers the admin breakpoint query that Admin.tsx observes.
+const narrow = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(max-width: 700px)', addEventListener: () => {}, removeEventListener: () => {} })));
+const surfaces = () => { const panels = document.querySelector('.admin-panels')!; return { panels, list: panels.querySelector<HTMLElement>('.admin-list')!, detail: panels.querySelector<HTMLElement>('.admin-report') }; };
+
+it('shows only the list or the selected report on narrow layouts and returns focus to the selected report', async () => {
+  narrow();
   await mount();
-  const item = await screen.findByRole('button', { name: /Prioritario/ });
-  fireEvent.click(item);
-  const panels = (await screen.findByRole('region', { name: 'Detalle del reporte' })).closest('.admin-panels')!;
+  fireEvent.click(await screen.findByRole('button', { name: /Prioritario/ }));
+  await screen.findByRole('region', { name: 'Detalle del reporte' });
+  const { panels, list, detail } = surfaces();
   expect(panels).toHaveAttribute('data-view', 'detail');
-  const message = screen.getByText('Mensaje sintético');
-  expect(message).toHaveClass('admin-message-text');
+  expect(list).not.toBeVisible();
+  expect(screen.queryByRole('button', { name: /Prioritario/ })).toBeNull();
+  expect(screen.getByRole('heading', { name: 'Detalle del reporte' })).toHaveFocus();
+  expect(screen.getByText('Mensaje sintético')).toHaveClass('admin-message-text');
   fireEvent.click(screen.getByRole('button', { name: 'Volver a la lista de reportes' }));
   expect(panels).not.toHaveAttribute('data-view');
+  expect(list).toBeVisible();
   expect(screen.getByRole('button', { name: /Prioritario/ })).toHaveFocus();
-  expect(screen.getByRole('region', { name: 'Detalle del reporte' })).toBeInTheDocument();
+  // Still mounted for draft continuity, but neither visible nor reachable.
+  expect(detail).toBeInTheDocument();
+  expect(detail).not.toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Detalle del reporte' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Desestimar reporte' })).toBeNull();
+});
+
+it('keeps the same report draft across narrow list/detail navigation without reloading it', async () => {
+  narrow();
+  await mount();
+  const detail = await open(/Prioritario/);
+  fireEvent.change(detail.getByLabelText(/Notas/), { target: { value: 'Notas sin guardar' } });
+  fireEvent.change(detail.getByLabelText('Motivo de la sanción'), { target: { value: 'Motivo sin guardar' } });
+  fireEvent.change(detail.getByLabelText(/Duración temporal/), { target: { value: '72' } });
+  const region = screen.getByRole('region', { name: 'Detalle del reporte' }), reads = reportReads().length;
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a la lista de reportes' }));
+  fireEvent.click(screen.getByRole('button', { name: /Prioritario/ }));
+  expect(screen.getByRole('region', { name: 'Detalle del reporte' })).toBe(region);
+  expect(screen.getByRole('heading', { name: 'Detalle del reporte' })).toHaveFocus();
+  expect(detail.getByLabelText(/Notas/)).toHaveValue('Notas sin guardar');
+  expect(detail.getByLabelText('Motivo de la sanción')).toHaveValue('Motivo sin guardar');
+  expect(detail.getByLabelText(/Duración temporal/)).toHaveValue('72');
+  expect(reportReads()).toHaveLength(reads);
+  expect(surfaces().list).not.toBeVisible();
+});
+
+it('keeps the desktop list and detail visible together and does not reload the selected report', async () => {
+  await mount();
+  const detail = await open(/Prioritario/);
+  fireEvent.change(detail.getByLabelText(/Notas/), { target: { value: 'Notas sin guardar' } });
+  const { list } = surfaces(), reads = reportReads().length;
+  expect(list).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Detalle del reporte' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: /Prioritario/ }));
+  expect(reportReads()).toHaveLength(reads);
+  expect(detail.getByLabelText(/Notas/)).toHaveValue('Notas sin guardar');
 });
 
 it('opens an appeal source report as a read-only workspace with a safe return', async () => {

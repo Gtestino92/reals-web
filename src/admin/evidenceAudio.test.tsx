@@ -70,7 +70,7 @@ beforeEach(() => {
     return json({ code: 'NOT_FOUND' }, 404);
   });
 });
-afterEach(() => { window.history.replaceState(null, '', '/'); vi.restoreAllMocks(); });
+afterEach(() => { window.history.replaceState(null, '', '/'); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 it('creates no media until one explicit play, then plays once without admin or participant requests', async () => {
   const { group, player } = await mount();
@@ -228,6 +228,53 @@ it('plays one evidence audio at a time and coalesces simultaneous renewals', asy
   expect(detailReads()).toHaveLength(reads + 1);
   await act(async () => finish(json({ ...reportDetail, messages: [textMessage, { ...audioMessage, audio: { ...audioMessage.audio, url: renewed } }, second] })));
   expect(detailReads()).toHaveLength(reads + 1);
+  // Ownership, not only coalescing: the abandoned renewal of the second player must not restart it.
+  expect(first!.querySelector('audio')?.getAttribute('src')).toBe(renewed);
+  expect(other!.querySelector('audio')).toBeNull();
+  expect(within(other!).getByRole('button', { name: 'Reproducir audio' })).toBeVisible();
+  expect(play).toHaveBeenCalledTimes(4);
+});
+
+const narrow = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === '(max-width: 700px)', addEventListener: () => {}, removeEventListener: () => {} })));
+const backToList = () => fireEvent.click(screen.getByRole('button', { name: 'Volver a la lista de reportes' }));
+const reopen = () => { fireEvent.click(screen.getByRole('button', { name: /Prioritario/ })); return within(screen.getByRole('region', { name: 'Detalle del reporte' })); };
+
+it('stops playing evidence when returning to the narrow list and never autoplays on reopening', async () => {
+  narrow();
+  const { detail, group } = await mount();
+  draft(detail);
+  const audio = await start(group); fireEvent.playing(audio);
+  const reads = detailReads().length;
+  backToList();
+  expect(media()).toBeNull();
+  expect(audio.getAttribute('src')).toBeNull();
+  const reopened = reopen();
+  expect(media()).toBeNull();
+  expect(play).toHaveBeenCalledTimes(1);
+  expect(reopened.getByRole('button', { name: 'Reproducir audio' })).toBeVisible();
+  expect(detailReads()).toHaveLength(reads);
+  expectDraft();
+});
+
+it('cannot restart retired evidence when a delayed renewal completes after returning to the narrow list', async () => {
+  narrow();
+  const { detail, group } = await mount();
+  draft(detail);
+  let finish!: (response: Response) => void;
+  detailResponses = [() => new Promise(resolve => { finish = resolve; })];
+  fail(await start(group), 4);
+  await waitFor(() => expect(finish).toBeDefined());
+  backToList();
+  expect(media()).toBeNull();
+  await act(async () => finish(json(withUrl(renewed))));
+  expect(media()).toBeNull();
+  expect(play).toHaveBeenCalledTimes(1);
+  const reopened = reopen();
+  expect(media()).toBeNull();
+  expect(reopened.getByRole('button', { name: 'Reproducir audio' })).toBeVisible();
+  expectDraft();
+  // The same report's authoritative detail was installed; a new explicit play uses the renewed URL.
+  expect((await start(reopened.getByRole('group', { name: 'Audio de evidencia' }))).getAttribute('src')).toBe(renewed);
 });
 
 it('plays and renews audio inside an appeal source report', async () => {

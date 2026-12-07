@@ -59,7 +59,14 @@ export class AdminStore {
     // A selection supersedes its background list read, including synchronous photo selection.
     if (this.state.section !== 'reports') { if (this.state.refreshing) this.begin(); this.install({ selected: row, refreshing: false, error: '', notice: '' }); return; }
     const g = this.begin(); this.install({ selected: null, busy: true, refreshing: false, error: '', notice: '' });
-    try { const value = detail(await this.session.request(`/admin/safety-reports/${encodeURIComponent(str(row,'id'))}`, this.abort.signal)); if (this.current(g)) this.install({ selected: value, busy: false }); }
+    const id = str(row,'id');
+    try {
+      const value = detail(await this.session.request(`/admin/safety-reports/${encodeURIComponent(id)}`, this.abort.signal));
+      if (!this.current(g)) return;
+      // Same exact-identity rule as source-report loading and renewal: a mismatched detail is never actionable.
+      if (str(record(value.report),'id') !== id) throw new ApiError('invalid');
+      this.install({ selected: value, busy: false });
+    }
     catch (error) { if (this.current(g)) this.failure(error); }
   };
   sourceReport = (id: string) => {
