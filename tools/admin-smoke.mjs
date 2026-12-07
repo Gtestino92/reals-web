@@ -108,7 +108,7 @@ try {
     await wait("document.body.textContent.includes('<script>untrusted</script>')",'authoritative source detail');
     check(await evaluate("!document.querySelector('[aria-label=Lista]')&&!document.querySelector('select')&&!Array.from(document.querySelectorAll('button')).some(n=>n.textContent==='penalty'||n.textContent==='Siguiente')"),'context excludes appeal rows, filters and pagination');
     check(await evaluate("calls.filter(x=>x.includes('/safety-reports')).join(',')==='/api/admin/safety-reports/report'"),'source context fetches detail only');
-    await evaluate("document.dispatchEvent(new Event('visibilitychange'))");await wait("!!document.querySelector('[aria-label=Detalle]')",'source remains visible');
+    await evaluate("document.dispatchEvent(new Event('visibilitychange'))");await wait("Array.from(document.querySelectorAll('section[aria-labelledby]')).some(s=>!s.hidden&&document.getElementById(s.getAttribute('aria-labelledby'))?.textContent==='Detalle del reporte')",'source remains visible');
     check(await evaluate("calls.filter(x=>x.includes('/safety-reports')).every(x=>x==='/api/admin/safety-reports/report')"),'refresh keeps source context');
     await button('Volver a Apelaciones');await button('penalty');
     check(await evaluate("!document.body.textContent.includes('<script>untrusted</script>')"),'return clears source evidence');
