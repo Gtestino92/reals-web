@@ -94,10 +94,26 @@ export function ConfirmDialogActions({ verifying = false, busy, disabled, feedba
     {pendingLabel && <p role="status">{pendingLabel}</p>}
   </>;
 }
+/**
+ * Whether a trigger press is an ordinary touch on a phone-like device held in landscape. Android may hide its
+ * keyboard while the composer keeps DOM focus, so retaining that focus through the menu is only safe where it
+ * was validated (portrait). Orientation comes from the Screen Orientation API, which reports the device and is
+ * unaffected by a keyboard shrinking the viewport; a coarse primary pointer excludes touch-capable desktops.
+ * Unknown orientation or input keeps the existing behavior.
+ */
+function landscapeTouch(event: ReactPointerEvent<Element>) {
+  if (!event.isPrimary || event.pointerType !== 'touch') return false;
+  const view = event.currentTarget.ownerDocument.defaultView;
+  const type: unknown = view?.screen.orientation?.type;
+  return typeof type === 'string' && type.startsWith('landscape') && view?.matchMedia?.('(pointer: coarse)').matches === true;
+}
+
 export function ChatMenu({ actions, decisionOnly, triggerRef }: { triggerRef?: RefObject<HTMLButtonElement | null> | undefined; decisionOnly: boolean; actions: { label: string; disabled: boolean; run: () => void }[] }) {
   const [open, setOpen] = useState(false);
   const boundary = useRef<HTMLDivElement>(null), localTrigger = useRef<HTMLButtonElement>(null), menu = useRef<HTMLDivElement>(null);
   const trigger = triggerRef ?? localTrigger;
+  // A landscape touch on the trigger hands the composer's focus to the menu instead of retaining it.
+  const yieldPress = useRef(false), yieldOnOpen = useRef(false);
   const previousMode=useRef(decisionOnly);
   useEffect(()=>{if(previousMode.current!==decisionOnly){previousMode.current=decisionOnly;if(open){setOpen(false);trigger.current?.focus({preventScroll:true});}}},[decisionOnly,open]);
   const activeDraft = () => {
@@ -110,7 +126,13 @@ export function ChatMenu({ actions, decisionOnly, triggerRef }: { triggerRef?: R
   };
   useEffect(() => {
     if (!open) return;
-    if (!activeDraft()) menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    const yielding = yieldOnOpen.current;
+    yieldOnOpen.current = false;
+    if (yielding || !activeDraft()) {
+      const first = menu.current?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+      if (first) first.focus();
+      else if (yielding) trigger.current?.focus({ preventScroll: true });
+    }
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !boundary.current?.contains(event.target)) setOpen(false);
     };
@@ -121,7 +143,15 @@ export function ChatMenu({ actions, decisionOnly, triggerRef }: { triggerRef?: R
     // Trigger and popup share one focus boundary. Pointer focus reaches the
     // trigger before click; closing here would make that click reopen the menu.
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
-  }} onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); close(); } }}><button ref={trigger} aria-label="Opciones del chat" aria-haspopup="menu" aria-expanded={open} onPointerDown={event => preserveTextDraftFocus(event, activeDraft())} onMouseDown={event => preserveTextDraftFocus(event, activeDraft())} onClick={() => setOpen(current => !current)} onKeyDown={event => { if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } }}><ChatIcon name="more"/></button>
+  }} onKeyDown={event => { if (event.key === 'Escape' && open) { event.preventDefault(); close(); } }}><button ref={trigger} aria-label="Opciones del chat" aria-haspopup="menu" aria-expanded={open} onPointerDown={event => {
+      yieldPress.current = landscapeTouch(event);
+      if (!yieldPress.current) preserveTextDraftFocus(event, activeDraft());
+    }} onPointerCancel={() => { yieldPress.current = false; }} onMouseDown={event => { if (!yieldPress.current) preserveTextDraftFocus(event, activeDraft()); }} onClick={() => {
+      const yielding = yieldPress.current;
+      yieldPress.current = false;
+      if (!open) yieldOnOpen.current = yielding;
+      setOpen(current => !current);
+    }} onKeyDown={event => { yieldPress.current = false; if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); setOpen(true); } }}><ChatIcon name="more"/></button>
     {open && <div ref={menu} role="menu" aria-label="Decisiones y seguridad" className="chat-menu" onKeyDown={event => {
       const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
       const index = items.findIndex(item => item === document.activeElement);
