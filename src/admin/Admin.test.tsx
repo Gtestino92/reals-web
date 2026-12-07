@@ -6,7 +6,7 @@ import { App, OperationalApp } from '../App';
 import { ApiClient } from '../auth/api';
 import type { AuthService, Identity } from '../auth/firebase';
 import { TabOwnershipManager } from '../tabs/TabOwnershipManager';
-import { diag, photo, summary, appeal } from './fixtures';
+import { diag, photo, summary, appeal, reportDetail, textMessage, audioMessage } from './fixtures';
 let observer: (user: Identity | null) => void;
 const user: Identity = { uid: 'admin', emailVerified: true, getIdToken: async () => 'synthetic', reload: async () => {} };
 let allowed: boolean, photos: unknown[], writes: {path:string;body:unknown}[], fetcher: ReturnType<typeof vi.fn<typeof fetch>>;
@@ -37,7 +37,7 @@ beforeEach(() => {
     if(path==='/api/admin/profile-photos/review')return json(photos);
     if(path==='/api/admin/penalty-appeals/pending')return json([appeal]);
     if(path==='/api/admin/safety-reports/pending'||path.startsWith('/api/admin/safety-reports?'))return json([summary]);
-    if(path==='/api/admin/safety-reports/report')return json({report:summary,details:'<img src=x onerror=alert(1)> https://untrusted.invalid',verdictNotes:null,evidence:{id:'e',messageCount:1},messages:[{id:'msg',content:'<script>bad</script>',audio:{url:'https://example.invalid/audio',durationMillis:1000}}],penalty:null});
+    if(path==='/api/admin/safety-reports/report')return json({...reportDetail,details:'<img src=x onerror=alert(1)> https://untrusted.invalid',messages:[{...textMessage,content:'<script>bad</script>'},audioMessage]});
     return json({code:'NOT_FOUND'},404);
   });
 });

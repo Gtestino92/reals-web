@@ -34,7 +34,9 @@ export function detail(raw: unknown): Row {
   if (typeof row.details !== 'string' || !Array.isArray(row.messages)) throw new ApiError('invalid');
   if (row.evidence != null) record(row.evidence);
   if (row.penalty != null) record(row.penalty);
-  for (const message of row.messages) { const m = record(message); str(m,'id'); if (m.audio != null) str(record(m.audio),'url'); }
+  // Message IDs are evidence identities and rendering keys: they must be present and unique.
+  const ids = new Set<string>();
+  for (const message of row.messages) { const m = record(message), id = str(m,'id'); if (ids.has(id)) throw new ApiError('invalid'); ids.add(id); if (m.audio != null) str(record(m.audio),'url'); }
   return row;
 }
 export function plain(value: string, max: number, required = false) { return value.length <= max && (!required || !!value.trim()) && !/[\u0000-\u0009\u000b\u000c\u000e-\u001f\u007f-\u009f<>]/.test(value); }

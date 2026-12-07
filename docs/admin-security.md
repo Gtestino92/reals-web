@@ -67,9 +67,21 @@ Photo previews use no-referrer images; thumbnails are lazy. Audio is created onl
 
 ## Pagination and scope
 
-Photos: backend returns at most 100 pending entries, oldest first. Local pages show 20 of that capped response; nothing beyond 100 is fetched. Reports: full-list retrieval and backend in-memory filtering remain authoritative. Local pagination reduces neither network nor database work. No page/size/offset/cursor parameters are invented. True server pagination is future backend work. Appeals also use local 20-item pages. Diagnostics is read-only, manually refreshed, without graphs or polling.
+Photos: backend returns at most 100 pending entries, oldest first. Local pages show 20 of that capped response; nothing beyond 100 is fetched. Reports: the backend filters, orders by `priorityReview DESC, createdAt DESC` and returns at most 100 reports; the Web keeps that order and says when the cap is reached. Local pagination reduces neither network nor database work. No page/size/offset/cursor parameters are invented. True server pagination is future backend work. Appeals also use local 20-item pages. Diagnostics is read-only, manually refreshed, without graphs or polling.
 
 No manual report creation, user/role management, suspended-user appeal UI, deployment resources, backend or Android changes are included.
+
+## Safety-report moderation workspace (W8)
+
+`ReportList.tsx`, `ReportReview.tsx` and the `reports.ts` view model replace the raw DTO field dump for reports; Photos, Appeals and Diagnostics keep their presentation. The store still installs only validated server rows, and `detail()` now also rejects missing or duplicate message IDs.
+
+- List: Spanish labels for reason, status, context and source (filters keep the API values), server priority/order, creation time, stable IDs as keys and a selected state. The copy states the 100-report cap and that 20-item pages are local.
+- Detail: summary, description, participants by role (Denunciante / Usuario reportado, IDs as secondary metadata, no profile fetches), the three reported-user counters (pending is not confirmed misconduct), conversation, recorded decision/penalty, an expandable technical section (UUIDs, transcript hash) and actions.
+- Conversation: currently available chat messages in ascending send time, React text with preserved line breaks, sender role in text and alignment, explicit unknown sender, unsupported type, invalid audio URL and empty/no-context states. Evidence metadata is shown separately; a count mismatch is stated as a fact, not as tampering. `CHAT` is not labelled First or Second Chat because the contract does not say which.
+- Actions: only for `PENDING`. Each action states its consequence; confirmation names the affected party (no one for ordinary dismissal, the reporter for abusive dismissal, the reported user for sanctions) and the exact payload. Payload validation is unchanged. Notes and sanction fields belong to one report mount and never carry over to another report.
+- Layout: list and detail side by side on desktop; at 700 px or less the list is hidden while a report is open, with «Volver a la lista de reportes» restoring focus to the selected entry. Long text and IDs wrap.
+
+Validation: `src/admin/reports.test.tsx` (synthetic DTOs) plus the existing admin suites. jsdom does not verify layout; real narrow/desktop rendering remains a manual check.
 
 ## Historical backoffice validation and remaining verification
 
