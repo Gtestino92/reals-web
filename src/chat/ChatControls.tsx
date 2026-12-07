@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react';
 import { plainText } from './contracts';
 import { ChatIcon } from './ChatIcon';
 type DialogAction = 'mutual' | 'safety' | 'block';
@@ -13,10 +13,35 @@ export function submitChatOnEnter(event: KeyboardEvent<HTMLTextAreaElement>, com
   if (!event.repeat && canSend) event.currentTarget.form?.requestSubmit();
 }
 
-export function preserveTextDraftFocus(event: MouseEvent<HTMLButtonElement>, draft?: HTMLTextAreaElement | null) {
+export function preserveTextDraftFocus(event: MouseEvent<Element>, draft?: HTMLTextAreaElement | null) {
   // A tap can dispatch a compatibility mousedown. Cancel only its focus
   // transfer, leaving native click and keyboard activation intact.
   if (event.button === 0 && draft && draft.ownerDocument.activeElement === draft) event.preventDefault();
+}
+
+const nativeField = 'input,textarea,select,[contenteditable]';
+/**
+ * Ordinary touch taps on a chat surface keep the chat's own, already focused
+ * draft. Browsers dispatch a touch tap's compatibility mousedown only once the
+ * gesture is a tap, never for scrolling, swipes, long-press selection or
+ * pinch; cancelling it suppresses only the focus transfer. Mouse and pen keep
+ * native focus and text selection, native fields (such as the audio seek
+ * range) keep their own behavior, and a tap that would clear a visible text
+ * selection inside the surface stays native. Nothing is ever focused here.
+ */
+export function useTapDraftFocus(draft: RefObject<HTMLTextAreaElement | null>) {
+  const touch = useRef(false);
+  return {
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => { if (event.isPrimary) touch.current = event.pointerType === 'touch'; },
+    onMouseDown: (event: MouseEvent<HTMLElement>) => {
+      const tapped = touch.current;
+      touch.current = false;
+      if (!tapped || (event.target instanceof Element && event.target.closest(nativeField))) return;
+      const selection = event.currentTarget.ownerDocument.getSelection();
+      if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
+      preserveTextDraftFocus(event, draft.current);
+    },
+  };
 }
 
 export function TextSendButton({ draft, disabled, className, children }: {

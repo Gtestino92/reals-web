@@ -760,3 +760,42 @@ it('activates a loaded citation by ID and retains the selected reply and draft',
   expect(input).toHaveValue('Todavía escribiendo');
   expect(screen.getByLabelText('Respuesta seleccionada')).toBeVisible();
 });
+// A touch tap as Chrome dispatches it: pointer events, then the compatibility mousedown whose default moves focus.
+const touchTap=(target:Element,pointerType='touch')=>{
+  for(const type of ['pointerdown','pointerup']){const event=new MouseEvent(type,{bubbles:true,cancelable:true,button:0});Object.defineProperties(event,{pointerId:{value:1},isPrimary:{value:true},pointerType:{value:pointerType}});fireEvent(target,event);}
+  return fireEvent.mouseDown(target,{button:0});
+};
+it('keeps the focused composer on ordinary message taps and audio playback without ever focusing it',async()=>{
+  Element.prototype.setPointerCapture=vi.fn();Element.prototype.hasPointerCapture=vi.fn(()=>false);
+  vi.spyOn(HTMLMediaElement.prototype,'play').mockResolvedValue();
+  messages.push({...messageFixture('2'),messageType:'AUDIO',content:null,audio:{url:'https://example.test/audio',contentType:'audio/mp4',durationMillis:1000,sizeBytes:10}});
+  mount();await ready();
+  const input=screen.getByRole('textbox',{name:'Mensaje'}),bubble=screen.getByText(messages[0]!.content!);
+  fireEvent.change(input,{target:{value:'Borrador'}});input.focus();
+  expect(touchTap(bubble)).toBe(false);expect(input).toHaveFocus();
+  // Desktop pointers keep native focus and text selection.
+  expect(touchTap(bubble,'mouse')).toBe(true);
+  const playAudio=screen.getByRole('button',{name:'Reproducir audio'});
+  expect(fireEvent.mouseDown(playAudio,{button:0})).toBe(false);fireEvent.click(playAudio);
+  expect(await screen.findByRole('button',{name:'Cancelar carga de audio'})).toBeVisible();
+  expect(HTMLMediaElement.prototype.play).toHaveBeenCalledTimes(1);
+  expect(input).toHaveFocus();expect(input).toHaveValue('Borrador');
+  input.blur();
+  expect(touchTap(bubble)).toBe(true);
+  expect(fireEvent.mouseDown(screen.getByRole('button',{name:'Cancelar carga de audio'}),{button:0})).toBe(true);
+  expect(document.body).toHaveFocus();
+});
+it('never refocuses the paused composer when an exit request arrives while composing',async()=>{
+  const base=vi.mocked(controller.request).getMockImplementation()!;let pending=false;
+  const exit={id:'f135edf8-8788-4026-a4ce-57923237fe08',chatId:'c',requesterUserId:'them',responderUserId:'me',type:'MUTUAL_CANCEL',status:'PENDING',createdAt:new Date().toISOString()};
+  vi.mocked(controller.request).mockImplementation(async(...args)=>args[0].endsWith('/exit-requests')&&args[2]!=='POST'?(pending?[exit]:[]):base(...args));
+  mount();await ready();
+  const input=screen.getByRole('textbox',{name:'Mensaje'});
+  fireEvent.change(input,{target:{value:'Borrador'}});input.focus();
+  pending=true;fireEvent(window,new Event('online'));
+  const paused=await screen.findByRole('heading',{name:'Conversación pausada'});
+  await waitFor(()=>expect(paused).toHaveFocus());
+  expect(input.closest('form')).not.toBeVisible();
+  expect(touchTap(screen.getByText(messages[0]!.content!))).toBe(true);
+  expect(input).not.toHaveFocus();expect(input).toHaveValue('Borrador');
+});

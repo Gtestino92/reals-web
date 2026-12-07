@@ -16,7 +16,7 @@ import { MessageAudio } from './MessageAudio';
 import { ReplySwipe } from './ReplySwipe';
 import { ReplyQuote, revealCitation, replyPreview } from './ReplyQuote';
 import { ReactionLane } from './ReactionLane';
-import { ChatMenu, ConfirmDialog, ConfirmDialogActions, submitChatOnEnter, TextSendButton, preserveTextDraftFocus, RecoveryButton, DeliveryRetryButton } from './ChatControls';
+import { ChatMenu, ConfirmDialog, ConfirmDialogActions, submitChatOnEnter, TextSendButton, preserveTextDraftFocus, useTapDraftFocus, RecoveryButton, DeliveryRetryButton } from './ChatControls';
 import { ChatIcon } from './ChatIcon';
 import { SecondChatLoading } from './SecondChatLoading';
 import { acknowledgeCompletionCoachmark, completionCoachmarkAcknowledged } from './completionCoachmark';
@@ -187,6 +187,8 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
   useLayoutEffect(() => { const list = timeline.current; if (list && atBottom.current) list.scrollTop = list.scrollHeight; else if (list) setUnseen(true); },[state.messages.length + state.deliveries.length,historyVisible]);
   const { attach: setInput, resize: resizeInput } = useChatDraftHeight(input, draft);
   useChatViewport(root, timeline, atBottom, observedHeight, historyVisible, resizeInput, showProfile);
+  // Ordinary taps on messages and on the request panel keep this chat's already focused draft (see useTapDraftFocus).
+  const tapDraftFocus = useTapDraftFocus(input);
   const partner = state.partnerName?.trim();
   // Temporary write gates keep the active compose draft mounted. Ending the
   // conversation releases local media; the session owns delivery reconciliation.
@@ -233,6 +235,31 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     if (safetyDialog) closeSafety();
     else setDialog(null);
   }, [dialog, shownDialog, safetyDialog, closeSafety]);
+  // A completion dialog opened while this composer owned focus returns it once, only after the user's own
+  // Cancelar/Escape or after the authoritative acknowledgement of this user's own submitted request (no failure
+  // recorded). An unsolicited withdrawal (polling, a partner action, a deadline), a failed, ambiguous or obsolete
+  // action, a hidden document, a terminal transition, concealment or unmount never restores it. The remaining guards
+  // require the same mounted, enabled draft of the same writable chat and that nothing else took focus. Inactivity
+  // claims keep native dialog focus. One focus call, never a timer or a poll.
+  const completionShown = shownDialog === 'completion';
+  const completionReturn = useRef<{ draft: HTMLTextAreaElement; chat: string | null | undefined; intent: 'cancel' | 'submit' | null } | null>(null);
+  const completionIntent = (intent: 'cancel' | 'submit') => { if (completionReturn.current) completionReturn.current.intent = intent; };
+  useLayoutEffect(() => {
+    if (completionShown) {
+      // Layout effects run before the dialog's showModal(), so focus has not moved yet.
+      const draft = input.current;
+      completionReturn.current = draft && draft.ownerDocument.activeElement === draft ? { draft, chat: s?.chatId, intent: null } : null;
+      return;
+    }
+    const owned = completionReturn.current, draft = input.current, active = document.activeElement;
+    completionReturn.current = null;
+    const acknowledged = owned?.intent === 'submit' && !state.error && !state.diagnostic &&
+      p.pending?.type === 'MUTUAL_COMPLETION' && p.pending.requesterUserId === me;
+    if (owned && (owned.intent === 'cancel' || acknowledged) && document.visibilityState === 'visible' &&
+      draft === owned.draft && draft.isConnected && !draft.disabled && owned.chat === s?.chatId &&
+      writable && p.active && !p.expired && !showProfile && !state.returnHome && !root.current?.hidden &&
+      (!active || active === document.body)) draft.focus({ preventScroll: true });
+  }, [completionShown]);
   const error = state.error && <p role="alert">{state.error} <RecoveryButton recovering={state.recovering} disabled={state.busy || state.retrying} onRecover={() => void session.recover()}/></p>;
   // Temporary write gates (an elapsed request or claim awaiting authoritative status) keep the composer mounted.
   const temporarilyRestricted = p.active && !p.expired && !p.writable;
@@ -264,7 +291,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     {coachmark !== null && coachmark === coachChat && <aside className="chat-panel">Ya podés proponer finalizar de común acuerdo desde las opciones del chat. <button type="button" onPointerDown={event => preserveTextDraftFocus(event, input.current)} onMouseDown={event => preserveTextDraftFocus(event, input.current)} onClick={acknowledgeCoachmark}>Entendido</button></aside>}
     {s && presentation === 'pre-entry' && <aside className="chat-panel"><h3>{now < Date.parse(s.scheduledAt) ? 'Todavía no está disponible' : now >= Date.parse(s.entryClosesAt) ? 'Segundo chat vencido' : 'Entrada al segundo chat'}</h3><p>{now < Date.parse(s.scheduledAt) ? `El segundo chat abre a las ${new Date(s.scheduledAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}.` : now >= Date.parse(s.entryClosesAt) ? 'La ventana para entrar terminó.' : 'Entrar registra tu asistencia.'}</p>{p.canJoin && <button aria-busy={state.entryPending} disabled={state.busy || state.blocked} onClick={() => void session.join()}>{state.entryPending ? 'Entrando…' : 'Entrar al segundo chat'}</button>}</aside>}
     {s && historyVisible && presentation === 'waiting' && <aside className="chat-panel"><h3>Esperando a {partner || 'la otra persona'}</h3>{s.myAttendanceStatus === 'LATE' && <p>Llegaste tarde.</p>}<p>Podés mandar mensajes mientras esperás.</p>{p.noShow && <button disabled={!settled} onClick={() => void session.action('no-show')}>{partner || 'La otra persona'} no se presentó</button>}{state.pendingAction === 'no-show' && <p role="status">Enviando reclamo…</p>}{p.cutoff && <p>La ventana para entrar terminó. Podés volver a Inicio.</p>}</aside>}
-    {historyVisible && request && <aside className="chat-panel"><h3>{request.type === 'MUTUAL_COMPLETION' ? request.requesterUserId === me ? 'Cierre propuesto' : 'Te propusieron finalizar' : request.type === 'PARTNER_INACTIVITY' ? request.responderUserId === me ? 'Respondé para mantener el chat' : 'Reclamo por falta de respuesta' : 'Reclamo por ausencia pendiente'}</h3><p>{seconds(request.expiresAt) ? `Quedan ${seconds(request.expiresAt)}s.` : p.expiredCompletion ? 'La solicitud venció.' : 'La solicitud venció. Actualizando estado…'}</p>{!requestElapsed && request.type !== 'PARTNER_NO_SHOW' && <p>Pueden seguir conversando; un nuevo mensaje cancela la solicitud.</p>}{request.type === 'MUTUAL_COMPLETION' && request.responderUserId === me && <>{!requestElapsed && <><button disabled={!settled} onClick={() => void session.action('ACCEPTED')}>Finalizar el chat</button><button disabled={!settled} onClick={() => void session.action('REJECTED')}>Seguir conversando</button></>}{(state.pendingAction === 'ACCEPTED' || state.pendingAction === 'REJECTED') && <p role="status">{state.pendingAction === 'ACCEPTED' ? 'Finalizando el chat…' : 'Enviando respuesta…'}</p>}</>}</aside>}
+    {historyVisible && request && <aside className="chat-panel" {...tapDraftFocus}><h3>{request.type === 'MUTUAL_COMPLETION' ? request.requesterUserId === me ? 'Cierre propuesto' : 'Te propusieron finalizar' : request.type === 'PARTNER_INACTIVITY' ? request.responderUserId === me ? 'Respondé para mantener el chat' : 'Reclamo por falta de respuesta' : 'Reclamo por ausencia pendiente'}</h3><p>{seconds(request.expiresAt) ? `Quedan ${seconds(request.expiresAt)}s.` : p.expiredCompletion ? 'La solicitud venció.' : 'La solicitud venció. Actualizando estado…'}</p>{!requestElapsed && request.type !== 'PARTNER_NO_SHOW' && <p>Pueden seguir conversando; un nuevo mensaje cancela la solicitud.</p>}{request.type === 'MUTUAL_COMPLETION' && request.responderUserId === me && <>{!requestElapsed && <><button disabled={!settled} onMouseDown={event => preserveTextDraftFocus(event, input.current)} onClick={() => void session.action('ACCEPTED')}>Finalizar el chat</button><button disabled={!settled} onMouseDown={event => preserveTextDraftFocus(event, input.current)} onClick={() => void session.action('REJECTED')}>Seguir conversando</button></>}{(state.pendingAction === 'ACCEPTED' || state.pendingAction === 'REJECTED') && <p role="status">{state.pendingAction === 'ACCEPTED' ? 'Finalizando el chat…' : 'Enviando respuesta…'}</p>}</>}</aside>}
     {historyVisible && p.inactivity && <button disabled={!settled} onClick={() => setDialog('inactivity')}>{partner || 'La otra persona'} no respondió</button>}
     {s && p.active && absoluteRemainingSeconds !== null && absoluteRemainingSeconds <= 600 && <p role={absoluteDeadlineElapsed ? 'status' : 'timer'} aria-live={absoluteDeadlineElapsed ? 'polite' : 'off'}>{absoluteDeadlineElapsed ? 'El plazo local terminó. Actualizando el estado del servidor…' : absoluteCountdownCopy(absoluteRemainingSeconds)}</p>}
     {s && (presentation === 'terminal-readable' || presentation === 'terminal-unavailable') && <aside className="chat-panel"><p>{endedCopy[s.endedReason ?? ''] ?? 'Este segundo chat ya no está activo.'}</p>{p.readable && s.readOnlyUntil && <p>Podés leerlo hasta {new Date(s.readOnlyUntil).toLocaleString('es-AR')}.</p>}{!p.readable && <p>El segundo chat no está disponible para lectura.</p>}</aside>}
@@ -272,10 +299,10 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     {historyVisible && state.historyLimited && <p>El historial visible puede estar limitado por el servidor.</p>}
     </div>
     {historyPending && <div className="chat-history second-chat-history-pending"><span className="startup-indicator" aria-hidden="true"/><p role="status">Cargando la conversación…</p></div>}
-    {historyVisible && <div className="chat-history"><ol className={`chat-timeline${presentation === 'terminal-readable' ? ' chat-timeline-retained' : ''}`} aria-label="Mensajes" ref={timeline} onScroll={() => { const l = timeline.current; if (l && !root.current?.hidden && (observedHeight.current === 0 || observedHeight.current === l.clientHeight)) { atBottom.current = l.scrollHeight-l.scrollTop-l.clientHeight < 100; if (atBottom.current) setUnseen(false); } }}>
+    {historyVisible && <div className="chat-history"><ol className={`chat-timeline${presentation === 'terminal-readable' ? ' chat-timeline-retained' : ''}`} aria-label="Mensajes" ref={timeline} {...tapDraftFocus} onScroll={() => { const l = timeline.current; if (l && !root.current?.hidden && (observedHeight.current === 0 || observedHeight.current === l.clientHeight)) { atBottom.current = l.scrollHeight-l.scrollTop-l.clientHeight < 100; if (atBottom.current) setUnseen(false); } }}>
       {state.messages.map((m, index, messages) => <li data-message-id={m.id} key={m.id} className={`chat-message-row ${m.senderId === me ? 'outgoing' : 'incoming'}${messages[index - 1]?.senderId === m.senderId ? ' chat-message-continuation' : ''}`}><ReplySwipe enabled={session.canSelectReply && !audioDirty && m.senderId !== me} label={partner ? `Responder mensaje de ${partner}` : 'Responder mensaje'} onReply={() => { setReply({ type:'MESSAGE',targetId:m.id,previewText:m.messageType === 'AUDIO' ? 'Mensaje de audio' : m.content,senderId:m.senderId,messageType:m.messageType,audioDurationMillis:m.audio?.durationMillis ?? null }); input.current?.focus({ preventScroll: true }); }}><article className={`chat-message ${m.senderId === me ? 'outgoing' : 'incoming'}`}>
       {m.replyTo && <blockquote className="chat-quote"><ReplyQuote navigate={() => navigateQuote(m.replyTo)} {...replyPreview(m.replyTo,me,state.partnerId,state.partnerName)}/></blockquote>}
-      {m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)}/> : <p>{m.content ?? 'Mensaje no compatible.'}</p>}<time dateTime={m.sentAt}>{new Date(m.sentAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</time></article></ReplySwipe>
+      {m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)} draft={input}/> : <p>{m.content ?? 'Mensaje no compatible.'}</p>}<time dateTime={m.sentAt}>{new Date(m.sentAt).toLocaleTimeString('es-AR',{hour:'2-digit',minute:'2-digit'})}</time></article></ReplySwipe>
       {m.senderId === me ? m.reactionType && <span className="chat-received-heart" role="img" aria-label={(partner || 'La otra persona') + ' reaccionó con corazón'}><ChatIcon name="heart"/></span> : <ReactionLane pending={state.reactions[m.id] === 'pending'} failed={state.reactions[m.id] === 'error'} confirmed={m.reactionType === 'HEART'} eligible={p.active && !p.expired && eligible.has(m.id)} disabled={!ordinary} react={() => session.react(m.id)}/>}</li>)}
       {p.active && !p.expired && state.deliveries.map((d, index) => {
         // Only the head can block dispatch, so only the head offers retry or edit.
@@ -298,6 +325,6 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
         onKeyDown={event => submitChatOnEnter(event, composing.current, textEnabled && chatMessageText(draft))}/>{microphone}<TextSendButton draft={input} className="chat-icon-button chat-send" disabled={!textEnabled || !chatMessageText(draft)}><ChatIcon name="send"/></TextSendButton></div></>}</AudioComposer>
     </form>}
     {(shownDialog === 'safety' || shownDialog === 'block') && <ConfirmDialog kind={shownDialog} verifying={verification === 'checking'} busy={state.busy && state.pendingAction !== 'prepare-safety'} pending={state.pendingAction === shownDialog} disabled={state.blocked || verification !== 'ready'} feedback={verification === 'failed' ? <p role="alert">No pudimos verificar el chat. <button type="button" onClick={() => void openSafety(shownDialog)}>Reintentar verificación</button></p> : error} close={() => { session.dismissMutationError(); closeSafety(); }} confirm={body => { if (verification === 'ready') confirmAction(shownDialog,body); }}/>}
-    {(shownDialog === 'completion' || shownDialog === 'inactivity') && <ResolutionDialog partner={partner} kind={shownDialog} busy={state.busy} disabled={state.blocked} feedback={error} pendingLabel={state.pendingAction === shownDialog ? shownDialog === 'completion' ? 'Enviando solicitud…' : 'Enviando reclamo…' : undefined} close={() => { session.dismissMutationError(); setDialog(null); }} confirm={() => confirmAction(shownDialog)}/>}
+    {(shownDialog === 'completion' || shownDialog === 'inactivity') && <ResolutionDialog partner={partner} kind={shownDialog} busy={state.busy} disabled={state.blocked} feedback={error} pendingLabel={state.pendingAction === shownDialog ? shownDialog === 'completion' ? 'Enviando solicitud…' : 'Enviando reclamo…' : undefined} close={() => { if (shownDialog === 'completion') completionIntent('cancel'); session.dismissMutationError(); setDialog(null); }} confirm={() => { if (shownDialog === 'completion') completionIntent('submit'); confirmAction(shownDialog); }}/>}
   </section>{showProfile && <PartnerProfile controller={controller} matchId={matchId} partnerName={state.partnerName || null} onBack={() => setProfileOpen(false)} disabled={false} menu={safetyMenu(true)}/>}</>;
 }

@@ -1,5 +1,5 @@
-import { StrictMode } from 'react';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StrictMode, useRef } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { MessageAudio, stopAudioWithin } from './MessageAudio';
 
@@ -178,4 +178,37 @@ it('an explicit stop scoped to another container leaves this player alone',async
   act(()=>stopAudioWithin(elsewhere));
   expect(screen.getByRole('button',{name:'Pausar audio'})).toBeVisible();
   elsewhere.remove();
+});
+// The owning chat's draft keeps its focus (and an open virtual keyboard) across playback controls.
+// fireEvent.mouseDown returns false only when the browser's focus transfer was actually cancelled.
+function Owned({ owner = true, preview = false }: { owner?: boolean; preview?: boolean }) {
+  const draft=useRef<HTMLTextAreaElement>(null);
+  return <StrictMode><MessageAudio source="https://media.test/original" durationMillis={7000} refresh={preview ? undefined : async()=>null} draft={preview ? undefined : draft}/>
+    <textarea aria-label="Mensaje" ref={owner ? draft : undefined}/><textarea aria-label="Detalle ajeno"/></StrictMode>;
+}
+const control=(name: string)=>screen.getByRole('button',{name});
+it('keeps an owning focused draft through play, cancel, pause, seek, replay and retry with one playback per action',async()=>{
+  render(<Owned/>);const draft=screen.getByRole('textbox',{name:'Mensaje'});draft.focus();
+  const press=async(name: string)=>{expect(fireEvent.mouseDown(control(name),{button:0})).toBe(false);fireEvent.click(control(name));await act(async()=>{});expect(draft).toHaveFocus();};
+  await press('Reproducir audio');expect(play).toHaveBeenCalledTimes(1);
+  await press('Cancelar carga de audio');expect(control('Reproducir audio')).toBeVisible();expect(play).toHaveBeenCalledTimes(1);
+  await press('Reproducir audio');metadata(audio());fireEvent.playing(audio());expect(play).toHaveBeenCalledTimes(2);
+  await press('Pausar audio');expect(control('Reproducir audio')).toBeVisible();expect(play).toHaveBeenCalledTimes(2);
+  // Native range seeking keeps its own pointer, drag and keyboard behavior.
+  const seek=screen.getByRole('slider');expect(fireEvent.mouseDown(seek,{button:0})).toBe(true);
+  fireEvent.change(seek,{target:{value:'4'}});expect(audio().currentTime).toBe(4);draft.focus();
+  await press('Reproducir audio');metadata(audio());expect(audio().currentTime).toBe(4);fireEvent.playing(audio());expect(play).toHaveBeenCalledTimes(3);
+  fireEvent.ended(audio());await press('Reproducir audio de nuevo');expect(play).toHaveBeenCalledTimes(4);
+  const failed=audio();Object.defineProperty(failed,'error',{value:{code:3}});fireEvent.error(failed);
+  expect(screen.getByRole('alert')).toHaveTextContent('decodificar');
+  await press('Reproducir audio');expect(play).toHaveBeenCalledTimes(5);expect(audio()).not.toBe(failed);
+});
+it('never focuses its draft, nor holds an unrelated textarea or the recording preview',async()=>{
+  const view=render(<Owned/>);
+  expect(fireEvent.mouseDown(control('Reproducir audio'),{button:0})).toBe(true);expect(document.body).toHaveFocus();
+  fireEvent.click(control('Reproducir audio'));await act(async()=>{});expect(document.body).toHaveFocus();
+  view.unmount();render(<Owned owner={false}/>);screen.getByRole('textbox',{name:'Detalle ajeno'}).focus();
+  expect(fireEvent.mouseDown(control('Reproducir audio'),{button:0})).toBe(true);
+  cleanup();render(<Owned preview/>);screen.getByRole('textbox',{name:'Mensaje'}).focus();
+  expect(fireEvent.mouseDown(control('Reproducir audio'),{button:0})).toBe(true);
 });
