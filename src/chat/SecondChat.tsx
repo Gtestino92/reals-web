@@ -27,6 +27,12 @@ const endedCopy: Record<string,string> = {
   SECOND_CHAT_NO_CONVERSATION_STARTED: 'El chat terminó porque no comenzaron a conversar.', SECOND_CHAT_NO_SHOW: 'La otra persona no se presentó.',
   SECOND_CHAT_ABSOLUTE_TIMEOUT: 'Terminó el tiempo del segundo chat.',
 };
+function absoluteCountdownCopy(remainingSeconds: number) {
+  const inSeconds = remainingSeconds <= 60;
+  const amount = inSeconds ? remainingSeconds : Math.ceil(remainingSeconds / 60);
+  const unit = inSeconds ? 'segundo' : 'minuto';
+  return `El segundo chat termina en ${amount} ${unit}${amount === 1 ? '' : 's'}.`;
+}
 function ResolutionDialog({ kind, partner, ...actions }: { kind: 'completion' | 'inactivity'; partner: string | undefined } & Pick<ComponentProps<typeof ConfirmDialogActions>, 'busy' | 'disabled' | 'feedback' | 'pendingLabel' | 'close' | 'confirm'>) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const dialog = ref.current; dialog?.showModal(); return () => dialog?.close(); },[]);
@@ -193,6 +199,8 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     if (key !== boundaryKey.current) { boundaryKey.current = key; if (key) void session.refresh(); }
   },[s,now,session]);
   const request = p.pending ?? p.claim, seconds = (time: string) => Math.max(0,Math.ceil((Date.parse(time)-now)/1000));
+  const absoluteRemainingSeconds = s ? seconds(s.absoluteExpiresAt) : null;
+  const absoluteDeadlineElapsed = p.expired || absoluteRemainingSeconds === 0;
   const me = session.me, eligible = session.eligible;
   const navigateQuote = (citation: { type: string; targetId: string } | null | undefined) => {
     return revealCitation(root.current, timeline.current, atBottom, citation);
@@ -258,7 +266,7 @@ function SecondChatView({ controller, connectionId, matchId, onHome, navigation,
     {s && historyVisible && presentation === 'waiting' && <aside className="chat-panel"><h3>Esperando a {partner || 'la otra persona'}</h3>{s.myAttendanceStatus === 'LATE' && <p>Llegaste tarde.</p>}<p>Podés mandar mensajes mientras esperás.</p>{p.noShow && <button disabled={!settled} onClick={() => void session.action('no-show')}>{partner || 'La otra persona'} no se presentó</button>}{state.pendingAction === 'no-show' && <p role="status">Enviando reclamo…</p>}{p.cutoff && <p>La ventana para entrar terminó. Podés volver a Inicio.</p>}</aside>}
     {historyVisible && request && <aside className="chat-panel"><h3>{request.type === 'MUTUAL_COMPLETION' ? request.requesterUserId === me ? 'Cierre propuesto' : 'Te propusieron finalizar' : request.type === 'PARTNER_INACTIVITY' ? request.responderUserId === me ? 'Respondé para mantener el chat' : 'Reclamo por falta de respuesta' : 'Reclamo por ausencia pendiente'}</h3><p>{seconds(request.expiresAt) ? `Quedan ${seconds(request.expiresAt)}s.` : p.expiredCompletion ? 'La solicitud venció.' : 'La solicitud venció. Actualizando estado…'}</p>{!requestElapsed && request.type !== 'PARTNER_NO_SHOW' && <p>Pueden seguir conversando; un nuevo mensaje cancela la solicitud.</p>}{request.type === 'MUTUAL_COMPLETION' && request.responderUserId === me && <>{!requestElapsed && <><button disabled={!settled} onClick={() => void session.action('ACCEPTED')}>Finalizar el chat</button><button disabled={!settled} onClick={() => void session.action('REJECTED')}>Seguir conversando</button></>}{(state.pendingAction === 'ACCEPTED' || state.pendingAction === 'REJECTED') && <p role="status">{state.pendingAction === 'ACCEPTED' ? 'Finalizando el chat…' : 'Enviando respuesta…'}</p>}</>}</aside>}
     {historyVisible && p.inactivity && <button disabled={!settled} onClick={() => setDialog('inactivity')}>{partner || 'La otra persona'} no respondió</button>}
-    {s && p.active && seconds(s.absoluteExpiresAt) <= 600 && <p role="status">{p.expired ? 'El plazo local terminó. Actualizando el estado del servidor…' : `El segundo chat termina en ${Math.ceil(seconds(s.absoluteExpiresAt)/60)} minutos.`}</p>}
+    {s && p.active && absoluteRemainingSeconds !== null && absoluteRemainingSeconds <= 600 && <p role={absoluteDeadlineElapsed ? 'status' : 'timer'} aria-live={absoluteDeadlineElapsed ? 'polite' : 'off'}>{absoluteDeadlineElapsed ? 'El plazo local terminó. Actualizando el estado del servidor…' : absoluteCountdownCopy(absoluteRemainingSeconds)}</p>}
     {s && (presentation === 'terminal-readable' || presentation === 'terminal-unavailable') && <aside className="chat-panel"><p>{endedCopy[s.endedReason ?? ''] ?? 'Este segundo chat ya no está activo.'}</p>{p.readable && s.readOnlyUntil && <p>Podés leerlo hasta {new Date(s.readOnlyUntil).toLocaleString('es-AR')}.</p>}{!p.readable && <p>El segundo chat no está disponible para lectura.</p>}</aside>}
     {presentation === 'unavailable' && <aside className="chat-panel"><p>No se puede entrar en este momento. La ventana de entrada puede haber terminado.</p></aside>}
     {historyVisible && state.historyLimited && <p>El historial visible puede estar limitado por el servidor.</p>}

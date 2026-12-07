@@ -15,6 +15,74 @@ function mount(h: Harness, partnerName: string | null = 'María') {
 }
 const ready = async () => screen.findByRole('textbox', { name: 'Mensaje' });
 
+it('presents absolute expiry in minutes then seconds without changing the expiry lifecycle', async () => {
+  const h = secondHarness();
+  const session = new SecondChatSession(h.controller, 'connection', 'm', 'me', 'María');
+  const onHome = vi.fn();
+  await session.refresh();
+
+  const deadline = Date.parse(h.status.absoluteExpiresAt);
+  const clock = vi.spyOn(session, 'now', 'get').mockReturnValue(deadline - 601000);
+  // Hold server reconciliation so the local countdown can be inspected.
+  const refresh = vi.spyOn(session, 'refresh').mockResolvedValue(undefined);
+  const chat = () => <SecondChat controller={h.controller} connectionId="connection" matchId="m" partnerName="María" restoredSession={session} onHome={onHome}/>;
+  const view = render(chat());
+
+  try {
+    await ready();
+    expect(screen.queryByRole('timer')).toBeNull();
+    refresh.mockClear();
+
+    const cases = [
+      [600000, '10 minutos'],
+      [120000, '2 minutos'],
+      [61000, '2 minutos'],
+      [60001, '2 minutos'],
+      [60000, '60 segundos'],
+      [59000, '59 segundos'],
+      [2000, '2 segundos'],
+      [1000, '1 segundo'],
+      [1, '1 segundo'],
+    ] as const;
+
+    for (const [remainingMillis, copy] of cases) {
+      clock.mockReturnValue(deadline - remainingMillis);
+      view.rerender(chat());
+      const timer = screen.getByRole('timer');
+      expect(timer).toHaveTextContent(`El segundo chat termina en ${copy}.`);
+      expect(timer).toHaveAttribute('aria-live', 'off');
+    }
+
+    expect(refresh).not.toHaveBeenCalled();
+    expect(onHome).not.toHaveBeenCalled();
+
+    // Keep the view mounted only to inspect its existing expiry feedback.
+    const deferExpiry = vi.spyOn(session, 'checkAbsoluteExpiry').mockImplementation(() => {});
+    try {
+      clock.mockReturnValue(deadline);
+      view.rerender(chat());
+      expect(screen.queryByRole('timer')).toBeNull();
+      const notice = screen.getByText('El plazo local terminó. Actualizando el estado del servidor…');
+      expect(notice).toHaveAttribute('role', 'status');
+      expect(notice).toHaveAttribute('aria-live', 'polite');
+      expect(session.getSnapshot().status?.chatStatus).toBe('ACTIVE');
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      deferExpiry.mockRestore();
+    }
+
+    // The real session still owns the unchanged local-expiry Home return.
+    act(() => session.checkAbsoluteExpiry());
+    expect(onHome).toHaveBeenCalledOnce();
+    expect(onHome).toHaveBeenCalledWith('El segundo chat venció.');
+    expect(h.request.mock.calls.some(call => call[2] === 'POST')).toBe(false);
+  } finally {
+    view.unmount();
+    refresh.mockRestore();
+    clock.mockRestore();
+  }
+});
+
 it('shows one restrained loading status with the header, then the chat, without a skeleton', async () => {
   const h = secondHarness(); mount(h);
   const region = screen.getByRole('region', { name: 'Segundo chat' });
