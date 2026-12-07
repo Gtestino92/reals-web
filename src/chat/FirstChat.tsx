@@ -20,6 +20,7 @@ import {
   submitChatOnEnter,
   TextSendButton,
   preserveTextDraftFocus,
+  useTapDraftFocus,
   RecoveryButton,
   DeliveryRetryButton,
 } from './ChatControls';
@@ -63,6 +64,8 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
   const root = useRef<HTMLElement>(null), timeline = useRef<HTMLOListElement>(null), nearBottom = useRef(true), text = useRef<HTMLTextAreaElement>(null), heading = useRef<HTMLHeadingElement>(null);
   const composing = useRef(false), observedHeight = useRef(0);
   const { attach: setText, resize: resizeInput } = useChatDraftHeight(text, draft);
+  // Ordinary taps on messages keep this chat's already focused draft (see useTapDraftFocus).
+  const tapDraftFocus = useTapDraftFocus(text);
   useChatViewport(root, timeline, nearBottom, observedHeight, !preparing, resizeInput);
   useEffect(() => {
     const owner = controller.sessionSignal;
@@ -310,11 +313,11 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     {state.historyLimited && <p>Se cargaron los últimos 500 mensajes. El servidor no ofrece acceso a páginas anteriores.</p>}
     </div>
     <div className="chat-history">
-    <ol className="chat-timeline" aria-label="Mensajes" ref={timeline} onScroll={() => { const l = timeline.current; if (l && (observedHeight.current === 0 || observedHeight.current === l.clientHeight)) nearBottom.current = l.scrollHeight-l.scrollTop-l.clientHeight < 100; if (nearBottom.current) setUnseen(false); }}>
+    <ol className="chat-timeline" aria-label="Mensajes" ref={timeline} {...tapDraftFocus} onScroll={() => { const l = timeline.current; if (l && (observedHeight.current === 0 || observedHeight.current === l.clientHeight)) nearBottom.current = l.scrollHeight-l.scrollTop-l.clientHeight < 100; if (nearBottom.current) setUnseen(false); }}>
       {state.messages.map((m, index, messages) => <li data-message-id={m.id} key={m.id} className={`chat-message-row ${m.senderId === me ? 'outgoing' : 'incoming'}${messages[index - 1]?.senderId === m.senderId ? ' chat-message-continuation' : ''}`}>
         <ReplySwipe enabled={session.canSelectReply && !audioDirty && m.senderId !== me && ((m.messageType === 'TEXT' && !!m.content) || (m.messageType === 'AUDIO' && !!m.audio))} label={`Responder mensaje de ${chat?.partner.displayName ?? 'tu match'}`} onReply={() => beginReply({ type: 'MESSAGE', targetId: m.id, senderId: m.senderId, messageType: m.messageType, audioDurationMillis: m.audio?.durationMillis ?? null }, m.messageType === 'AUDIO' ? 'Mensaje de audio' : m.content ?? '')}><article className={m.senderId === me ? 'chat-message outgoing' : 'chat-message incoming'}>
         {m.replyTo && <blockquote className="chat-quote"><ReplyQuote navigate={() => navigateQuote(m.replyTo)} {...replyPreview(m.replyTo,me,chat?.partner.userId,chat?.partner.displayName)}/></blockquote>}
-        {m.messageType === 'TEXT' && m.content ? <p>{m.content}</p> : m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)}/> : <p>Mensaje no compatible.</p>}
+        {m.messageType === 'TEXT' && m.content ? <p>{m.content}</p> : m.messageType === 'AUDIO' && m.audio ? <MessageAudio source={m.audio.url} durationMillis={m.audio.durationMillis} refresh={() => session.renewAudio(m.id)} draft={text}/> : <p>Mensaje no compatible.</p>}
         <time dateTime={m.sentAt}>{new Date(m.sentAt).toLocaleTimeString('es-AR',{ hour: '2-digit',minute:'2-digit' })}</time>
         </article></ReplySwipe>
         {m.senderId === me ? m.reactionType && <span className="chat-received-heart" role="img" aria-label={(partner || 'La otra persona') + ' reaccionó con corazón'}><ChatIcon name="heart"/></span> : <ReactionLane pending={state.reactions[m.id] === 'pending'} failed={state.reactions[m.id] === 'error'} confirmed={m.reactionType === 'HEART'} eligible={eligible.has(m.id)} disabled={!ordinary || audioDirty} react={() => session.react(m.id)}/>}

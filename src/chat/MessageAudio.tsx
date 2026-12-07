@@ -1,6 +1,7 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { ChatIcon } from './ChatIcon';
 import { formatAudioClock as clock } from './audioDuration';
+import { preserveTextDraftFocus } from './ChatControls';
 
 type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'failed';
 const STOP = 'reals-audio-stop';
@@ -14,9 +15,14 @@ export function stopAudioWithin(container: Node | null | undefined) {
   if (container instanceof Element || container instanceof Document) container.querySelectorAll('audio').forEach(audio => audio.pause());
 }
 
-/** Accessible player for sent messages and the local draft preview. The preview passes no renewal and its own failure copy. */
-export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje de audio', loadError }: {
+/**
+ * Accessible player for sent messages and the local draft preview. The preview passes no renewal and its own failure copy.
+ * `draft` names the owning chat's text draft: a pointer on the play/pause control keeps that draft's existing focus
+ * (and an open virtual keyboard) without ever focusing it. The recording preview passes none and keeps native focus.
+ */
+export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje de audio', loadError, draft }: {
   source: string; durationMillis: number; refresh?: (() => Promise<string | null>) | undefined; label?: string; loadError?: string;
+  draft?: RefObject<HTMLTextAreaElement | null> | undefined;
 }) {
   const slot=useRef<HTMLDivElement>(null), latest=useRef({source,refresh}); latest.current={source,refresh};
   const [state,setState]=useState({phase:'idle' as Phase,position:0,duration:durationMillis/1000,error:''});
@@ -98,7 +104,7 @@ export function MessageAudio({ source, durationMillis, refresh, label = 'Mensaje
 
   return <div className="chat-playback" role="group" aria-label={label} data-phase={state.phase}>
     <div ref={slot} hidden />
-    <div className="chat-playback-row"><button type="button" className="chat-icon-button" aria-label={state.phase==='loading'?'Cancelar carga de audio':state.phase==='playing'?'Pausar audio':state.phase==='ended'?'Reproducir audio de nuevo':'Reproducir audio'} onClick={play}>
+    <div className="chat-playback-row"><button type="button" className="chat-icon-button" aria-label={state.phase==='loading'?'Cancelar carga de audio':state.phase==='playing'?'Pausar audio':state.phase==='ended'?'Reproducir audio de nuevo':'Reproducir audio'} onMouseDown={event=>preserveTextDraftFocus(event,draft?.current)} onClick={play}>
       {state.phase==='loading'?<span className="chat-spinner" role="status" aria-label="Cargando audio"/>:<ChatIcon name={state.phase==='playing'?'pause':'play'}/>}</button>
       <output aria-live="off" aria-label="Tiempo de audio">{clock(Math.min(state.position,state.duration))} / {clock(state.duration)}</output></div>
     <input type="range" aria-label="Posición del audio" aria-valuetext={`${clock(Math.min(state.position,state.duration))} de ${clock(state.duration)}`} min={0} max={Math.max(state.duration,.01)} step={.01} value={Math.min(state.position,state.duration)} disabled={!owner.current.audio || state.phase==='loading' || state.phase==='failed'} onChange={event=>{const audio=owner.current.audio;if(!audio)return;try{audio.currentTime=Number(event.target.value);update({position:audio.currentTime,...(state.phase==='ended'?{phase:'paused'}:{})});}catch{update({error:'No pudimos cambiar la posición del audio.'});}}}/>

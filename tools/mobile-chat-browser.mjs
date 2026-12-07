@@ -7,6 +7,8 @@ const base = process.argv.find(arg => arg.startsWith('--url='))?.slice(6) ?? 'ht
 const baseline = process.argv.includes('--baseline');
 const geometryOnly = process.argv.includes('--geometry');
 const focusBaseline = process.argv.includes('--focus-baseline');
+// Optional M9 check: native touch taps on an ordinary bubble keep an already focused draft and never focus it.
+const focusTaps = process.argv.includes('--focus-taps');
 const directory = 'artifacts/mobile-chat';
 const draft = 'Estoy escribiendo un borrador que debería conservarse. '.repeat(17).trim();
 const question = '¿Qué aprendiste de la última conversación que te hizo cambiar de opinión?';
@@ -129,9 +131,10 @@ try {
       }
     }
 
-    for (const check of geometryOnly || focusBaseline ? ['send'] : baseline ? ['layout'] : ['layout', 'send']) for (const chat of ['first', 'second']) {
+    for (const check of focusTaps ? ['taps'] : geometryOnly || focusBaseline ? ['send'] : baseline ? ['layout'] : ['layout', 'send']) for (const chat of ['first', 'second']) {
       for (const [width, height, scheme] of [[360, 780, 'light'], [430, 900, 'dark'], [1280, 800, 'light']]) {
         if (focusBaseline && width !== 360) continue;
+        if (focusTaps && width >= 768) continue;
         second.messages = [...messages];
         await metrics(width, height);
         await call('Emulation.setTouchEmulationEnabled', { enabled: width < 768 });
@@ -200,6 +203,21 @@ try {
         await until("document.querySelectorAll('.chat-timeline li').length === 48 && !!document.querySelector('textarea')");
         await settle();
         const normal = await inspect();
+        if (check === 'taps') {
+          const draftFocused = "document.activeElement === document.querySelector('.chat-composer textarea')";
+          const bubble = await evaluate("[...document.querySelectorAll('.chat-message p')].at(-1).getBoundingClientRect().toJSON()");
+          await evaluate("document.querySelector('.chat-composer textarea').focus()");
+          await tap(bubble);
+          await settle();
+          assert.equal(await evaluate(draftFocused), true, 'a bubble tap moved focus out of the draft');
+          await evaluate("document.querySelector('.chat-composer textarea').blur()");
+          await tap(bubble);
+          await settle();
+          assert.equal(await evaluate(draftFocused), false, 'a bubble tap focused an unfocused draft');
+          console.log(JSON.stringify({ chat, width, taps: 'draft focus preserved and never initiated' }));
+          await evaluate('window.unmountChatFixture()');
+          continue;
+        }
         if (check === 'send') {
           if (width >= 768 && !geometryOnly) {
             await setDraft('Envío con teclado');
