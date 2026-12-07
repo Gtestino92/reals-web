@@ -1,5 +1,17 @@
 # Android-first migration and First Chat parity
 
+## Web build identification
+
+PLATFORM-LIMITED. Android revision `83e4ef7` defines native application
+versions in `app/build.gradle.kts`; its `HomeAccountSection.kt` does not
+display a Cloudflare deployment revision.
+
+Web Account displays the validated short commit SHA embedded at build
+time from Cloudflare Pages metadata, or an explicit unidentified-build
+fallback. No network request, account mutation or authentication change
+is introduced. Focused environment and Account tests cover the metadata
+validation and presentation. Hosted mobile verification remains pending.
+
 ## Shared contacts review search and sorting
 
 No equivalent contact-review surface was found in Android revision

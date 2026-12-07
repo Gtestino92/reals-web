@@ -43,6 +43,21 @@ it('dismisses an idle password dialog on browser Back without sending a mutation
   act(() => window.dispatchEvent(new PopStateEvent('popstate')));
   expect(screen.queryByRole('dialog')).toBeNull(); expect(controller.request).not.toHaveBeenCalled();
 });
+it.each([
+  ['e4b3334', 'e4b3334'],
+  ['', 'sin identificador'],
+  ['invalid', 'sin identificador'],
+])('shows the compiled Web revision without fetching it (%s)', (revision, expected) => {
+  vi.stubEnv('VITE_REALS_BUILD_SHA', revision);
+  try {
+    mount();
+    expect(screen.getByText('Versión web:')).toHaveTextContent(`Versión web: ${expected}`);
+    expect(controller.request).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it('shows standalone account actions and confirms sign-out', () => {
   mount(); expect(screen.getByRole('button', { name: 'Volver a Inicio' }).parentElement?.tagName).toBe('HEADER');
   expect(screen.queryByRole('button', { name: 'Cuenta' })).toBeNull();
