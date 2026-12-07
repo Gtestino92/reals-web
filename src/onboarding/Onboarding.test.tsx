@@ -62,8 +62,7 @@ it('creates once, preserves the setup editor through history, and restores photo
   const form = screen.getByRole('form',{name:'Datos del perfil'});
   const city = within(form).getByLabelText('Ciudad');
   fireEvent.change(city,{target:{value:'Rosario'}});
-  expect(screen.getAllByRole('button',{name:'Activar perfil'})).toHaveLength(1);
-  expect(screen.getByRole('button',{name:'Activar perfil'})).toBeDisabled();
+  expect(screen.queryByRole('button',{name:'Activar perfil'})).toBeNull();
   act(()=>history.back());
   await waitFor(()=>expect(edit).toHaveFocus());
   act(()=>history.forward());
@@ -486,7 +485,7 @@ it('loads saved preferences and saves only the filter contract, surviving a remo
   const entry = await screen.findByRole('button',{ name:'Preferencias' }); await waitFor(() => expect(entry).toBeEnabled()); fireEvent.click(entry);
   await screen.findByRole('form',{ name:'Preferencias de búsqueda' }); expect(screen.getByLabelText('Intención')).toHaveValue('FRIENDSHIP');
 });
-it.each(['PATCH','DELETE','PUT'])('routes authoritative INACTIVE after ACTIVE mutation %s', async method => {
+it.each(['PATCH','DELETE','PUT'])('leaves ACTIVE management for the setup surface after an authoritative INACTIVE from %s', async method => {
   const original = fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async (input, options) => {
     const response = await original(input, options);
@@ -502,11 +501,12 @@ it.each(['PATCH','DELETE','PUT'])('routes authoritative INACTIVE after ACTIVE mu
     fireEvent.change(within(form).getByLabelText(method === 'PUT' ? 'Intención' : 'Ciudad'), { target:{ value:method === 'PUT' ? 'FRIENDSHIP' : 'Rosario' } });
     fireEvent.submit(form);
   }
-  await screen.findByText('Estado: INACTIVE');
-  expect(screen.getByRole('form',{name:method === 'PUT' ? 'Preferencias de búsqueda' : 'Datos del perfil'})).toBeVisible();
-  await waitFor(() => expect(screen.getByRole('button',{name:'Volver a Inicio'})).toBeEnabled());
-  fireEvent.click(screen.getByRole('button',{name:'Volver a Inicio'}));
   await screen.findByRole('heading',{name:'Completá tu perfil'});
+  expect(screen.getByText('Tu perfil está inactivo')).toBeVisible();
+  expect(screen.queryByRole('heading',{name:method === 'PUT' ? 'Preferencias' : 'Tu perfil'})).toBeNull();
+  expect(screen.queryByRole('heading',{name:'Datos y preferencias'})).toBeNull();
+  expect(history.state.trail).toEqual(['home']);
+  expect(writes(method)).toHaveLength(1);
 });
 it('blocks back navigation during a pending mutation and retains input on failure', async () => {
   const original = fetcher.getMockImplementation()!; let finish: ((response:Response) => void) | undefined;
@@ -567,8 +567,10 @@ it('stops Home polling while editing and reconciles on resume', async () => {
   await act(async () => { await vi.advanceTimersByTimeAsync(15000); }); expect(fetcher).not.toHaveBeenCalled();
   vi.useRealTimers(); profile = { ...profile!, status:'DRAFT' };
   fireEvent(window.document,new Event('visibilitychange'));
-  await screen.findByText('Estado: DRAFT');
-  expect(screen.getByRole('form',{name:'Preferencias de búsqueda'})).toBeVisible();
+  await screen.findByRole('heading',{name:'Completá tu perfil'});
+  expect(screen.getByText('Tu perfil está en borrador')).toBeVisible();
+  expect(screen.queryByRole('heading',{name:'Preferencias'})).toBeNull();
+  expect(history.state.trail).toEqual(['home']);
 });
 it('does not expose password changes for Google-only identities', async () => {
   user = { ...user, providerData:[{ providerId:'google.com',uid:'g',displayName:null,email:null,phoneNumber:null,photoURL:null }] };
@@ -2278,7 +2280,7 @@ it.each(['DRAFT', 'INACTIVE', 'ACTIVE', null])('keeps one manual-auth loader thr
 });
 
 const activationPosts = () => fetcher.mock.calls.filter(([path]) => path === '/api/me/profile/activation');
-const unsavedGuidance = 'Guardá los cambios de tus datos y preferencias antes de activar el perfil.';
+const requests = (target: string, method = 'GET') => fetcher.mock.calls.filter(([path, options]) => path === target && (options?.method ?? 'GET') === method);
 async function openSetupEditor() {
   await screen.findByRole('heading', { name: 'Completá tu perfil' });
   const entry = screen.getByRole('button', { name: 'Editar datos y preferencias' });
@@ -2287,20 +2289,129 @@ async function openSetupEditor() {
   expect(await screen.findByRole('heading', { name: 'Datos y preferencias' })).toBeVisible();
 }
 const visibleActivation = () => within(screen.getByRole('region', { name: 'Activación del perfil' }));
-it('activates an eligible DRAFT once from its details editor and retires the editor entry', async () => {
+// An ACTIVE profile whose next photo write is confirmed by the backend as DRAFT.
+function photoMakesDraft(options: { hold?: boolean; lose?: boolean } = {}) {
+  const base = fetcher.getMockImplementation()!;
+  let release: (() => void) | undefined;
+  fetcher.mockImplementation(async (input, init) => {
+    if (!(init?.body instanceof FormData)) return base(input, init);
+    if (options.hold) await new Promise<void>(resolve => { release = resolve; });
+    list = [{ ...initialPhoto, moderationStatus: 'PENDING' }]; profile = { ...profile!, status: 'DRAFT' };
+    if (options.lose) throw new TypeError('offline after write');
+    return json(list[0]);
+  });
+  return () => release?.();
+}
+async function uploadFromManagement() {
+  list = [initialPhoto];
+  await openManagement('Tu perfil'); await screen.findByRole('form', { name: 'Datos del perfil' });
+  fireEvent.change(screen.getByLabelText('Reemplazar foto 1'), { target: { files: [new File(['jpeg'], 'photo.jpg', { type: 'image/jpeg' })] } });
+  fireEvent.click(screen.getByRole('button', { name: 'Confirmar recorte' }));
+}
+
+it('moves a confirmed ACTIVE→DRAFT photo replacement to the main setup surface after the write reconciles', async () => {
+  const release = photoMakesDraft({ hold: true });
+  await uploadFromManagement();
+  await waitFor(() => expect(requests('/api/me/profile/photos/photo/file', 'PUT')).toHaveLength(1));
+  // The pending write keeps its owning management surface.
+  expect(screen.getByRole('heading', { name: 'Tu perfil' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Volver a Inicio' })).toBeDisabled();
+  const bootstraps = requests('/api/me/bootstrap').length, profileReads = requests('/api/me/profile').length;
+  await act(async () => release());
+  expect(await screen.findByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  // Reconciliation read the confirmed profile and photos before the surface was retired.
+  expect(requests('/api/me/profile').length).toBeGreaterThan(profileReads);
+  expect(requests('/api/me/bootstrap')).toHaveLength(bootstraps);
+  expect(screen.getByText('Tu perfil está en borrador')).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Tu perfil' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Datos y preferencias' })).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(history.state.trail).toEqual(['home']);
+  expect(screen.getByRole('button', { name: 'Eliminar foto 1' })).toBeVisible();
+  expect(requests('/api/me/profile/photos/photo/file', 'PUT')).toHaveLength(1);
+});
+it('keeps an uncertain ACTIVE→DRAFT photo write on its management surface until the status check settles it', async () => {
+  photoMakesDraft({ lose: true });
+  await uploadFromManagement();
+  expect(await screen.findByText('Estado: DRAFT')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Tu perfil' })).toBeVisible();
+  expect(screen.getByRole('alert')).toHaveTextContent('No pudimos confirmar el resultado.');
+  expect(screen.getByRole('button', { name: 'Volver a Inicio' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Consultar estado' }));
+  expect(await screen.findByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  expect(history.state.trail).toEqual(['home']);
+  expect(requests('/api/me/profile/photos/photo/file', 'PUT')).toHaveLength(1);
+});
+it('hands a confirmed DRAFT Home read to setup without «Completar perfil» or another bootstrap, keeping interactions', async () => {
+  profile = { ...initialProfile, status: 'ACTIVE' };
+  const base = fetcher.getMockImplementation()!;
+  const interactions = { ...emptyHome().activeInteractionsSummary, activeInitialCount: 1 };
+  fetcher.mockImplementation(async (path, options) => {
+    // The backend downgraded the profile after bootstrap; Home's own read is the first to confirm it.
+    if (path === '/api/me/home/snapshot') {
+      profile = { ...profile!, status: 'DRAFT' };
+      return json(snapshotSample({ ...emptyHome(), profileStatus: 'DRAFT', activeInteractionsSummary: interactions }, profile, homeStatus()));
+    }
+    if (path === '/api/me/home') return json({ ...emptyHome(), profileStatus: profile?.status ?? null, activeInteractionsSummary: interactions });
+    return base(path, options);
+  });
+  mount();
+  expect(await screen.findByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Inicio: interacciones vigentes' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Completar perfil' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Buscar chat' })).toBeNull();
+  expect(requests('/api/me/bootstrap')).toHaveLength(1);
+  expect(history.state.trail).toEqual(['home']);
+});
+it('retires an obsolete ACTIVE-management trail on resume and keeps it retired through Back and Forward', async () => {
+  installQuestions();
+  await openManagement('Tu perfil');
+  const preview = await screen.findByRole('button', { name: 'Vista previa de mi perfil' }); await waitFor(() => expect(preview).toBeEnabled());
+  fireEvent.click(preview);
+  await screen.findByRole('heading', { name: 'Vista previa de mi perfil' });
+  expect(history.state.trail).toEqual(['home', 'profile', 'my-profile-preview']);
+  profile = { ...profile!, status: 'DRAFT' };
+  await act(async () => window.document.dispatchEvent(new Event('visibilitychange')));
+  expect(await screen.findByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  expect(history.state.trail).toEqual(['home']);
+  for (const move of [() => history.back(), () => history.forward(), () => history.back()]) {
+    await act(async () => { move(); await new Promise(resolve => setTimeout(resolve, 30)); });
+    expect(history.state.trail).toEqual(['home']);
+    expect(screen.getByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+    for (const name of ['Tu perfil', 'Vista previa de mi perfil', 'Datos y preferencias']) expect(screen.queryByRole('heading', { name })).toBeNull();
+  }
+});
+it('does not restore an obsolete ACTIVE-management entry after reload with a DRAFT profile', async () => {
+  history.replaceState({ owner: 'previous-document', trail: ['home', 'profile'] }, '', '/');
+  history.pushState({ owner: 'previous-document', trail: ['home', 'profile', 'my-profile-preview'] }, '', '/');
+  profile = { ...initialProfile }; mount();
+  expect(await screen.findByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  expect(history.state.trail).toEqual(['home']);
+  await act(async () => { history.back(); await new Promise(resolve => setTimeout(resolve, 30)); });
+  expect(history.state.trail).toEqual(['home']);
+  expect(screen.getByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'Tu perfil' })).toBeNull();
+});
+it('keeps activation out of «Datos y preferencias» and activates the persisted profile from setup once', async () => {
   profile = { ...initialProfile }; mount(); await openSetupEditor();
+  expect(screen.getAllByRole('form').map(form => form.getAttribute('aria-label'))).toEqual(['Datos del perfil', 'Preferencias de búsqueda']);
+  expect(screen.getByRole('button', { name: 'Volver a fotos y activación' })).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Activación del perfil' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Activar perfil' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Ir a la verificación de email' })).toBeNull();
+  const entry = screen.getByRole('button', { name: 'Editar datos y preferencias', hidden: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a fotos y activación' }));
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Completá tu perfil' })).toBeVisible());
+  expect(entry).toHaveFocus();
   expect(screen.getAllByRole('region', { name: 'Activación del perfil' })).toHaveLength(1);
-  const forms = screen.getAllByRole('form').map(form => form.getAttribute('aria-label'));
-  expect(forms).toEqual(['Datos del perfil', 'Preferencias de búsqueda']);
   const activate = visibleActivation().getByRole('button', { name: 'Activar perfil' });
-  expect(screen.getByRole('form', { name: 'Preferencias de búsqueda' }).compareDocumentPosition(activate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   await waitFor(() => expect(activate).toBeEnabled());
   fireEvent.click(activate); fireEvent.click(activate);
   await screen.findByRole('button', { name: 'Buscar chat' });
   expect(activationPosts()).toHaveLength(1);
+  for (const method of ['PATCH', 'PUT']) expect(writes(method)).toHaveLength(0);
   expect(history.state.trail).toEqual(['home']);
-  expect(screen.getByRole('heading', { name: 'Inicio' })).toBeVisible();
-  act(() => history.back());
+  act(() => history.forward());
   await waitFor(() => expect(history.state.trail).toEqual(['home']));
   expect(screen.getByRole('heading', { name: 'Inicio' })).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'Datos y preferencias' })).toBeNull();
@@ -2321,83 +2432,58 @@ it('cannot reopen the DRAFT editor through Forward after activating from the set
   expect(activationPosts()).toHaveLength(1);
 });
 it.each([
-  ['Datos del perfil', 'Ciudad', 'Rosario'],
-  ['Preferencias de búsqueda', 'Intención', 'FRIENDSHIP'],
-])('blocks activation over unsaved %s on both surfaces until the form is saved', async (formName, label, value) => {
+  ['Datos del perfil', 'Ciudad', 'Rosario', 'PATCH'],
+  ['Preferencias de búsqueda', 'Intención', 'FRIENDSHIP', 'PUT'],
+])('activates the persisted profile without requiring or submitting unsaved %s edits', async (formName, label, value, method) => {
   profile = { ...initialProfile }; mount(); await openSetupEditor();
-  const activate = visibleActivation().getByRole('button', { name: 'Activar perfil' });
-  await waitFor(() => expect(activate).toBeEnabled());
   const form = screen.getByRole('form', { name: formName });
   fireEvent.change(within(form).getByLabelText(label), { target: { value } });
-  expect(activate).toBeDisabled();
-  expect(activate).toHaveAccessibleDescription(unsavedGuidance);
-  fireEvent.click(activate);
   fireEvent.click(screen.getByRole('button', { name: 'Volver a fotos y activación' }));
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Completá tu perfil' })).toBeVisible());
-  const setupActivate = visibleActivation().getByRole('button', { name: 'Activar perfil' });
-  expect(setupActivate).toBeDisabled();
-  expect(setupActivate).toHaveAccessibleDescription(unsavedGuidance);
-  fireEvent.click(setupActivate);
-  expect(activationPosts()).toHaveLength(0);
-  act(() => history.forward());
-  await waitFor(() => expect(screen.getByRole('heading', { name: 'Datos y preferencias' })).toBeVisible());
-  expect(within(form).getByLabelText(label)).toHaveValue(value);
-  fireEvent.submit(form);
-  await within(form).findByText('Cambios guardados.');
-  const saved = visibleActivation().getByRole('button', { name: 'Activar perfil' });
-  await waitFor(() => expect(saved).toBeEnabled());
-  expect(screen.queryByText(unsavedGuidance)).toBeNull();
-  fireEvent.click(saved);
-  await screen.findByRole('button', { name: 'Buscar chat' });
-  expect(activationPosts()).toHaveLength(1);
-});
-it('serializes editor activation behind a pending details save', async () => {
-  profile = { ...initialProfile };
-  const base = fetcher.getMockImplementation()!;
-  let finish: (() => void) | undefined;
-  fetcher.mockImplementation((path, options) => path === '/api/me/profile' && options?.method === 'PATCH'
-    ? new Promise<Response>(resolve => { finish = () => resolve(base(path, options)); }) : base(path, options));
-  mount(); await openSetupEditor();
   const activate = visibleActivation().getByRole('button', { name: 'Activar perfil' });
   await waitFor(() => expect(activate).toBeEnabled());
-  const form = screen.getByRole('form', { name: 'Datos del perfil' });
-  fireEvent.change(within(form).getByLabelText('Ciudad'), { target: { value: 'Rosario' } });
-  fireEvent.submit(form);
-  await waitFor(() => expect(finish).toBeDefined());
-  expect(activate).toBeDisabled();
-  fireEvent.click(activate);
-  expect(activationPosts()).toHaveLength(0);
-  await act(async () => finish?.());
-  await within(form).findByText('Cambios guardados.');
-  await waitFor(() => expect(activate).toBeEnabled());
+  expect(screen.queryByText(/Guardá los cambios/)).toBeNull();
   fireEvent.click(activate);
   await screen.findByRole('button', { name: 'Buscar chat' });
   expect(activationPosts()).toHaveLength(1);
-  expect(JSON.parse(String(writes('PATCH')[0]?.[1]?.body))).toMatchObject({ city: 'Rosario' });
+  expect(writes(method)).toHaveLength(0);
+  expect(profile).toMatchObject({ city: initialProfile.city, intention: initialProfile.intention, status: 'ACTIVE' });
 });
-it('guides an unverified DRAFT from the editor to the existing verification section without new requests', async () => {
+it('keeps an open DRAFT editor and its unsaved draft through an unchanged-status background refresh', async () => {
+  profile = { ...initialProfile }; mount(); await openSetupEditor();
+  const form = screen.getByRole('form', { name: 'Datos del perfil' }), city = within(form).getByLabelText('Ciudad');
+  fireEvent.change(city, { target: { value: 'Rosario' } });
+  city.focus();
+  const reads = requests('/api/me/profile').length;
+  await act(async () => window.document.dispatchEvent(new Event('visibilitychange')));
+  await waitFor(() => expect(requests('/api/me/profile').length).toBeGreaterThan(reads));
+  await waitFor(() => expect(window.document.querySelector('.onboarding')).toHaveAttribute('aria-busy', 'false'));
+  expect(screen.getByRole('heading', { name: 'Datos y preferencias' })).toBeVisible();
+  expect(screen.getByRole('form', { name: 'Datos del perfil' })).toBe(form);
+  expect(city).toHaveValue('Rosario');
+  expect(history.state.trail.at(-1)).toBe('setup-details');
+  expect(activationPosts()).toHaveLength(0);
+});
+it('keeps unverified activation guidance on setup only and posts nothing', async () => {
   profile = { ...initialProfile }; Object.defineProperty(user, 'emailVerified', { value: false, configurable: true });
   mount(); await openSetupEditor();
+  expect(screen.queryByRole('button', { name: 'Activar perfil' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Ir a la verificación de email' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a fotos y activación' }));
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Completá tu perfil' })).toBeVisible());
   const activate = visibleActivation().getByRole('button', { name: 'Activar perfil' });
-  await waitFor(() => expect(visibleActivation().getByRole('button', { name: 'Ir a la verificación de email' })).toBeEnabled());
   expect(activate).toBeDisabled();
   expect(activate).toHaveAccessibleDescription('Verificá tu email y presioná «Ya verifiqué» antes de activar el perfil.');
-  const requests = fetcher.mock.calls.length, reloads = vi.mocked(user.reload).mock.calls.length;
-  fireEvent.click(visibleActivation().getByRole('button', { name: 'Ir a la verificación de email' }));
-  await waitFor(() => expect(screen.getByRole('region', { name: 'Verificá tu email' })).toHaveFocus());
-  expect(screen.getByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
-  expect(screen.queryByRole('button', { name: 'Ir a la verificación de email' })).toBeNull();
-  expect(fetcher.mock.calls).toHaveLength(requests);
-  expect(user.reload).toHaveBeenCalledTimes(reloads);
+  fireEvent.click(activate);
   expect(activationPosts()).toHaveLength(0);
 });
-it.each(['rejected', 'uncertain'] as const)('keeps %s activation recovery in the editor through resume', async outcome => {
+it.each(['rejected', 'uncertain'] as const)('keeps %s setup activation recovery through resume', async outcome => {
   profile = { ...initialProfile };
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation((path, options) => path === '/api/me/profile/activation'
     ? outcome === 'rejected' ? Promise.resolve(json({ code: 'PROFILE_PHOTOS_REQUIRED', message: 'Profile must have at least 2 validated photos' }, 409)) : Promise.reject(new TypeError('offline'))
     : base(path, options));
-  mount(); await openSetupEditor();
+  mount(); await screen.findByRole('heading', { name: 'Completá tu perfil' });
   const section = visibleActivation();
   const activate = section.getByRole('button', { name: 'Activar perfil' });
   await waitFor(() => expect(activate).toBeEnabled());
@@ -2409,17 +2495,17 @@ it.each(['rejected', 'uncertain'] as const)('keeps %s activation recovery in the
   expect(screen.getAllByRole('button', { name: 'Consultar estado' })).toEqual([check]);
   if (outcome === 'uncertain') expect(activate).toBeDisabled(); else expect(activate).toBeEnabled();
   await act(async () => window.document.dispatchEvent(new Event('visibilitychange')));
-  expect(screen.getByRole('heading', { name: 'Datos y preferencias' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
   expect(section.getByRole('alert')).toBe(alert);
   if (outcome === 'uncertain') { expect(activate).toBeDisabled(); fireEvent.click(activate); }
   expect(activationPosts()).toHaveLength(1);
   fireEvent.click(check);
   await waitFor(() => expect(section.queryByRole('alert')).toBeNull());
   await waitFor(() => expect(activate).toBeEnabled());
-  expect(history.state.trail.at(-1)).toBe('setup-details');
+  expect(history.state.trail).toEqual(['home']);
   expect(activationPosts()).toHaveLength(1);
 });
-it('reconciles a lost successful editor activation as ACTIVE without reposting', async () => {
+it('reconciles a lost successful setup activation as ACTIVE without reposting', async () => {
   profile = { ...initialProfile };
   const base = fetcher.getMockImplementation()!;
   fetcher.mockImplementation((path, options) => {
@@ -2427,7 +2513,7 @@ it('reconciles a lost successful editor activation as ACTIVE without reposting',
     profile = { ...initialProfile, status: 'ACTIVE' };
     return Promise.reject(new TypeError('offline after write'));
   });
-  mount(); await openSetupEditor();
+  mount(); await screen.findByRole('heading', { name: 'Completá tu perfil' });
   const activate = visibleActivation().getByRole('button', { name: 'Activar perfil' });
   await waitFor(() => expect(activate).toBeEnabled());
   fireEvent.click(activate);
@@ -2436,31 +2522,13 @@ it('reconciles a lost successful editor activation as ACTIVE without reposting',
   expect(history.state.trail).toEqual(['home']);
   expect(activationPosts()).toHaveLength(1);
 });
-it('keeps an unsaved editor draft and its activation guard through a healthy resume', async () => {
-  profile = { ...initialProfile }; mount(); await openSetupEditor();
-  const activate = visibleActivation().getByRole('button', { name: 'Activar perfil' });
-  await waitFor(() => expect(activate).toBeEnabled());
-  const form = screen.getByRole('form', { name: 'Datos del perfil' }), city = within(form).getByLabelText('Ciudad');
-  fireEvent.change(city, { target: { value: 'Rosario' } });
-  city.focus();
-  const reads = fetcher.mock.calls.filter(([path]) => path === '/api/me/profile').length;
-  await act(async () => window.document.dispatchEvent(new Event('visibilitychange')));
-  await waitFor(() => expect(fetcher.mock.calls.filter(([path]) => path === '/api/me/profile').length).toBeGreaterThan(reads));
-  await waitFor(() => expect(window.document.querySelector('.onboarding')).toHaveAttribute('aria-busy', 'false'));
-  expect(screen.getByRole('form', { name: 'Datos del perfil' })).toBe(form);
-  expect(city).toHaveValue('Rosario');
-  expect(activate).toBeDisabled();
-  expect(activate).toHaveAccessibleDescription(unsavedGuidance);
-  expect(history.state.trail.at(-1)).toBe('setup-details');
-  expect(activationPosts()).toHaveLength(0);
-});
-it('drops an editor activation response that settles after sign-out', async () => {
+it('drops a setup activation response that settles after sign-out', async () => {
   profile = { ...initialProfile };
   const base = fetcher.getMockImplementation()!;
   let finish: ((response: Response) => void) | undefined, signal: AbortSignal | null | undefined;
   fetcher.mockImplementation((path, options) => path === '/api/me/profile/activation'
     ? new Promise(resolve => { finish = resolve; signal = options?.signal; }) : base(path, options));
-  mount(); await openSetupEditor();
+  mount(); await screen.findByRole('heading', { name: 'Completá tu perfil' });
   const activate = visibleActivation().getByRole('button', { name: 'Activar perfil' });
   await waitFor(() => expect(activate).toBeEnabled());
   fireEvent.click(activate);

@@ -225,3 +225,31 @@ it('explains the saved framing immediately before the crop actions', async () =>
   const note = screen.getByText('La foto se guardará con este encuadre. Si después querés modificarlo, tendrás que volver a subir la imagen.');
   expect(note.nextElementSibling).toContainElement(screen.getByRole('button', { name: 'Usar foto' }));
 });
+it('keeps one confirmation button sized for both labels while processing and blocks duplicate confirmation', async () => {
+  let settle: ((failed: boolean) => void) | undefined;
+  const confirm = vi.fn(() => new Promise<void>((resolve, reject) => { settle = failed => failed ? reject(new Error('upload failed')) : resolve(); }));
+  const cancel = vi.fn();
+  render(<CropDialog file={fileFrom(png())} onCancel={cancel} onConfirm={confirm}/>);
+  await prepared();
+  const button = screen.getByRole('button', { name: 'Usar foto' });
+  // Both labels are always rendered in the button, so CSS can reserve the wider one before processing.
+  expect([...button.children].map(label => [label.textContent, label.getAttribute('aria-hidden')])).toEqual([['Usar foto', 'false'], ['Procesando…', 'true']]);
+  expect(button).toHaveClass('crop-confirm');
+  fireEvent.click(button);
+  const processing = await screen.findByRole('button', { name: 'Procesando…' });
+  expect(processing).toBe(button);
+  expect(processing).toBeDisabled();
+  expect([...button.children].map(label => label.getAttribute('aria-hidden'))).toEqual(['true', 'false']);
+  await waitFor(() => expect(confirm).toHaveBeenCalledOnce());
+  fireEvent.click(processing);
+  expect(screen.getByRole('button', { name: 'Cancelar' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+  expect(cancel).not.toHaveBeenCalled();
+  await act(async () => settle?.(true));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo completar el recorte o la carga.');
+  expect(screen.getByRole('button', { name: 'Usar foto' })).toBe(button);
+  expect(button).toBeEnabled();
+  expect(confirm).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
+  expect(cancel).toHaveBeenCalledOnce();
+});

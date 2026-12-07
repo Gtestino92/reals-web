@@ -252,6 +252,44 @@ it('ignores preference ordering and enables only actual filter changes', () => {
   fireEvent.click(screen.getByRole('checkbox', { name:'Mujeres' })); expect(save).toBeEnabled();
   fireEvent.click(screen.getByRole('checkbox', { name:'Mujeres' })); expect(save).toBeDisabled();
 });
+it('reports unsaved filters with the same order-independent comparison that enables saving', () => {
+  const onDirtyChange = vi.fn(), dirty = () => onDirtyChange.mock.lastCall?.[0];
+  const { update } = mount({ profile:{ ...existing,lookingForGenders:['FEMALE','MALE'] },mode:'filters',onDirtyChange });
+  const save = screen.getByRole('button', { name:'Guardar cambios' });
+  expect(dirty()).toBe(false); expect(save).toBeDisabled();
+  // Unchecking and checking again reorders the selection without changing it.
+  fireEvent.click(screen.getByRole('checkbox', { name:'Mujeres' })); expect(dirty()).toBe(true); expect(save).toBeEnabled();
+  fireEvent.click(screen.getByRole('checkbox', { name:'Mujeres' })); expect(dirty()).toBe(false); expect(save).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Intención'), { target:{ value:'FRIENDSHIP' } }); expect(dirty()).toBe(true); expect(save).toBeEnabled();
+  fireEvent.change(screen.getByLabelText('Intención'), { target:{ value:'DATE' } }); expect(dirty()).toBe(false); expect(save).toBeDisabled();
+  update({ profile:{ ...existing,lookingForGenders:['MALE','FEMALE'],maxDistanceKm:80 } });
+  expect(screen.getByLabelText(/Distancia máxima/)).toHaveValue('80');
+  expect(dirty()).toBe(false); expect(save).toBeDisabled();
+});
+it('reports normalization-equivalent details as clean, also through a compatible refresh, and real edits as dirty', () => {
+  const onDirtyChange = vi.fn(), dirty = () => onDirtyChange.mock.lastCall?.[0];
+  const { update } = mount({ profile:existing,mode:'details',onDirtyChange });
+  const save = screen.getByRole('button', { name:'Guardar cambios' });
+  expect(dirty()).toBe(false);
+  fireEvent.change(screen.getByLabelText('Nombre visible'), { target:{ value:'  Ana  ' } });
+  expect(dirty()).toBe(false); expect(save).toBeDisabled();
+  // An equivalent draft follows a confirmed server change instead of becoming a stale difference.
+  update({ profile:{ ...existing,displayName:'Beatriz' } });
+  expect(screen.getByLabelText('Nombre visible')).toHaveValue('Beatriz'); expect(dirty()).toBe(false);
+  fireEvent.change(screen.getByLabelText('Ciudad'), { target:{ value:'Rosario' } });
+  expect(dirty()).toBe(true); expect(save).toBeEnabled();
+  update({ profile:{ ...existing,displayName:'Beatriz',bio:'Servidor' } });
+  expect(screen.getByLabelText('Ciudad')).toHaveValue('Rosario'); expect(dirty()).toBe(true);
+  fireEvent.change(screen.getByLabelText('Ciudad'), { target:{ value:'Madrid ' } });
+  expect(dirty()).toBe(false); expect(save).toBeDisabled();
+});
+it('keeps any typed creation input as an unsaved draft', () => {
+  const onDirtyChange = vi.fn();
+  mount({ onDirtyChange });
+  expect(onDirtyChange.mock.lastCall?.[0]).toBe(false);
+  fireEvent.change(screen.getByLabelText('Nombre visible'), { target:{ value:' ' } });
+  expect(onDirtyChange.mock.lastCall?.[0]).toBe(true);
+});
 
 it('keeps a stable inline confirmation slot and hides old success while editing', () => {
   const { update } = mount({ profile:existing,mode:'details' });

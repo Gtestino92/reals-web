@@ -123,7 +123,7 @@ export function CropDialog({ file, onCancel, onConfirm }: { file: File; onCancel
     <div className="crop-actions">
       <button type="button" className="login-button login-outlined" disabled={busy} onClick={cancel}>Cancelar</button>
       <button type="button" className="login-button login-outlined" disabled={busy || !ready || !!failed} onClick={() => { releaseGesture(); updateCrop(initialCrop); }}>Restablecer</button>
-      <button type="button" className="login-button login-primary" disabled={busy || !ready || !!failed} onClick={() => {
+      <button type="button" className="login-button login-primary crop-confirm" disabled={busy || !ready || !!failed} onClick={() => {
         if (!bitmap || lock.current || !ready || failed) return;
         const own = generation.current;
         lock.current = true; setBusy(true); setError(''); releaseGesture();
@@ -131,7 +131,9 @@ export function CropDialog({ file, onCancel, onConfirm }: { file: File; onCancel
         void exportCrop(bitmap,zoom,x,y).then(blob => { if (generation.current === own) return onConfirm(blob); })
           .catch(() => { if (generation.current === own) setError('No se pudo completar el recorte o la carga. Revisá el estado y volvé a intentar.'); })
           .finally(() => { if (generation.current === own) { lock.current = false; setBusy(false); } });
-      }}>{busy ? 'Procesando…' : 'Usar foto'}</button>
+      }}>{/* Both labels share one grid cell, so the button is always as wide as the longer one and keeps its row. */}
+        <span aria-hidden={busy}>Usar foto</span><span aria-hidden={!busy}>Procesando…</span>
+      </button>
     </div>
     {error && <p role="alert">{error}</p>}
   </dialog>;

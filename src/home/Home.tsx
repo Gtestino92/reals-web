@@ -33,7 +33,7 @@ import { reconcileHiddenFirstChats } from './hiddenFirstChats';
 import { InstallGuidance } from './InstallGuidance';
 import './home.css';
 import { AccountSection } from './AccountSection';
-import { useHomeNavigation } from './useHomeNavigation';
+import { activeManagementDestination, useHomeNavigation } from './useHomeNavigation';
 import type { HomeNavigation } from './useHomeNavigation';
 import { isProfileQuestions } from '../profile/questions/ProfileQuestions';
 import { updateFor } from '../notifications/activityPolicy';
@@ -160,7 +160,7 @@ export function Home({ active = true, controller, onCompleteProfile, onChatActiv
   const navigation = providedNavigation ?? localNavigation;
   // Draft setup owns its shared history and renders questions outside this nested Home.
   // The DRAFT setup editor has no Home surface: after activation its entry shows the overview.
-  const surface = navigation.destination === 'second-chat' || navigation.destination === 'home' || navigation.destination === 'activity' || navigation.destination === 'setup-details' || (delegateProfileQuestions && (isProfileQuestions(navigation.destination) || navigation.destination === 'my-profile-preview')) ? null : navigation.destination;
+  const surface = navigation.destination === 'second-chat' || navigation.destination === 'home' || navigation.destination === 'activity' || navigation.destination === 'setup-details' || (delegateProfileQuestions && (isProfileQuestions(navigation.destination) || navigation.destination === 'my-profile-preview' || activeManagementDestination(navigation.destination))) ? null : navigation.destination;
   const retiredSetupEntry = !delegateProfileQuestions && navigation.destination === 'setup-details';
   useLayoutEffect(() => {
     // Replace the obsolete entry in place so Back/Forward cannot reopen a DRAFT editor.
@@ -272,6 +272,15 @@ function HomeOverview({ nested = false, preparingFirst, preparationFailure, onAd
   useEffect(() => {
     if (active && automaticFirst) onOpenChat(automaticFirst, true);
   }, [active, automaticFirst, onOpenChat]);
+  // A settled Home read confirming this profile as DRAFT/INACTIVE hands it to setup (App routes it there),
+  // so no «Completar perfil» bootstrap is needed. Open chats, restoration and pending reads finish first.
+  const handOff = !nested && active && !chatOpen && !busy && !blocked && !returnRead && restoration.ready && !automaticFirst
+    ? model?.home.profileStatus : undefined;
+  useLayoutEffect(() => {
+    if (handOff !== 'DRAFT' && handOff !== 'INACTIVE') return;
+    const current = controller.getSnapshot().profile;
+    if (current?.status === 'ACTIVE') controller.installProfile({ ...current, status: handOff });
+  }, [handOff, controller]);
   const waiting = !!m?.inQueue || searchPhase !== 'idle';
   const adminBlocked = blocked || returnMode === 'mandatory' || !!pendingFirst || restoringChat || waiting ||
     !!restoration.error;

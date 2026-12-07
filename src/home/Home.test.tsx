@@ -376,9 +376,25 @@ it('clears Home and ignores late requests after an external sign-out', async () 
   await screen.findByRole('button', { name: 'Ingresar' }); await act(async () => finish(json(homeStatus())));
   expect(screen.queryByText('Hola, Lucía')).toBeNull(); expect(writes()).toHaveLength(0);
 });
-it('preserves summaries when authoritative profile changes to DRAFT', async () => {
-  mount(); await ready(); profile.status = 'DRAFT'; home.profileStatus = 'DRAFT'; home.pendingActions = [{ type: 'VISUAL_REVIEW', matchId: 'm', chatId: null }];
-  refreshView(); await screen.findByText('Tu perfil está en borrador'); expect(await screen.findByRole('button', { name: 'Ver Actividad' })).toBeVisible(); expect(search()).toBeDisabled();
+it('hands an authoritative DRAFT refresh to the setup surface and keeps its interactions there', async () => {
+  mount(); await ready();
+  const base = fetcher.getMockImplementation()!;
+  const full = () => ({ ...profile, birthDate: '1995-01-01', gender: 'FEMALE', lookingForGenders: ['MALE'], intention: 'DATE', city: 'Córdoba', countryCode: 'AR', bio: '', preferredMinAge: 18, preferredMaxAge: 45, maxDistanceKm: 50, authenticityVerificationStatus: 'STALE' });
+  fetcher.mockImplementation(async (url, options) => {
+    if (url === '/api/me/profile') return json(full());
+    if (url === '/api/me/profile/photos') return json([]);
+    if (url === '/api/reference/countries') return json([{ code: 'AR', displayName: 'Argentina' }]);
+    return base(url, options);
+  });
+  profile.status = 'DRAFT'; home.profileStatus = 'DRAFT'; home.pendingActions = [{ type: 'VISUAL_REVIEW', matchId: 'm', chatId: null }];
+  refreshView();
+  expect(await screen.findByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Inicio: interacciones vigentes' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Ver Actividad' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Completar perfil' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Buscar chat' })).toBeNull();
+  expect(fetcher.mock.calls.filter(([url]) => url === '/api/me/bootstrap')).toHaveLength(1);
+  expect(history.state.trail).toEqual(['home']);
 });
 it.each(['version','due'])('refreshes full Home for a status %s change', async mode => {
   vi.useFakeTimers();

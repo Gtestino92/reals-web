@@ -185,3 +185,23 @@ it('ignores a retired selector callback when a pending Back restoration settles'
     await waitFor(() => expect(result.current.destination).toBe('account'));
   } finally { window.removeEventListener('popstate', traversal); }
 });
+it('retires an ACTIVE-management trail in place, without a guard or a new entry', () => {
+  let blocked = false;
+  const { result } = renderHook(() => useHomeNavigation(() => !blocked));
+  act(() => result.current.open('profile')); act(() => result.current.open('my-profile-preview'));
+  expect(result.current.trailIncludesActiveManagement).toBe(true);
+  const length = history.length, owner = history.state.owner;
+  blocked = true;
+  act(() => result.current.retireToHome());
+  expect(result.current.destination).toBe('home');
+  expect(result.current.trailIncludesActiveManagement).toBe(false);
+  expect(history.state).toEqual({ owner, trail: ['home'] });
+  expect(history.length).toBe(length);
+});
+it('does not treat setup or interaction trails as ACTIVE management', () => {
+  const { result } = renderHook(() => useHomeNavigation(() => true));
+  for (const destination of ['setup-details', 'my-profile-preview', 'profile-questions', 'activity'] as const) {
+    act(() => result.current.open(destination));
+    expect(result.current.trailIncludesActiveManagement).toBe(false);
+  }
+});
