@@ -131,7 +131,7 @@ With Vite on 5187 and `CONTACT_PLAYWRIGHT_ANCHOR` set, `node tools/first-chat-ex
 
 ## Physical QA scenarios (not yet executed)
 
-Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09 and BUG-10 passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md), [admin security](admin-security.md) and the [pending-work register](pending-work.md)). Every checklist below is **not yet executed**. Synthetic browser harnesses and jsdom do not establish these results.
+Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09 and BUG-10 passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md), [admin security](admin-security.md) and the [pending-work register](pending-work.md)). The checklists below describe remaining or broader scenarios; developer-confirmed checks listed above are no longer pending. Synthetic browser harnesses and jsdom do not establish these results.
 
 ### Login presentation (Chrome Android, Safari iOS)
 

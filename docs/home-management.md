@@ -21,7 +21,7 @@ References: [backend profile contracts](../../reals-backend/docs/commons/api.md#
 
 ## Open items
 
-- Open chats defer the ACTIVE→DRAFT transition by design; no test opens a chat during a status change. W7-R physical QA is pending (see the parity matrix).
+- Open chats defer the ACTIVE→DRAFT transition by design; no test opens a chat during a status change. W7-R physical QA passed (developer-confirmed; see the parity matrix).
 - Switching directly between details and filters changes their mode-specific form subtree; writes stay locked during revalidation.
 - Physical touch, real mobile browsers, live Firebase and live backend moderation are not validated for these surfaces; existing evidence is unit tests and synthetic headless Chrome.
 

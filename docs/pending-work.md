@@ -8,7 +8,7 @@ Status vocabulary: **physical QA pending**, **open** (work or investigation not 
 
 | ID | Item | Status | Details |
 | --- | --- | --- | --- |
-| M5–M10 | M6 Second Chat absolute-expiry warning, M7 available audio quota, M8 preview horizontal overflow, M9 composer focus (BUG-06), M10 landscape overflow menu (BUG-05). M5 is not described in Web docs. | Physical QA passed (developer-confirmed) | Parity matrix areas [6](android-parity-matrix.md#6-profile-editing-photos-questions-affinities-preview-and-declared-location), [11](android-parity-matrix.md#11-first-chat), [12](android-parity-matrix.md#12-second-chat), [13](android-parity-matrix.md#13-shared-chat-behavior-delivery-focus-layout-and-terminal-navigation) |
+| M5–M10 | M6 Second Chat absolute-expiry warning, M7 available audio quota, M8 preview horizontal overflow, M9 composer focus (BUG-06), M10 landscape overflow menu (BUG-05). M5 exposes the compiled frontend revision in Cuenta ([PR #122](https://github.com/Gtestino92/reals-web/pull/122)). | Physical QA passed (developer-confirmed) | Parity matrix areas [6](android-parity-matrix.md#6-profile-editing-photos-questions-affinities-preview-and-declared-location), [11](android-parity-matrix.md#11-first-chat), [12](android-parity-matrix.md#12-second-chat), [13](android-parity-matrix.md#13-shared-chat-behavior-delivery-focus-layout-and-terminal-navigation) |
 | W8–W9 | Admin moderation workspace and evidence audio | Physical QA passed (developer-confirmed) | [admin security](admin-security.md) |
 | W7 | Activation from the DRAFT details editor | Failed physical QA (misunderstood requirements); superseded by W7-R | [history](https://github.com/Gtestino92/reals-web/blob/96169f3f5b16eda7879e13f6e96e5523be661881/docs/android-parity-matrix.md#w7--activation-from-the-draft-details-editor-bug-08) |
 | W7-R | Activation only on the main DRAFT setup surface; ACTIVE→DRAFT returns there after pending operations settle | Physical QA passed (developer-confirmed) | [matrix area 5](android-parity-matrix.md#5-profile-setup-activation-and-activedraft-transitions) |
@@ -26,7 +26,7 @@ Status vocabulary: **physical QA pending**, **open** (work or investigation not 
 
 | ID | Item | Status | Details |
 | --- | --- | --- | --- |
-| P3.15 | iOS vCard / Contact Picker integration | Deferred | [matrix area 14](android-parity-matrix.md#14-shared-contacts-deliberate-web-first-feature) |
+| P3.15 | iOS contact import: vCard implemented; native picker capability and file-dialog validation pending | Physical QA blocked: only Google appeared on iOS. Verify DEV vCard build flag and redeploy before retrying. | [matrix area 14](android-parity-matrix.md#14-shared-contacts-deliberate-web-first-feature) |
 | — | Future phone ownership verification and contact exclusions | Deferred product decision; backend-owned | [shared contacts and exclusions](../../reals-backend/docs/technical-debt-prod.md#shared-social-contacts-and-contact-based-exclusions) |
 | — | Scheduling action contract proposal (report only) | Future backend decision; not implemented | [matrix area 10](android-parity-matrix.md#10-scheduling-coordination) |
 
