@@ -95,6 +95,10 @@ Activation (environment configuration, last observed 2026-11-16, UNVERIFIED sinc
 
 `tools/` contains manual browser harnesses (native Chrome over CDP, and Playwright Chrome/WebKit for chat-send timing, chat transition, First Chat exit and shared contacts). CI never runs them. Each one drives the real React components through a synthetic session and synthetic HTTP, so never point one at a hosted backend or a real account. Start Vite on the port the harness expects (`npm run dev -- --host 127.0.0.1 --port <port> --strictPort`), then run `node tools/<harness>.mjs`. Generated screenshots and JSON go to the ignored `artifacts/` directory; reviewed captures worth keeping are committed under `docs/evidence/` or `docs/shared-contacts/` (`first-chat-exit-browser.mjs` writes into `docs/evidence/first-chat-exit/` directly). Run only the harnesses relevant to a change, and only when authorized. A harness result is simulated browser validation, not physical-device QA. A `--baseline`/`--before` mode reproduces historical comparison evidence and needs the matching older checkout. Ports, engines, flags, environment variables (including the external Playwright anchors `CONTACT_PLAYWRIGHT_ANCHOR`/`PLAYWRIGHT_MODULE`; never install Playwright into this project), fixtures, outputs and cleanup candidates are listed in [tools/README.md](../tools/README.md). The subsections below keep only what each harness is for and its historical results.
 
+Diagnostics policy: `tools/browser-diagnostics.mjs` records CDP runtime exceptions (including unhandled rejections), console errors and warnings, browser log entries, failed or canceled resources and HTTP ≥ 400 as category/count reports only — never console arguments, URLs, payloads or credentials. Uncaught exceptions fail the run. Expected negative-scenario statuses (for example scripted 403/409/503) must be classified explicitly, never suppressed. Chromium's `beforeunload-no-user-gesture` intervention in synthetic reload scenarios is a harness diagnostic, not an application exception. Measurement assertions must test the measured object.
+
+Known broken legacy harnesses (per the pre-cleanup navigation review; results must not be counted as passing): `tools/first-chat-navigation.mjs` (incomplete standalone controller mock; fails Home-ready) and `tools/home-account-transitions.mjs` (stale affinity text selector). `tools/navigation-flicker-smoke.mjs` covers terminal Chat return through the actual App.
+
 ### Synthetic shared-contact validation
 
 Focused suites: `src/contacts/` plus `src/chat/sharedContacts.test.tsx`, the FirstChat/ChatSession and Account/Home navigation tests. The provider suite mocks GIS, People API pagination and `navigator.contacts`; all names, numbers and OAuth responses are synthetic, and the local fixture never contacts a real provider or Backend.
@@ -111,7 +115,7 @@ Historical result (synthetic fixtures with injected delays, base `3ac0c250`): pe
 
 With Vite on 5174 and local ownership opt-in disabled, `node tools/runtime-refinements-browser.mjs --cancellation` exercises the full Home surface against a loopback cross-origin server with 260 ms latency per OPTIONS and application response.
 
-Historical result (simulated latency, three fresh pages per condition): click to operational Home fell from about 1.67 s to about 1.14 s, and critical application calls from five in three stages to four in two. Cold TLS, Firebase credentials, radio startup, hosted and physical-device timings were not measured. Full table: [previous version](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/testing.md#synthetic-confirmed-cancellation); design rationale: [confirmed queue cancellation](runtime-refinements.md#confirmed-queue-cancellation).
+Historical result (simulated latency, three fresh pages per condition): click to operational Home fell from about 1.67 s to about 1.14 s, and critical application calls from five in three stages to four in two. Cold TLS, Firebase credentials, radio startup, hosted and physical-device timings were not measured. Full table: [previous version](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/testing.md#synthetic-confirmed-cancellation); design rationale: [confirmed queue cancellation](home-review.md#confirmed-queue-cancellation).
 
 ### Measuring post-send responsiveness
 
@@ -127,7 +131,7 @@ With Vite on 5187 and `CONTACT_PLAYWRIGHT_ANCHOR` set, `node tools/first-chat-ex
 
 ## Physical QA scenarios (not yet executed)
 
-Status of developer-confirmed physical QA: **M5–M10, W8 and W9 passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md) and [admin security](admin-security.md)). **W7-R, BUG-09 and BUG-10 are pending** physical QA (checklists in the [parity matrix](android-parity-matrix.md)). Every checklist below is **not yet executed**. Synthetic browser harnesses and jsdom do not establish these results.
+Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09 and BUG-10 passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md), [admin security](admin-security.md) and the [pending-work register](pending-work.md)). Every checklist below is **not yet executed**. Synthetic browser harnesses and jsdom do not establish these results.
 
 ### Login presentation (Chrome Android, Safari iOS)
 
@@ -185,6 +189,15 @@ Focused jsdom tests cover these paths; paint timing, mobile keyboards and real n
 - **Automatic Home return.** Accept a completion with a draft, a recording and a pending send. Home appears without any browser leave prompt, and the notice reports uncertain delivery when applicable.
 - **Contacts.** Return Home repeatedly: the contact invitation does not pop in again. A failed Contacts write keeps the card visible.
 - **Profile and preferences.** Save details and preferences with keyboard navigation. Focus lands on the save button (after a failure) or on the save status.
+
+### Hosted and device checks
+
+- Request cache and CORS preflight: from the deployed Web build with normal caching, repeat the same-URL sequence, switch accounts and withdraw access; correlate OPTIONS/GET counts with backend logs; verify fresh account-specific responses, denial and cache directives. Record aggregate timings and counts only.
+- Startup: cold and warm DEV navigation to Home response completion, recording the time before the first API request separately.
+- First Chat UI: Android/iOS virtual keyboard, real safe areas, touch and screen reader, long real conversations and authenticated history traversal across document boundaries (two-user protocol in [First Chat review](first-chat-review.md)).
+- Login and OTP: real Firebase/App Check/backend with the configured operator, physical keyboard and OTP autofill, assistive technology and other engines.
+- iOS Safari: shared-contact sources (P3.15 deferred), installation guidance and chat keyboard behavior.
+- Physical mobile toolbar/IME/safe area, full browser zoom (executed 200% cases scale root text only) and native tab favicon rendering.
 
 ### Administration (release gate)
 

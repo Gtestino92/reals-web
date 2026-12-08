@@ -88,6 +88,8 @@ The operator chose grant retention on internal mode changes: **switching the dis
 - **Success feedback.** Starts only after grant issuance **and** backend status confirmation, lasts 400 ms, and is cancelled by expiry, context replacement, page exit, cancellation or unmount. It never renews a grant. Revalidated retained grants skip it. The code stays only in component memory during the attempt.
 - **Lifecycle.** pagehide clears unfinished input; a persisted pageshow rechecks status, not TOTP. Healthy admin lists refresh on foreground only when idle, unblocked and with no selected review, keeping evidence, forms and confirmations; failed reads keep contextual "Consultar estado".
 - **Login continuity.** `LoginScreen` stays mounted across checking, authentication and backend loading, so the transition is not a component swap. Protected content still requires ready backend state.
+- **Foreground reads.** `AdminStore.load(true)` is a non-destructive foreground GET: it keeps rows, diagnostics and pagination while awaiting the server, excludes overlapping foreground reads, and lets a deliberate selection or navigation supersede it. A transient failure keeps context, blocks stale decisions and offers explicit recovery; authorization failures still remove private data. Explicit post-mutation reconciliation keeps its blocking behavior. Pagination clamps to the available pages instead of resetting on each returned array.
+- **OTP presentation.** States are idle, pending, invalid, confirmed success and complete. A sixth digit or a paste claims the request synchronously once. Digits stay visible only in component memory until the response; failures reset safely and are never retried automatically. The Admin presentation module loads during access checks (no privileged reads until entry) to avoid a Suspense replacement after success.
 
 | Mutation/response path | Ownership and installation invariant |
 | --- | --- |
@@ -95,6 +97,18 @@ The operator chose grant retention on internal mode changes: **switching the dis
 | Early status overlaps MFA | Invalidation applies only to the same captured grant. A stale denial cannot hide a replacement identity's entry. |
 | Modal cleanup/admin retirement | Retiring privileged display advances the request-view epoch and disposes its store without aborting a newly mounted challenge. Native modal cleanup releases focus/listeners, not authorization. |
 | Remounted entry | Entry commits read the live access snapshot and wait for pending backend revalidation even when a remounted component rendered a previously allowed state. |
+
+### Retained Admin grant and Home return
+
+An Admin entry requested while Home is verifying an ordinary return:
+
+| Path | Entry and response ownership |
+| --- | --- |
+| Eligible return and explicit Admin click | Access verification and MFA preparation may run during the Home read. The pending intent keeps its auth context and Home revision. Private entry requires confirmed Home compatibility and a currently valid grant; whichever check finishes last completes the same intent. |
+| Mandatory reconciliation or failed result | A version change, dirty status, due boundary or mismatched profile status retires the earlier intent (the revision survives batched renders). Failures, queue state and conversation locks also prevent entry. A queue or chat that becomes actionable during the access check retires the Admin intent. |
+| Cancellation, departure or ownership change | The entry epoch and mounted session boundary retire stale callbacks. Grant expiration still requires fresh authorization. Direct Admin and ordinary entry keep their verification paths. |
+
+Rationale (historical defect reproduced at `13f8d81`): private diagnostics and photo-review GETs started as soon as retained-grant verification finished, before Home could discover a new queue or chat. Regression: `src/admin/modes.test.tsx`; simulated browser: `node tools/runtime-refinements-browser.mjs --admin-race` (zero private requests before Home verification). Historical measurements: [lifecycle UX review @32b0a39](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/lifecycle-ux-review.md).
 
 ## Exit actions
 

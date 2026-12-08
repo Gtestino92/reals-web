@@ -19,11 +19,11 @@ Wireless ADB needs an existing authorized connection. After disconnecting, recon
 | --- | --- |
 | `npm run android:tunnel` | Restore Android's port 5173 ADB reverse mapping without restarting Vite |
 | `npm run typecheck` | Strict TypeScript checking, including tests and configuration |
-| `npm test -- src/auth/LoginScreen.test.tsx src/App.test.tsx` | Focused login and entry point tests |
+| `npm run test:focused -- src/auth/LoginScreen.test.tsx src/App.test.tsx` | Focused login and entry point tests |
 | `npm run test:watch` | Interactive Vitest runner |
 | `npm run build` | Type-check, validate explicit Reals `dev` or `prod` settings and create `dist/` |
 | `npm run preview` | Preview `dist/` locally using the settings compiled into the bundle |
 
 Sibling repositories are references: [`../reals-app`](../reals-app) owns the Android implementation and [`../reals-backend`](../reals-backend) owns the Spring Boot API, PostgreSQL persistence and domain lifecycle. This task changes only `reals-web`.
 
-See the [documentation index](docs/README.md), [local integration](docs/local-development.md), [deployment configuration](docs/deployment.md) and [effort log template](docs/poc-log.md). Coding-agent instructions live in [AGENTS.md](AGENTS.md).
+See the [documentation index](docs/README.md), [local integration](docs/local-development.md) and [deployment configuration](docs/deployment.md). Coding-agent instructions live in [AGENTS.md](AGENTS.md).

@@ -51,7 +51,7 @@ At Android revision `97827fbb950c69bd58d4ab48f0c5aca280508b3b`, [`RealsApp.kt`](
 
 Both WebPs were encoded from those PNGs with Pillow 13.0.0 (`quality=95, method=6`) at the original 841×1870 dimensions, with no edit to the composition or color palette. The encoding is lossy. Source and decoded versions were compared at mobile crop, and Vite emits both as separate, content-hashed files. CSS selects the active theme image.
 
-[`global.css`](../src/styles/global.css) paints the image on a fixed, pointer-inert pseudo-element with centered `cover` and no repeat. The semantic HTML canvas provides the fallback and forced-colors mode suppresses the illustration. Safe-area padding and keyboard layout remain with the existing screens. Wide windows and landscape show a centered band of the portrait artwork due to the same cover rule. See the [visual parity audit](android-parity-matrix.md#editorial-visual-audit--2026-11-23) for source and browser evidence.
+[`global.css`](../src/styles/global.css) paints the image on a fixed, pointer-inert pseudo-element with centered `cover` and no repeat. The semantic HTML canvas provides the fallback and forced-colors mode suppresses the illustration. Safe-area padding and keyboard layout remain with the existing screens. Wide windows and landscape show a centered band of the portrait artwork due to the same cover rule. See the [visual parity audit](android-parity-matrix.md#1-platform-build-environment-and-browser-integration) for source and browser evidence.
 
 ## Stage A behavior and differences
 
@@ -63,7 +63,7 @@ Browser Back retains normal navigation. The mode button and Escape from sign-up 
 
 Dynamic viewport height, safe-area padding and natural page scrolling handle constrained layouts. Coarse-pointer text-field focus hides only the decorative brand area and top-aligns the form; it is a layout hint, not reliable keyboard detection. The mode heading/description remain available, unlike Android's fully hidden keyboard header. System fonts, native checkbox/autofill styling, focus treatment and desktop width adaptation can differ visually. Chrome Android/Safari iOS verification remains required.
 
-The [MVP debt document](../../reals-app/docs/technical-debt-frontend-mvp.md) defers social providers; this task explicitly includes Google's UI and callback only. Firebase web configuration, session persistence and bootstrap remain future integration decisions.
+Android now implements Google Sign-In; the social-provider deferral in its [MVP debt document](../../reals-app/docs/technical-debt-frontend-mvp.md) is marked superseded. Web implements Google and password sign-in, Firebase configuration, session persistence and backend bootstrap; see [authentication session review](auth-session-review.md).
 
 For later product work, preserve server-owned interaction lifecycle and refresh behavior; do not port Android coordinators wholesale. [Production debt](../../reals-app/docs/technical-debt-frontend-prod.md) remains a reference for resilience, privacy and timing gaps, not an implicit work list for this POC.
 
