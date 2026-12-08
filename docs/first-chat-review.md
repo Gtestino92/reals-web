@@ -1,97 +1,94 @@
-# First Chat — implementation and validation
+# First Chat runtime reference
 
-Branch: `feature/first-chat`, created with `--no-track` from freshly fetched `origin/main`, `0cc7fdb5da2563c8599f2d25938c0c0c70991241` (PR #9). Initial working tree was clean. Local `push.autoSetupRemote=true`; no commit, push, PR, deployment, backend or Android edits.
+Current ownership, invariants, deliberate limits and the outstanding two-user protocol for First Chat. Android parity status per behavior lives in the [parity matrix](android-parity-matrix.md); the message delivery queue, confirmed-send request graph and chat feedback policy live in [frontend architecture](frontend-architecture.md#chat-delivery-queue). Backend contracts: [API](../../reals-backend/docs/commons/api.md) and [ChatStatus lifecycle and terminal precedence](../../reals-backend/docs/commons/state-machine.md#chatstatus).
 
-## Scope and ownership
+## Ownership
 
-`Home.tsx` opens authoritative `pendingActions/FIRST_CHAT` items using their match and chat IDs. Opening unmounts `HomeOverview/useHome`. Activity can explicitly reopen a conversation. Intentional return suppresses automatic reopening of that chat for the authenticated/profile mount; another chat can still open. Reloading discovers pending chat through authenticated Home bootstrap, without storing messages, drafts, routes or media URLs. Authentication/profile mount keys in `App.tsx` remain authoritative.
-
-`ChatSession.ts` owns each chat's requests and immutable React snapshots. It loads participant-validated match, First Chat, messages and exit requests. `FirstChat.tsx` owns display, composer and polling lifetime. Text, reply, guidance, HEART, decisions, mutual exits, reports and blocking use existing authenticated `SessionController.request`. No alternative Firebase identity or transport was introduced. `AudioComposer` owns microphone resources; HTML audio controls provide browser playback, pause, seeking and progress. There are no photos or visual-profile requests.
-
-Reference contracts remain in [backend API](../../reals-backend/docs/commons/api.md), [ChatController](../../reals-backend/src/main/kotlin/com/reals/backend/controller/ChatController.kt), [MatchController](../../reals-backend/src/main/kotlin/com/reals/backend/controller/MatchController.kt) and their DTO/service sources. Android references include FirstChatCoordinator/Rules, ChatMessageActionHandler/Collection, HomeRouter/HomeCoordinator, ChatScreen/Chrome, FirstChatPanels/InteractionPolicy, ChatLifecycleUiState, ChatAudioComposer/RecorderController/PlaybackController/Session, ChatSafetyDialogs, ChatDto and domain Chat. Policy, collection, routing, reconciliation, guidance, safety and audio test cases informed the browser regressions. Browser controls replace gesture-only message actions.
+- `Home.tsx` opens authoritative `pendingActions/FIRST_CHAT` items using their match and chat IDs and owns automatic entry, manual-return suppression and stale-projection suppression. Opening unmounts `HomeOverview/useHome`; Activity can explicitly reopen a conversation. Reload rediscovers pending chat through authenticated Home bootstrap; messages, drafts, routes and media URLs are never stored.
+- `ChatSession.ts` owns each chat's requests and immutable snapshots: participant-validated match, First Chat, messages and exit requests. All writes use the authenticated `SessionController.request`.
+- `FirstChat.tsx` owns display, composer and polling lifetime. `AudioComposer` owns microphone resources; `MessageAudio` owns playback.
+- `SessionApp` selects a dedicated chat shell while Home reports an active conversation; terminal closure restores the normal authenticated shell. The chat uses the viewport height, an independently scrolling timeline, a 1280px maximum application width and a 560px bubble reading limit.
 
 ## Invariants and mutation review
 
-| Path | Required invariant / response installation | Failure, race and cleanup handling |
+| Path | Invariant / response installation | Failure, race and cleanup |
 | --- | --- | --- |
-| Home → chat / reload / Activity | IDs originate from Home; match membership, partner, match/chat ownership and FIRST_CHAT type are checked before conversation installation | Home poller unmounts; manual return suppresses redirect loops; auth/profile changes unmount owner |
-| Initial load / poll / resume | Match, chat, messages, exits and measured server offset install together; order uses server `(sentAt,id)` | Single read lane, abort on mutation/disposal, generation checks reject obsolete results; StrictMode cleanup/restart supported |
-| Text / direct reply | One logical UUID and immutable payload; 1000 UTF-16 units and backend plain-text restrictions; incoming message or immutable guidance snapshot target | Pending/failed/uncertain are explicit. Draft clears only after canonical confirmation. Lost response triggers authorized reconciliation. Explicit retry reloads before replaying identical ID/payload; no automatic resend |
-| Audio upload | Same logical ID, reply and identical Blob survive ambiguous failures; enabled policy, size and quota checked | FormData supplies boundary. Recording must pass binary check before composer offers upload; retry uses stored bytes. Known rejection permits explicit draft editing |
-| HEART | Incoming latest block only; TEXT/AUDIO presentation; no existing HEART; no remove/toggle | PUT canonical response installs immediately; merge preserves irreversible HEART when stale metadata omits it. No client activity/deadline updates |
-| Guidance | Only authoritative `canRequestNext`, requested/completed flags, progression action and immutable instance ID | No locally computed participation score. Legacy null guidance is allowed. Obsolete direct question reply preserves draft and explains recovery |
-| Decisions | Active match/chat, own decision pending, no mutual exit, advisory deadline not elapsed | Backend validates early approval/participation. Approval by either participant locks ordinary conversation; pending participant can still decide. Own submitted decision returns Home, as Android does |
-| Mutual exits | PENDING pauses messages/guidance/decisions; only responder can accept/reject | Both acceptance and rejection close chat. The original createdAt and server offset drive the 20-second response timer. The existing tick invokes guarded timeout recovery |
-| Rejection / report / block | Ordinary rejection uses chat-decision. Report/block retain availability in decision-only; confirmations explain effects | Report reason, plain-text details and optional block validated. Failed report keeps dialog details. Successful report/block has explicit Home feedback; no invented bans |
-| Expiry / inactivity | Local countdown blocks stale ordinary controls but never creates a terminal status | Server timestamps plus measured offset. Decision-only ignores inactivity advisory. Match/chat terminal state or explicit CHAT_EXPIRED/CHAT_ABANDONED routes Home. Terminal owner stops reads/writes |
-| Accepted write / failed subsequent read | A canonical success cannot become an uncertain send | Explicit “action confirmed, update failed” error. Refresh reads state; no repeat mutation |
-| Navigation / background / identity | No signed URLs or sensitive payloads in custom storage/logging | Draft warning on explicit exit/browser unload; terminal navigation immediately retires the draft and session. Recording stops on background/unmount/policy lock; late permission tracks stop; timers/listeners/object URLs released; playback resources unloaded |
+| Home → chat / reload / Activity | IDs originate from Home; match membership, partner, match/chat ownership and FIRST_CHAT type are checked before installation | Home poller unmounts; manual return suppresses only automatic reopening of that chat for the account/profile mount; auth/profile changes unmount the owner |
+| Initial load / poll / resume | Match, chat, messages, exits and measured server offset install together; order uses server `(sentAt,id)` | Single read lane, abort on mutation/disposal, generation checks reject obsolete results. A 30-second initial-read deadline retires the read generation and allows retry without ending the conversation |
+| Text / reply / audio delivery | One logical UUID and immutable payload (1000 UTF-16 units, backend plain-text rules); audio Blob bytes retained for same-ID retry | Owned by the [delivery queue](frontend-architecture.md#chat-delivery-queue): no automatic resend, explicit retry only after a fresh reconciliation read |
+| HEART | Incoming latest block only; no remove/toggle | Only a validated HEART on the requested participant message enters history; merge preserves an irreversible HEART when stale metadata omits it. Reactions never extend deadlines |
+| Guidance | Only authoritative `canRequestNext`, requested/completed flags and immutable instance ID | No locally computed participation score; legacy null guidance allowed. A validated POST response installs before reconciliation |
+| Decisions | Active match/chat, own decision pending, no mutual exit, advisory deadline not elapsed | Backend validates early approval and participation. Partner approval switches to decision-only; own submitted decision returns Home silently, as Android does |
+| Rejection / report / block | Ordinary rejection uses chat-decision (backend resolves it as unilateral cancellation or mismatch). Report/block stay available in decision-only | Failed report keeps dialog details; success returns Home with explicit feedback; no invented moderation outcome |
+| Expiry / inactivity | Local countdown locks stale ordinary controls but never creates a terminal status | Validated absolute expiry returns Home with provisional suppression. An elapsed inactivity estimate requires a fresh server read because the counterpart can extend it. Decision-only ignores inactivity |
+| Accepted write / failed follow-up read | A canonical success cannot become an uncertain send | Explicit "action confirmed, update failed" error; refresh reads, never repeats the mutation |
+| Back / draft / navigation | Back keeps the mounted chat, never calls cancellation or adds history entries | `beforeunload` protection for active drafts and pending delivery; a retired or ended session is never questioned. Terminal navigation retires the draft and session immediately |
+| Background / identity | No signed URLs or sensitive payloads in storage or logs | Recording stops on background/unmount/policy lock; late permission tracks stop; timers, listeners and object URLs released |
+| Menu / dialogs | Local open state only | Arrow/Home/End navigation, Escape restores focus, Tab/outside dismissal; confirmations use a modal dialog |
 
-Polling runs every five seconds while visible, plus resume/online reconciliation. It alternates newest-message cursor and Android's two-sender-run reaction cursor. Incremental wrappers drain `hasMore` to completion, reject nonadvancing cursors, and merge by canonical ID. A one/two-run history may require the bounded initial read to reconcile all eligible reactions, matching the Android strategy. There is no full-history reload on every poll for longer alternating histories. Explicit audio URL renewal reloads the authorized message page; URLs are neither rewritten nor persisted.
-
-## Audio compatibility and deliberate fallback
-
-Runtime capability detection checks `MediaRecorder`, native MP4/AAC candidates and microphone API availability. The completed recording is inspected as ISO BMFF: brand, one audio track, AAC sample entry/configuration, duration, populated sample/chunk tables and media payload. WebM/Opus, fragmented MP4, malformed, video or unsupported output never becomes an upload. MIME normalization to `audio/mp4` happens only after binary MP4/AAC inspection, without conversion or header-only spoofing. The backend remains the final validator. The conservative browser checker can reject otherwise valid formats (extended boxes, version-1 mdhd, co64 and multiple audio tracks); this is intentional fallback rather than an assertion of universal support.
-
-A real Chrome 156 headless recording of a generated audio signal produced native `audio/mp4;codecs=mp4a.40.2`, approximately 15 KB, with top-level `ftyp, moov, moof, mdat`. The fragmented output was rejected by the browser admission check. The backend inspector requires nonempty classic sample tables, so `isTypeSupported=true` alone would be misleading. Unsupported output disables further recording in that composer with a clear text/Android fallback. This is actual encoder evidence, **not** an authenticated backend upload test or a real microphone permission test.
-
-Primary references: [Chromium muxers](https://chromium.googlesource.com/chromium/src/+/HEAD/media/muxers/README.md), [WebKit MediaRecorder](https://webkit.org/blog/11353/), and the local backend's ChatAudioValidationService/ChatAudioPolicyService. WebKit's MP4/AAC support statement does not prove compatibility of a particular browser's completed output.
-
-Alternatives evaluated:
-
-- A client AAC encoder still needs a classic MP4 muxer, accurate sample durations/offsets and extensive cross-browser fixture coverage. Implementing this inside this change would introduce an unvalidated codec/muxer maintenance surface.
-- A general WASM transcoder adds a separately downloaded binary, recording plus conversion memory, CPU/battery/latency costs on mobile, worker/resource deployment requirements and codec/security update maintenance. No such dependency was installed, bundled, fetched at runtime or represented as working. Its exact bundle/performance cost was not benchmarked because the dependency was not adopted.
-- Chosen fallback: preserve text and playback, disable incompatible native recording after actual byte validation. **No supported browser/backend audio-upload combination has yet been certified. Safari and mobile Chrome recording acceptance remain integration blockers.**
-
-Recording preview/upload/retry is implemented for admitted native output. Actual successful upload/playback against private storage still requires the tests below. File size is checked during available recorder chunks and after finalization; some implementations buffer until stop, so the finalized byte check is decisive. Upload feedback is state based rather than a fabricated percentage.
-
-## Validation evidence
-
-- `npm run typecheck`: passed.
-- `npm exec vitest -- run src/chat src/home/Home.test.tsx`: 139 tests passed before the final seven session-race/timeout/validation cases were added.
-- `npm exec vitest -- run src/chat/ChatSession.test.ts`: final 57 session tests passed.
-- `npm test`: 540 tests / 23 files passed before those seven additional cases; final full-suite result recorded below.
-- `npm run build`: passed; production JS 434.01 KB, gzip 133.11 KB at that run. No new npm dependencies.
-- `git diff --check`: passed during review; final verification recorded below.
-- `node tools/first-chat-smoke.mjs` with Vite running: real Chrome 156 native encoded-output check rejected fragmented MP4; synthetic chat rendered, submitted/confirmed text, and had no horizontal overflow at 390px and 1280px. This script uses generated audio and synthetic in-memory chat responses. It does **not** prove Firebase, backend or microphone integration. Its Chrome path is Windows-specific, debug port 9444; it creates and removes an isolated temporary profile. It does not sign in or expose `.env.local`.
-- An earlier concurrent full-suite/build run hit an existing CropDialog preparation timeout (539 passed / 1 failed); a subsequent standalone `npm test` passed all 540. No onboarding code/tests were changed to suppress that timeout.
-
-Automated coverage includes queue-to-chat, restoration, Activity reopening, manual Home suppression, auth replacement/sign-out, StrictMode, text success/rejection/uncertain replay, cursor pagination, malformed responses, latest incoming HEART block, immutable replies, guidance waiting/completion, audio permission failures/cleanup/format rejection/policy/multipart retry, signed URL replacement, decisions, exits/report/block, deadlines and superseded reads. These tests use fake dependencies; none certifies real service behavior.
-
-## Required two-user integration protocol — not executed
-
-Use two isolated browser profiles with **two authenticated Firebase users**, active backend profiles and the same intended backend environment. `.env.local` is configuration, not two authenticated browser sessions. Record pass/fail and browser/OS versions without tokens, personal messages, email addresses or private media URLs.
-
-1. Start backend and Web. Both users enter matchmaking with location permission. In `local-firebase`, manually trigger the existing authorized matchmaking processing workflow because local schedulers may be disabled (see backend docs); do not infer queue success from the UI alone.
-2. Confirm authoritative Home creates FIRST_CHAT and both browsers enter the same chat automatically, without photos. Reload both browsers; check session restoration. Return explicitly to Home; refresh repeatedly, confirm no loop, then reopen from Activity.
-3. Exchange text in both directions, including accents/newlines and maximum length. Reply to incoming messages and the current guidance snapshot. Disconnect after submitting once, reconnect and reconcile; verify one canonical message per UUID.
-4. React to several messages in the latest incoming block, send a later outgoing message, then create a newer incoming block. Check eligibility and irreversible HEART on both clients; deadlines must not extend from reactions.
-5. Advance guidance with both users. Verify waiting, completion and server audio gate/quota. Deny microphone permission once and recover. Record actual bytes: incompatible Chrome output must be disabled, with no upload. For any admitted browser, send and play audio in both directions, seek/pause, test retry with identical recording bytes/UUID, and renew expired signed URLs through authorized reload. Save no private URLs. Successful browser/backend audio is currently unverified.
-6. Attempt approval too early. Meet the authoritative participation requirements. Approve from A; verify A returns Home and B sees decision-only with safety/final decision available. Approve from B; both Home activities must reflect Visual Phase. No Visual Review screen is implemented.
-7. Repeat with ordinary rejection and approval/rejection mismatch. On separate chats, request mutual cancellation and test acceptance, rejection and timeout separately; each closes according to the backend. Simulate simultaneous sends/exits in both browsers.
-8. Test all safety reasons, invalid/valid details, optional report+block and manual block, including decision-only. Verify explicit confirmation and authoritative Home feedback without claims about moderation outcomes.
-9. Let inactivity and absolute deadlines resolve on separate chats; suspend/resume/background one browser. Local countdown must not synthesize closure. Sign out during a read, permission prompt and upload; no old identity response/media should appear after another user signs in.
-10. On physical Android Chrome and Safari/iOS, test keyboard opening, composer visibility, scroll position, new-message indicator, long conversations, focus order, native playback and screen-reader labels. Desktop headless viewport checks do not certify physical keyboards or Safari.
-
-## Remaining limits and acceptance status
-
-This is a backend-integrated implementation with automatic and manual routing, not a mock screen. Stage D2 is **not certified complete end-to-end** until the two-user protocol passes. No real authenticated two-user mutation sequence, Firebase restoration, private audio URL expiry, successful native audio upload, physical mobile keyboard or Safari run was performed in this session.
-
-The backend only exposes the most recent bounded initial page and forward cursors, so a fresh browser cannot retrieve messages older than its initial 500. A visible notice explains that limit; continued incremental sessions retain messages already loaded. No invented backwards-pagination endpoint was added. Drafts are memory-only: explicit exit requests confirmation, refresh warns, and no outgoing message is automatically restored/replayed after refresh. Suppression is also mount-local; reload intentionally rediscovers authoritative pending activity. Timeline rendering is not virtualized; very long continuously open sessions may need performance profiling. Guidance shows server readiness rather than inventing per-user participation totals absent from the snapshot.
-
-Final verification: `npm test` passed **547 tests in 23 files**; `npm run build` (including `npm run typecheck`) passed with 434.51 KB JS / 133.30 KB gzip. `git diff --check` and a whitespace check of added files passed. The final small audio-draft deletion lock change was also rechecked with focused chat tests. No dependencies or lockfile changes.
+Polling runs every five seconds while visible, plus resume/online reconciliation. It alternates the newest-message cursor with Android's two-sender-run reaction cursor; incremental wrappers drain `hasMore`, reject non-advancing cursors and merge by canonical ID. There is no full-history reload per poll. Explicit audio URL renewal reloads the authorized message page; URLs are never rewritten or persisted.
 
 ## Mutual exit and terminal return
 
-The former pending card shared its space with guidance, a disabled composer and the global deadline. The requester also waited for history after a successful POST. FirstChat now shows a role-specific pause panel as soon as ChatSession validates a creation acknowledgement or reads the pending request. Conversation history and authorized playback stay mounted. The hidden composer retains its draft and cancels active recording through AudioComposer's existing disabled policy. The request dialog and response buttons own their pending labels.
+A role-specific pause panel appears as soon as ChatSession validates a creation acknowledgement or reads the pending request. History and authorized playback stay mounted; the hidden composer retains its draft and cancels active recording.
 
-| Event | Session invariant and resulting presentation |
-|---|---|
-| Create or recover a request | Verify UUID, chat, initiator, counterpart, pending mutual type and timestamp. Reconcile malformed acknowledgements, uncertain delivery and a racing counterpart request. |
-| Countdown reaches zero | Stop offering Accept/Reject. Either participant can ask the server to resolve. The server locks the chat and distinguishes the persisted result. Backend uses the same unavailable error for early and obsolete requests. |
-| Timeout failure | Read match, chat, exits and history. A transient or potentially early failure permits one delayed retry after the same request is confirmed pending. Failed reconciliation or an exhausted budget leaves connection recovery available. Successful explicit recovery of the same actionable request rearms the budget. |
-| Global deadline | The paused card hides the ordinary timer. Backend absolute and inactivity deadlines continue to run. A validated absolute deadline retires the local view. An elapsed inactivity estimate requires verification because another participant can extend it. |
-| Terminal outcome | The old callback kept dirty sessions mounted. The owner now stops reads and retires the presentation before navigating. An unacknowledged POST gets no delivery verdict. Home suppresses stale projections within the account mount. |
-| Ordinary negative decision | Android exposes rejection. Backend delegates ordinary rejection to unilateral cancellation and resolves a rejection following partner approval as a mismatch. Both Web controls retain chat-decision. The duplicate menu/dialog previously called cancellations directly. |
+| Event | Invariant |
+| --- | --- |
+| Create or recover a request | Verify UUID, chat, initiator, counterpart, pending mutual type and timestamp. The validated creation DTO installs the paused state immediately. Malformed acknowledgements, uncertain delivery and a racing counterpart request are reconciled. |
+| Countdown reaches zero | The original `createdAt` plus server offset drives the 20-second window. Accept/Reject are withdrawn; either participant can ask the server to resolve. The backend returns the same unavailable error for early and obsolete requests. |
+| Timeout failure | Read match, chat, exits and history. A transient or possibly early failure permits one reconciled retry after a two-second delay once the same request is confirmed pending; then explicit connection recovery. Successful explicit recovery of the same request rearms the budget. |
+| Global deadline | The paused card hides the ordinary timer; backend absolute and inactivity deadlines keep running. Absolute expiry aborts the owner even during a pending POST or history body. The visible poll can verify inactivity meanwhile and, for a POST pending over five seconds, read exit requests guarded by the original outgoing identity. Neither path replays the message. |
+| Terminal outcome | The owner stops reads and retires the presentation before navigating. An unacknowledged POST gets no delivery verdict. |
 
-Android's pending composer policy permits an audio-busy exception and does not consistently hide guidance or the ordinary deadline. Web deliberately hides all ordinary composition and guidance during mutual exit. Browser before/after captures are in [the exit evidence directory](evidence/first-chat-exit). Physical microphone, screen-reader and two-device authenticated checks remain outstanding.
+Deliberate Web difference: Android's pending composer policy permits an audio-busy exception and does not consistently hide guidance or the ordinary deadline; Web hides all ordinary composition and guidance during a mutual exit. Browser captures: [exit evidence](evidence/first-chat-exit).
+
+## Stale projection after terminal closure
+
+`ChatSession` distinguishes conclusively closed chat/match results from returning after one's own decision; only the former marks the match closed. Network, 5xx, session/authentication errors and unknown or malformed states never mark a chat closed; local advisory expiry alone never does either.
+
+`Home` owns account/profile mount-local sets: manual auto-navigation suppression, currently stale hidden match IDs (`src/home/hiddenFirstChats.ts`) and known-terminal match identities (`knownClosed`). Nothing is persisted; session/identity replacement clears them.
+
+| Path | Invariant |
+| --- | --- |
+| `CHAT_ABANDONED` / `CHAT_EXPIRED` / terminal snapshot | Conclusive backend result: install the closed identity, show one notification, hide that match's FIRST_CHAT on every surface |
+| Absolute local expiry | Temporary projection suppression while Home still advertises the match; only confirmed closure enters `knownClosed` |
+| Poll / refresh | Raw Home stays intact; one `visibleHome` projection filters pending actions, priority, Activity groups, counts and automatic navigation atomically |
+| Home acknowledgement | An authoritative Home without the stale action retires the temporary entry. A known-terminal identity stays as a memory-only opening guard; a later snapshot that reintroduces it is filtered again |
+| Navigation boundary | Opening a known-terminal match is rejected independently of rendering; the chat-ID guard also prevents automatic re-entry |
+| Other activity | Only FIRST_CHAT of the affected match is filtered; Visual Review and other matches remain |
+| Draft present on terminal discovery | Return immediately with the terminal cause; obsolete delivery callbacks cannot reinstall a message |
+
+## Optional shared-contact strip
+
+An initially collapsed strip beneath the header expands the private-identity explanation or dismisses it for this account and chat. Unsupported metadata, zero/unavailable overlap and terminal contexts leave the space empty; only the three approved buckets are mapped. A metadata removal takes effect before delayed or failed history. There is no counterpart participation status, exact count or negative trust signal. Ownership rules: [shared contacts](frontend-architecture.md#shared-contacts).
+
+## Audio admission policy
+
+Runtime capability detection checks `MediaRecorder`, native MP4/AAC candidates and microphone availability. `mp4Recording.ts` flattens a contiguous single-track fragmented AAC recording into classic sample tables by copying encoded samples and codec configuration byte-for-byte; `audio.ts` then inspects the result (one audio track, AAC sample entry, duration, populated sample tables, payload, size). WebM/Opus, encrypted, multitrack, discontinuous, malformed or video output is never uploaded; unsupported output disables recording in that composer with a text fallback. The backend remains the final validator.
+
+Rejected alternatives (still the rationale): a client AAC encoder plus classic muxer, or a WASM transcoder, would add an unvalidated codec/muxer surface, bundle and mobile CPU/battery cost and update maintenance. No such dependency is used.
+
+## Known limits
+
+- The backend exposes only the most recent bounded initial page (500) and forward cursors; a fresh browser cannot retrieve older messages. A visible notice explains this; no backwards-pagination endpoint is invented.
+- Drafts are memory-only; refresh warns and nothing is restored or replayed after reload. Manual-return suppression is mount-local.
+- The timeline is not virtualized; very long open sessions may need profiling.
+- Guidance shows server readiness, not per-user participation totals absent from the snapshot.
+- The 15 s audio-preparation bound and stale-quota hold are verified only in jsdom; a recording is recoverable only while its composer is mounted.
+
+## Two-user integration protocol (not yet executed)
+
+No real authenticated two-user mutation sequence, private audio URL expiry, physical microphone, physical mobile keyboard or Safari run has been recorded. Use two isolated browser profiles with two authenticated test users on the same backend environment. Record pass/fail and browser/OS versions without tokens, personal messages, email addresses or private media URLs.
+
+1. Both users enter matchmaking with location permission. In `local-firebase`, trigger the authorized matchmaking processing workflow if local schedulers are disabled; do not infer queue success from the UI alone.
+2. Confirm both browsers enter the same chat automatically. Reload both; check restoration. Return to Home explicitly, refresh repeatedly (no loop), reopen from Activity.
+3. Exchange text both ways, including accents/newlines and maximum length. Reply to incoming messages and the guidance snapshot. Disconnect after one submit, reconnect, verify one canonical message per UUID.
+4. React to several messages in the latest incoming block, send a later outgoing message, create a newer incoming block; check eligibility and irreversible HEART on both clients; deadlines must not extend from reactions.
+5. Advance guidance with both users; verify waiting, completion and the server audio gate/quota. Deny microphone once and recover. Send and play audio both ways, seek/pause, retry with identical bytes/UUID, and renew expired signed URLs through authorized reload.
+6. Attempt approval too early; meet requirements; approve from A (A returns Home, B sees decision-only with safety available); approve from B; both Activities reflect the Visual phase.
+7. Repeat with ordinary rejection and approval/rejection mismatch. On separate chats, test mutual cancellation acceptance, rejection and timeout; simulate simultaneous sends/exits.
+8. Test all safety reasons, invalid/valid details, report+block and manual block, including decision-only.
+9. Let inactivity and absolute deadlines resolve on separate chats ([backend manual plan](../../reals-backend/docs/lifecycle-job-manual-test-plan.md#first-chat-inactivity-abandonment)); suspend/background one browser; the local countdown must not synthesize closure and Home must not reoffer the closed chat. Sign out during a read, permission prompt and upload; no old-identity response or media may appear after another user signs in.
+10. On physical Android Chrome and iOS Safari, test virtual keyboard, composer visibility, safe areas, scroll position, new-message indicator, long conversations, focus order, playback and screen-reader labels.
+
+History: pre-cleanup [First Chat review](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/first-chat-review.md), [First Chat UI review](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/first-chat-ui-review.md), [stale First Chat review](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/stale-first-chat-review.md) and [runtime refinements (exit recovery, send timings)](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/runtime-refinements.md#first-chat-exit-recovery).
