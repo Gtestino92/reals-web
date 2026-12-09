@@ -2508,6 +2508,21 @@ it('keeps an open DRAFT editor and its unsaved draft through an unchanged-status
   expect(history.state.trail.at(-1)).toBe('setup-details');
   expect(activationPosts()).toHaveLength(0);
 });
+it('keeps the INACTIVE setup editor and its unsaved draft through history Back and Forward', async () => {
+  profile = { ...initialProfile, status: 'INACTIVE' }; mount(); await openSetupEditor();
+  const form = screen.getByRole('form', { name: 'Datos del perfil' }), city = within(form).getByLabelText('Ciudad');
+  fireEvent.change(city, { target: { value: 'Rosario' } });
+  expect(history.state.trail).toEqual(['home', 'setup-details']);
+  act(() => history.back());
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Completá tu perfil' })).toBeVisible());
+  expect(screen.getByRole('button', { name: 'Editar datos y preferencias' })).toHaveFocus();
+  expect(history.state.trail).toEqual(['home']);
+  act(() => history.forward());
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Datos y preferencias' })).toBeVisible());
+  expect(screen.getByRole('form', { name: 'Datos del perfil' })).toBe(form);
+  expect(city).toHaveValue('Rosario');
+  expect(fetcher.mock.calls.filter(([, options]) => ['POST', 'PATCH', 'PUT', 'DELETE'].includes(options?.method ?? ''))).toHaveLength(0);
+});
 it('keeps unverified activation guidance on setup only and posts nothing', async () => {
   profile = { ...initialProfile }; Object.defineProperty(user, 'emailVerified', { value: false, configurable: true });
   mount(); await openSetupEditor();
