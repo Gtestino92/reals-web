@@ -10,6 +10,8 @@ const paths = {
   next: 'M9,6l6,6l-6,6l-1.4,-1.4L12.2,12L7.6,7.4z',
   play: 'M8,5v14l11,-7z',
   pause: 'M6,19h4V5H6v14zM14,5v14h4V5h-4z',
+  // Material Icons "delete" (Apache 2.0); Android has no trash drawable for this Web-only hold gesture.
+  delete: 'M6,19c0,1.1 0.9,2 2,2h8c1.1,0 2,-0.9 2,-2V7H6v12zM19,4h-3.5l-1,-1h-5l-1,1H5v2h14V4z',
 };
 export function ChatIcon({ name }: { name: keyof typeof paths }) {
   return <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" width="24" height="24"><path {...(name === 'heartOutline' ? { fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinejoin: 'round' as const } : { fill: 'currentColor' })} d={paths[name]} /></svg>;

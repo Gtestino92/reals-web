@@ -6,6 +6,7 @@ import { admittedAudioFixture } from './audio.test-support';
 import { HOLD_ACTIVATION_MS, HOLD_CANCEL_DISTANCE_PX, HOLD_CLICK_WINDOW_MS, HOLD_MINIMUM_MS } from './holdGesture';
 import type { AudioPolicy } from './contracts';
 import type { ReservationOutcome } from './audioReservation';
+import { AUDIO_FAILURE_COPY } from './audioFailure';
 
 /** Synthetic MediaRecorder: the bytes come from `output`, never from a microphone. */
 class Recorder {
@@ -23,12 +24,21 @@ type Handoff = { fulfil: ReturnType<typeof vi.fn<(file: Blob, duration: number) 
 let trackStop: ReturnType<typeof vi.fn>, getUserMedia: ReturnType<typeof vi.fn>, send: ReturnType<typeof vi.fn<(file: Blob, duration: number) => boolean>>;
 let handoffs: Handoff[], reserve: ReturnType<typeof vi.fn<() => Handoff | null>>;
 const stream = () => ({ getTracks: () => [{ stop: trackStop }] });
+/** Fake Permissions API: `unsupported` makes `query` reject as browsers without the `microphone` name do. */
+let permissionState: PermissionState | 'unsupported';
+class PermissionStatusFake extends EventTarget { get state() { return permissionState; } }
+let permissionStatus: PermissionStatusFake, query: ReturnType<typeof vi.fn>;
+/** The browser reports a permission change (site settings, a granted prompt). */
+const permissionChanges = (state: PermissionState) => act(() => { permissionState = state; permissionStatus.dispatchEvent(new Event('change')); });
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'Date'] });
   trackStop = vi.fn(); send = vi.fn(() => true); handoffs = [];
   reserve = vi.fn(() => { const handoff: Handoff = { fulfil: vi.fn((): ReservationOutcome => 'queued'), abandon: vi.fn() }; handoffs.push(handoff); return handoff; });
   getUserMedia = vi.fn().mockImplementation(async () => stream());
+  permissionState = 'granted'; permissionStatus = new PermissionStatusFake();
+  query = vi.fn(async () => { if (permissionState === 'unsupported') throw new TypeError('microphone is not a PermissionName'); return permissionStatus; });
+  Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query } });
   Recorder.output = admittedAudioFixture(1500); Recorder.instances = [];
   vi.stubGlobal('MediaRecorder', Recorder);
   Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
@@ -37,7 +47,7 @@ beforeEach(() => {
   Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
 });
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Reflect.deleteProperty(navigator, 'mediaDevices'); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); Reflect.deleteProperty(navigator, 'mediaDevices'); Reflect.deleteProperty(navigator, 'permissions'); });
 
 const policy = (overrides: Partial<AudioPolicy> = {}): AudioPolicy => ({ ...chatFixture().audioPolicy, ...overrides });
 function mount(props: { policy?: AudioPolicy; capacity?: boolean; disabled?: boolean } = {}) {
@@ -123,7 +133,7 @@ describe('hold recording', () => {
     await afterClickWindow(); fireEvent.click(mic(), { detail: 1 }); await flush();
     expect(getUserMedia).toHaveBeenCalledTimes(2);
   });
-  it('a release outside the control, after the button unmounted, stays owned by the press', async () => {
+  it('a release outside the control stays owned by the press', async () => {
     mount(); await hold(); await flush(1600);
     fireEvent.pointerUp(document.body, { ...pointer, clientX: 600, clientY: 20 }); await settleFulfil();
     expect(reserve).toHaveBeenCalledTimes(1); expect(handoffs[0]!.fulfil).toHaveBeenCalledTimes(1);
@@ -284,12 +294,17 @@ describe('hold ownership and lifecycle', () => {
     fireEvent.click(mic(), { detail: 1 }); await flush();
     expect(getUserMedia).toHaveBeenCalledTimes(2); expect(screen.getByRole('button', { name: 'Detener' })).toBeVisible();
   });
-  it('a denied permission during a hold stays recoverable by a later explicit attempt', async () => {
-    getUserMedia.mockRejectedValueOnce(new DOMException('denied', 'NotAllowedError'));
+  it('a denial now reported as blocked is not requested again until the browser reports a change', async () => {
+    getUserMedia.mockImplementationOnce(async () => { permissionState = 'denied'; throw new DOMException('denied', 'NotAllowedError'); });
     mount(); await hold(); up(); await flush();
-    expect(screen.getByRole('alert')).toHaveTextContent('Permití su uso'); expect(reserve).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent(AUDIO_FAILURE_COPY.blocked);
+    expect(screen.getByRole('alert')).toHaveTextContent('Detalle técnico: NotAllowedError · permiso bloqueado'); expect(reserve).not.toHaveBeenCalled();
+    // An explicit tap does not ask again: the browser would refuse without a prompt.
     await afterClickWindow(); fireEvent.click(mic(), { detail: 1 }); await flush();
-    expect(screen.getByRole('timer')).toBeVisible();
+    expect(getUserMedia).toHaveBeenCalledTimes(1); expect(screen.getByRole('alert')).toHaveTextContent('no se solicitó');
+    // Re-enabled in site settings: the next explicit attempt is allowed.
+    permissionChanges('granted'); fireEvent.click(mic(), { detail: 1 }); await flush();
+    expect(getUserMedia).toHaveBeenCalledTimes(2); expect(screen.getByRole('timer')).toBeVisible();
   });
   it('policy withdrawal or a zero quota during a hold cancels it and the release sends nothing', async () => {
     const view = mount(); await hold(); await flush(1200);
@@ -357,5 +372,145 @@ describe('hold ownership and lifecycle', () => {
     mount(); const draft = screen.getByRole('textbox', { name: 'Mensaje' });
     await hold(); await flush(1400); up(); await settleFulfil();
     expect(draft).not.toHaveFocus();
+  });
+});
+
+describe('microphone permission and hold', () => {
+  it.each([['prompt'], ['unsupported']] as const)('with permission %s a long press records nothing and offers explicit enabling, which releases its stream', async state => {
+    permissionState = state;
+    mount(); await hold();
+    expect(getUserMedia).not.toHaveBeenCalled(); expect(screen.queryByRole('timer')).toBeNull();
+    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.enableNeeded);
+    // The release of that press is consumed: no recording, no send, no ordinary recording from its click.
+    up(); compatibilityClick(); await flush(100);
+    expect(getUserMedia).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
+    await afterClickWindow(); fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+    expect(getUserMedia).toHaveBeenCalledTimes(1); expect(trackStop).toHaveBeenCalledTimes(1); expect(Recorder.instances).toHaveLength(0);
+    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.enabled);
+    // Access is now known for this document: a hold records and sends normally, without another prompt-time request.
+    await hold(); await flush(1600); up(); await settleFulfil();
+    expect(getUserMedia).toHaveBeenCalledTimes(2); expect(handoffs[0]!.fulfil).toHaveBeenCalledWith(expect.any(Blob), 1500);
+  });
+  it('an ordinary tap still requests the microphone while permission is undecided, and then enables holds', async () => {
+    permissionState = 'prompt';
+    mount(); fireEvent.click(mic(), { detail: 1 }); await flush();
+    expect(getUserMedia).toHaveBeenCalledTimes(1); expect(screen.getByRole('button', { name: 'Detener' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar grabación' }));
+    await hold(); expect(screen.getByRole('timer')).toBeVisible(); expect(getUserMedia).toHaveBeenCalledTimes(2); up();
+  });
+  it('a blocked permission is never requested by a hold, a tap or enabling', async () => {
+    permissionState = 'denied';
+    mount(); await hold(); up(); await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(AUDIO_FAILURE_COPY.blocked);
+    expect(screen.getByRole('alert')).toHaveTextContent('Detalle técnico: no se solicitó · permiso bloqueado');
+    await afterClickWindow(); fireEvent.click(mic(), { detail: 1 }); await flush();
+    expect(getUserMedia).not.toHaveBeenCalled(); expect(screen.queryByRole('timer')).toBeNull();
+  });
+  it('a pending enabling request can be abandoned; its late grant is released and enables nothing visible', async () => {
+    permissionState = 'prompt';
+    let grant: ((value: unknown) => void) | undefined;
+    getUserMedia.mockImplementation(() => new Promise(resolve => { grant = resolve; }));
+    mount(); await hold(); up(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.enabling); expect(mic()).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar solicitud' }));
+    expect(screen.queryByText(HOLD_COPY.enabling)).toBeNull(); expect(mic()).toBeEnabled();
+    await act(async () => { grant?.(stream()); }); await flush();
+    expect(trackStop).toHaveBeenCalledTimes(1); expect(screen.queryByText(HOLD_COPY.enabled)).toBeNull(); expect(Recorder.instances).toHaveLength(0);
+  });
+  it('an enabling request still pending at unmount releases its late stream', async () => {
+    permissionState = 'prompt';
+    let grant: ((value: unknown) => void) | undefined;
+    getUserMedia.mockImplementation(() => new Promise(resolve => { grant = resolve; }));
+    const view = mount(); await hold(); up(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+    view.unmount(); await act(async () => { grant?.(stream()); }); await flush();
+    expect(trackStop).toHaveBeenCalledTimes(1); expect(Recorder.instances).toHaveLength(0);
+  });
+  it.each([
+    ['NotAllowedError', 'prompt', AUDIO_FAILURE_COPY.permission, 'permiso sin decidir'],
+    ['NotAllowedError', 'granted', AUDIO_FAILURE_COPY.system, 'permiso concedido'],
+    ['SecurityError', 'prompt', AUDIO_FAILURE_COPY.policy, 'permiso sin decidir'],
+    ['NotFoundError', 'granted', AUDIO_FAILURE_COPY.device, 'permiso concedido'],
+  ] as const)('an explicit tap distinguishes %s with permission %s', async (name, state, copy, label) => {
+    permissionState = state; getUserMedia.mockRejectedValueOnce(new DOMException('localized text', name));
+    mount(); await flush(); fireEvent.click(mic(), { detail: 1 }); await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(copy); expect(screen.getByRole('alert')).toHaveTextContent(`Detalle técnico: ${name} · ${label}`);
+    expect(screen.getByRole('alert')).not.toHaveTextContent('localized text');
+  });
+  it('a hold whose granted state turns out wrong still never records after an early release', async () => {
+    // The state said granted, yet the browser prompts: releasing during it cancels and a late grant is released.
+    let grant: ((value: unknown) => void) | undefined;
+    getUserMedia.mockImplementation(() => new Promise(resolve => { grant = resolve; }));
+    mount(); await hold(); up(); await flush();
+    expect(screen.getByRole('alert')).toHaveTextContent(HOLD_COPY.permissionReleased);
+    await act(async () => { grant?.(stream()); }); await flush();
+    expect(trackStop).toHaveBeenCalledTimes(1); expect(Recorder.instances).toHaveLength(0);
+  });
+});
+
+describe('hold presentation', () => {
+  const section = () => screen.getByRole('region', { name: 'Audio y mensaje' });
+  const strip = () => document.querySelector<HTMLElement>('.chat-hold-strip');
+  it('a press shows pressed feedback at once and clears it when the press ends', async () => {
+    mount(); down();
+    expect(mic()).toHaveAttribute('data-pressed');
+    await flush(100); up(); expect(mic()).not.toHaveAttribute('data-pressed');
+  });
+  it('recording keeps the composer row and its draft mounted under a strip anchored on the microphone', async () => {
+    mount(); const draft = screen.getByRole('textbox', { name: 'Mensaje' });
+    fireEvent.change(draft, { target: { value: 'Borrador en curso' } });
+    await hold(); await flush(1100);
+    expect(section()).toHaveAttribute('data-hold', 'active'); expect(strip()).toHaveAttribute('data-stage', 'active');
+    expect(screen.getByRole('timer')).toHaveTextContent('0:01');
+    expect(strip()!.querySelector('.chat-hold-control')).not.toBeNull(); expect(screen.getByText(HOLD_COPY.slide)).toBeVisible();
+    // The draft and the resting microphone stay in the DOM: nothing remounts, nothing is focused.
+    expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(draft); expect(draft).toHaveValue('Borrador en curso'); expect(draft).not.toHaveFocus();
+    expect(mic()).toBeInTheDocument(); up(); await settleFulfil();
+  });
+  it('the control and its cancel hint follow the finger reversibly, with growing emphasis, then commit to the trash', async () => {
+    mount(); await hold(); await flush(1200);
+    move(-30);
+    expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('-30px'); expect(strip()!.style.getPropertyValue('--hold-progress')).toBe('0.375');
+    expect(strip()).not.toHaveAttribute('data-near-cancel');
+    move(-HOLD_CANCEL_DISTANCE_PX + 1);
+    expect(strip()!.style.getPropertyValue('--hold-dx')).toBe(`${-HOLD_CANCEL_DISTANCE_PX + 1}px`);
+    expect(strip()).toHaveAttribute('data-near-cancel'); expect(screen.getByText(HOLD_COPY.slideNear)).toBeVisible();
+    // Before the threshold the movement is reversible and the recording continues.
+    move(-5); expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('-5px'); expect(strip()).not.toHaveAttribute('data-near-cancel');
+    expect(screen.getByRole('timer')).toBeVisible();
+    move(-HOLD_CANCEL_DISTANCE_PX);
+    expect(strip()).toHaveAttribute('data-stage', 'discard'); expect(strip()!.querySelector('.chat-hold-trash')).not.toBeNull();
+    expect(screen.queryByRole('timer')).toBeNull(); expect(trackStop).toHaveBeenCalled();
+    // Committed: moving back and releasing does not resurrect or send it.
+    move(0); up(); await flush(250);
+    expect(strip()).toBeNull(); expect(section()).not.toHaveAttribute('data-hold'); expect(reserve).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.cancelled);
+  });
+  it('release reserves at once while the control animates back, then the ordinary composer is shown', async () => {
+    mount(); await hold(); await flush(1600); move(-20); up();
+    // The reservation is not delayed by the animation.
+    expect(reserve).toHaveBeenCalledTimes(1); expect(strip()).toHaveAttribute('data-stage', 'release');
+    expect(screen.queryByRole('timer')).toBeNull(); expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBeInTheDocument();
+    await flush(210); expect(strip()).toBeNull(); expect(section()).not.toHaveAttribute('data-hold');
+    await settleFulfil(); expect(handoffs[0]!.fulfil).toHaveBeenCalledTimes(1);
+  });
+  it('the duration limit sends with the same return animation', async () => {
+    Recorder.output = admittedAudioFixture(2500);
+    mount({ policy: policy({ maxDurationMillis: 3000 }) }); await hold(); await flush(2600);
+    expect(reserve).toHaveBeenCalledTimes(1); expect(strip()).toHaveAttribute('data-stage', 'release');
+    up(); await flush(250); expect(strip()).toBeNull(); expect(reserve).toHaveBeenCalledTimes(1);
+  });
+  it('an interruption retires the strip at once, without an exit animation', async () => {
+    mount(); await hold(); await flush(1200);
+    fireEvent.pointerCancel(document.body, pointer);
+    expect(strip()).toBeNull(); expect(section()).not.toHaveAttribute('data-hold'); expect(reserve).not.toHaveBeenCalled();
+  });
+  it('with reduced motion the exits are immediate', async () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {} }));
+    mount(); await hold(); await flush(1600); up();
+    expect(strip()).toBeNull(); expect(reserve).toHaveBeenCalledTimes(1);
+    await afterClickWindow(); await hold(); await flush(1200); move(-HOLD_CANCEL_DISTANCE_PX);
+    expect(strip()).toBeNull(); up();
   });
 });

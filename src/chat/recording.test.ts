@@ -75,11 +75,19 @@ it('reports exhaustion as an initialization failure and an ended stream as an in
 });
 
 it.each([
-  ['NotAllowedError', 'permission'], ['SecurityError', 'permission'],
+  ['NotAllowedError', 'permission'], ['SecurityError', 'policy'],
   ['NotFoundError', 'device'], ['OverconstrainedError', 'device'], ['NotReadableError', 'device'], ['AbortError', 'device'],
   ['TypeError', 'microphone'], ['', 'microphone'],
 ] as const)('maps a getUserMedia %s to %s by name', (name, kind) => {
   expect(microphoneFailure(name ? new DOMException('localized text', name) : 'opaque')).toBe(kind);
+});
+
+it.each([
+  ['denied', 'blocked'], ['granted', 'system'], ['prompt', 'permission'], ['unknown', 'permission'],
+] as const)('refines a NotAllowedError by the %s permission state', (state, kind) => {
+  expect(microphoneFailure(new DOMException('localized text', 'NotAllowedError'), state)).toBe(kind);
+  // Other failures do not depend on the permission state.
+  expect(microphoneFailure(new DOMException('localized text', 'NotFoundError'), state)).toBe('device');
 });
 
 /** A candidate that starts recording, then throws an option failure from start(). */

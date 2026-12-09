@@ -1,4 +1,5 @@
 import { AudioFailure, errorName, type AudioFailureKind } from './audioFailure';
+import type { MicrophonePermission } from './microphonePermission';
 
 /**
  * Static recording capability, evaluated during rendering. It never requests permission and never
@@ -86,10 +87,15 @@ export function startRecorder(stream: MediaStream, candidates: readonly Recorder
   throw new AudioFailure('initialization');
 }
 
-/** Map a getUserMedia rejection by its standard DOMException name. */
-export function microphoneFailure(error: unknown): AudioFailureKind {
+/**
+ * Map a getUserMedia rejection by its standard DOMException name. A `NotAllowedError` is refined by the
+ * permission state read after the rejection (never by its localized message): blocked in site settings, refused
+ * by the system despite site permission, or a prompt that was dismissed or could not be shown.
+ */
+export function microphoneFailure(error: unknown, permission: MicrophonePermission = 'unknown'): AudioFailureKind {
   switch (errorName(error)) {
-    case 'NotAllowedError': case 'SecurityError': return 'permission';
+    case 'NotAllowedError': return permission === 'denied' ? 'blocked' : permission === 'granted' ? 'system' : 'permission';
+    case 'SecurityError': return 'policy';
     case 'NotFoundError': case 'OverconstrainedError': case 'NotReadableError': case 'AbortError': return 'device';
     default: return 'microphone';
   }
