@@ -377,18 +377,68 @@ it('keeps privacy controls available during slow capability discovery and shows 
   await act(async () => finish(undefined));
   expect(request.mock.calls[1]?.slice(2)).toEqual(['DELETE', undefined, undefined, undefined]);
 });
-it('shows the Contacts skeleton without a retry action during post-delete reconciliation', async () => {
+it('keeps the management shell with local progress, never the deleted data, during post-delete reconciliation', async () => {
   const controller = controllerFixture();
   let finish!: (value: unknown) => void;
-  vi.spyOn(controller, 'request').mockResolvedValueOnce(synced).mockResolvedValueOnce(undefined)
+  const request = vi.spyOn(controller, 'request').mockResolvedValueOnce({ ...synced, totalDistinctCount: 4 }).mockResolvedValueOnce(undefined)
     .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  render(<Contacts controller={controller} onBack={vi.fn()} sources={{}}/>);
+  render(<Contacts controller={controller} onBack={vi.fn()} sources={{ picker: async () => async () => rows }}/>);
+  expect(await screen.findByText('4 teléfonos')).toBeVisible();
   await click('Borrar contactos compartidos');
   await click('Borrar contactos');
-  expect(await screen.findByRole('status', { name: 'Cargando contactos' })).toBeVisible();
+  // No initial-load skeleton; the confirmed count and the deleted selection's actions are withdrawn.
+  expect(await screen.findByRole('heading', { name: 'Actualizando tus contactos' })).toBeVisible();
+  expect(screen.getByText('Confirmando el estado actualizado…')).toBeVisible();
+  expect(screen.queryByRole('status', { name: 'Cargando contactos' })).toBeNull();
+  expect(screen.queryByText('4 teléfonos')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Contactos sincronizados' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /Agregar contactos|Reemplazar selección|Borrar contactos compartidos/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Deshabilitar contactos en común' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: /Consultar estado|Reintentar/ })).toBeNull();
+  // The outcome stays beside the privacy actions that caused it.
+  const outcome = screen.getByText('Borraste los contactos compartidos. Tu consentimiento sigue vigente.');
+  expect(outcome.closest('.contact-privacy')).not.toBeNull();
+  // The removed delete button hands focus to the region holding the outcome.
+  expect(screen.getByRole('heading', { name: 'Privacidad' })).toHaveFocus();
   await act(async () => finish(accepted));
   expect(screen.getByRole('heading', { name: 'Todavía no importaste contactos' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Deshabilitar contactos en común' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Elegir del dispositivo' })).toBeEnabled();
+  expect(outcome).toBeVisible();
+  expect(request.mock.calls.map(c => c[2])).toEqual([undefined, 'DELETE', undefined]);
+});
+
+it('keeps the withdrawn shell and offers a retry when post-delete reconciliation fails', async () => {
+  const controller = controllerFixture();
+  const request = vi.spyOn(controller, 'request').mockResolvedValueOnce(synced).mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new ApiError('network', 0, 'NETWORK')).mockResolvedValue(accepted);
+  render(<Contacts controller={controller} onBack={vi.fn()} sources={{ picker: async () => async () => rows }}/>);
+  await click('Borrar contactos compartidos');
+  await click('Borrar contactos');
+  expect(await screen.findByText('No pudimos consultar el estado. Reintentá la consulta.')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Actualizando tus contactos' })).toBeVisible();
+  expect(screen.queryByText('Confirmando el estado actualizado…')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Contactos sincronizados' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Deshabilitar contactos en común' })).toBeDisabled();
+  await click('Reintentar');
+  expect(await screen.findByRole('heading', { name: 'Todavía no importaste contactos' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull();
+  expect(request.mock.calls.filter(c => c[2] === 'DELETE')).toHaveLength(1);
+});
+
+it('places a failed delete beside the privacy actions and keeps the confirmed selection', async () => {
+  const controller = controllerFixture();
+  const request = vi.spyOn(controller, 'request').mockResolvedValueOnce(synced)
+    .mockRejectedValueOnce(new ApiError('backend', 409, 'CONTACT_MUTATION_STALE')).mockResolvedValue(synced);
+  render(<Contacts controller={controller} onBack={vi.fn()} sources={{ picker: async () => async () => rows }}/>);
+  await click('Borrar contactos compartidos');
+  await click('Borrar contactos');
+  const outcome = await screen.findByText(/El estado de tus contactos cambió/);
+  expect(outcome.closest('.contact-privacy')).not.toBeNull();
+  expect(screen.getAllByText(/El estado de tus contactos cambió/)).toHaveLength(1);
+  expect(await screen.findByRole('button', { name: 'Borrar contactos compartidos' })).toBeEnabled();
+  expect(screen.getByRole('heading', { name: 'Contactos sincronizados' })).toBeVisible();
+  expect(request.mock.calls.filter(c => c[2] === 'DELETE')).toHaveLength(1);
 });
 
 it('keeps the confirmation button and its label while the selection write settles', async () => {
@@ -399,11 +449,14 @@ it('keeps the confirmation button and its label while the selection write settle
   render(<Contacts controller={controller} onBack={vi.fn()} sources={{ picker: async () => async () => rows }}/>);
   await click('Elegir del dispositivo');
   const button = await screen.findByRole('button', { name: 'Importar contactos' });
+  button.focus();
   fireEvent.click(button);
   expect(button).toHaveAttribute('aria-busy', 'true'); expect(button).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Cancelar selección' })).toBeDisabled();
   await act(async () => finish({ status: synced, submittedCount: 2, distinctCount: 2 }));
   expect(await screen.findByText('Sincronizaste 2 teléfonos.')).toBeVisible();
+  // The review unmounted with its focused button; focus returns to the Contacts heading above the outcome.
+  expect(screen.getByRole('heading', { name: 'Contactos' })).toHaveFocus();
 });
 
 it.each(['empty', 'cancel', 'success', 'revision'])('preserves the native launch surface during resume and handles %s settlement', async outcome => {
@@ -518,7 +571,47 @@ it.each(['Agregar contactos', 'Reemplazar selección'])('retains %s in the provi
 });
 
 it.each([
-  ['CONTACT_SET_LIMIT', /superaría el total permitido/], ['CONTACT_REPLACEMENT_LIMIT', /adiciones y reemplazos/],
+  ['CONTACT_SET_LIMIT', 'INVALID_CONTACT_SELECTION'] as const,
+])('keeps the review and places a validation rejection beside its confirmation (%s)', async code => {
+  const controller = controllerFixture();
+  const request = vi.spyOn(controller, 'request').mockResolvedValueOnce(synced)
+    .mockRejectedValueOnce(new ApiError('backend', code === 'CONTACT_SET_LIMIT' ? 413 : 400, code)).mockResolvedValue(synced);
+  render(<Contacts controller={controller} onBack={vi.fn()} sources={{ picker: async () => async () => rows }}/>);
+  await click('Agregar contactos');
+  const bulk = await screen.findByRole('checkbox', { name: /Deseleccionar todos/ });
+  fireEvent.click(screen.getByRole('checkbox', { name: /\+12025550101/ }));
+  await click('Agregar contactos');
+  const error = await screen.findByRole('alert');
+  expect(error).toHaveTextContent(code === 'CONTACT_SET_LIMIT' ? /superaría el total permitido/ : /Revisá el país/);
+  // Same review, same mode (never REPLACE), same choices; the message sits right before the confirmation.
+  expect(screen.getByRole('checkbox', { name: /Seleccionar todos/ })).toBe(bulk);
+  expect(screen.getByRole('checkbox', { name: /\+12025550101/ })).not.toBeChecked();
+  expect(error.nextElementSibling).toHaveTextContent('Agregar contactos');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Agregar contactos' })).toBeEnabled());
+  expect(screen.queryByRole('button', { name: 'Reemplazar selección' })).toBeNull();
+  expect(request.mock.calls.map(c => c[0])).toEqual([ownerPath, ownerPath + '/selection/additions', ownerPath]);
+  // A revision change found by the reconciliation read still retires the review.
+  request.mockResolvedValue({ ...synced, mutationRevision: crypto.randomUUID() });
+  await act(async () => window.dispatchEvent(new Event('pageshow')));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  expect(screen.getByText(/El estado de tus contactos cambió/)).toBeVisible();
+});
+
+it('distinguishes an import with no valid numbers and an empty first pick', async () => {
+  const controller = controllerFixture();
+  vi.spyOn(controller, 'request').mockResolvedValue(accepted);
+  const source = vi.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{ name: 'Ejemplo', number: '12' }]);
+  render(<Contacts controller={controller} onBack={vi.fn()} sources={{ google: async () => source }}/>);
+  await click('Importar desde Google (elegir cuenta)');
+  expect(await screen.findByText('No se eligieron teléfonos.')).toBeVisible();
+  await click('Importar desde Google (elegir cuenta)');
+  expect(await screen.findByText(/Ninguno de estos teléfonos es válido para sincronizar/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Importar contactos' })).toBeDisabled();
+});
+
+it.each([
+  ['CONTACT_REPLACEMENT_LIMIT', /adiciones y reemplazos/],
   ['CONTACT_FULL_REPLACEMENT_REQUIRED', /selección completa antes de agregar/], ['network', /No pudimos confirmar/],
 ] as const)('reconciles rejected additions without replay or automatic replacement (%s)', async (code, message) => {
   const controller = controllerFixture();

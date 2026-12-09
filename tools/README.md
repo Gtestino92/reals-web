@@ -79,7 +79,7 @@ Imported by harnesses; not run directly.
 | File | Purpose | Imported by | Run in cleanup | Status |
 | --- | --- | --- | --- | --- |
 | `browser-diagnostics.mjs` | Records CDP exception/console/resource categories without serializing sensitive text | `first-chat-smoke`, `identity-chrome`, `scheduling-smoke`, `second-chat-browser`, `visual-review-smoke` | No | Current |
-| `identity-chrome.mjs` | Launches Chrome over CDP (`CHROME_PATH` or the default Windows path) | `api-preflight-browser`, `check-browser-identity`, `generate-browser-icons`, `legal-browser`, `mobile-chat-browser`, `notification-settings-smoke`, `ux-runtime-browser` | No | Current |
+| `identity-chrome.mjs` | Launches Chrome over CDP (`CHROME_PATH` or the default Windows path) | `api-preflight-browser`, `check-browser-identity`, `contacts-transition-browser`, `generate-browser-icons`, `legal-browser`, `mobile-chat-browser`, `notification-settings-smoke`, `ux-runtime-browser` | No | Current |
 | `second-chat-synthetic.mjs` | Synthetic chat lifecycle scheduler and DTO-shaped HTTP contract | `second-chat-browser`, `chat-transition-browser`, `chat-send-timing`, `mobile-chat-browser` | No | Current |
 | `home-parity-browser-cases.mjs` | Home frozen-clock/background-resume cases | `second-chat-browser` | No | Current |
 | `second-chat-reload-browser-cases.mjs` | Real `Page.reload` with test-only sessionStorage auth coordinates | `second-chat-browser` | No | Current |
@@ -108,6 +108,7 @@ None was executed in the cleanup; `admin-smoke.mjs` only received `node --check`
 | `chat-layout-check.mjs` | First Chat synthetic send with a guidance question, then six-viewport populated/empty screenshots and layout geometry | 5173 / Chrome CDP on fixed port 9444 | `artifacts/first-chat/` | Conditional consolidation candidate with `first-chat-smoke.mjs` (see below) |
 | `chat-send-timing.mjs` | Pending/confirmed send timing for First and Second Chat | 5187 / Playwright Chrome + WebKit | `CHAT_TIMING_URL`, `CHAT_HISTORY_BODY_MS`, `CONTACT_PLAYWRIGHT_ANCHOR` | Current |
 | `chat-transition-browser.mjs` | Manual login, queue exit and First→Second Chat transition frames | 5187 / Playwright Chrome + WebKit | `PLAYWRIGHT_MODULE`, `--baseline`; fixtures `second-chat-fixture.html`, `tab-ownership-fixture.html`; `artifacts/chat-transition/` (curated copies in `docs/evidence/chat-visual-responsiveness/`) | Current |
+| `contacts-transition-browser.mjs` | W4-R contact transitions: per-frame delete reconciliation (no initial skeleton, no deleted data, kept privacy node, placed outcome, focus), delayed and failing post-delete reads, import focus | 5174 / Chrome CDP via `identity-chrome` | fixture `shared-contacts-fixture.html` (`settle-delay`, `settle-fail`); `artifacts/contacts-transition/` | Current |
 | `check-browser-identity.mjs` | Manifest/icon identity against the Android launcher artwork ([browser identity](../docs/browser-identity.md)) | `--url` (default 5175) / Chrome via `identity-chrome` | `--android-reference`, `--visible`, `--scale`; reads `../reals-app`; `artifacts/identity/` | Current |
 | `first-chat-composer.mjs` | Composer, quote, guidance and native AAC recording geometry | 5174 / Chrome CDP | `--corrections`, `--navigation`, `--playback`; `--capture-audio-fixture` **overwrites tracked `src/chat/fixtures/chrome-aac-fragmented.mp4`** | Current |
 | `first-chat-corrections.mjs` | Pending states and mouse/touch question movement | 5174 / Chrome CDP | `artifacts/first-chat-corrections/` | Current |
@@ -148,7 +149,7 @@ identities and APIs.
 | `home-availability-fixture.html` / `.tsx` | `home-availability-browser` | No | Current |
 | `queue-latency-fixture.html` / `.tsx` | `runtime-refinements-browser` | No | Current |
 | `second-chat-fixture.html` / `.tsx` | `second-chat-browser`, `chat-transition-browser` | No | Current |
-| `shared-contacts-fixture.html` / `.tsx` | `shared-contacts-smoke` | No | Current |
+| `shared-contacts-fixture.html` / `.tsx` | `shared-contacts-smoke`, `contacts-transition-browser` | No | Current |
 | `tab-ownership-fixture.html` / `.tsx` | `tab-ownership-browser`, `runtime-refinements-browser`, `startup-home-browser-cases`, `chat-transition-browser`, `first-chat-exit-browser` | No | Current |
 | `ux-audit-fixture.html` / `.tsx` | `ux-runtime-browser`, `legal-browser`, `my-profile-preview-smoke`, `profile-questions-smoke` | No | Current |
 | `visual-navigation-fixture.html` / `.tsx` | `visual-navigation-browser` | No | Current |
