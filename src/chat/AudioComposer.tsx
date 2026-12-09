@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import type { AudioPolicy } from './contracts';
 import { prepareRecording } from './audio';
@@ -45,6 +45,9 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   useEffect(()=>{if(textConfirmationVersion>confirmedText.current){confirmedText.current=textConfirmationVersion;if(unavailable==='LIMIT_REACHED')setDismissed(current=>current.includes(unavailable)?current:[...current,unavailable]);}},[textConfirmationVersion,unavailable]);
   // The draft preview player renders its media element inside this section.
   const root = useRef<HTMLElement>(null);
+  // Mode-switch focus ownership: the composer control that last held focus, until focus leaves the composer.
+  const focused = useRef<HTMLElement | null>(null);
+  const modeFocus = { idle: useRef<HTMLButtonElement>(null), recording: useRef<HTMLButtonElement>(null), checking: useRef<HTMLButtonElement>(null), draft: useRef<HTMLButtonElement>(null), discard: useRef<HTMLButtonElement>(null) };
   const callbacks = useRef({ onSend, reserve }); callbacks.current = { onSend, reserve };
   const writeDisabled = disabled || writeUnverified;
   const settings = useRef({ policy, disabled: writeDisabled, capacity }); settings.current = { policy, disabled: writeDisabled, capacity };
@@ -240,8 +243,28 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   const noticeKey = unavailable ?? (capability ? `CAPABILITY:${capability}` : quotaNotice ? `QUOTA_AVAILABLE:${remaining}` : null);
   const reasons: Record<string, string> = { GUIDANCE_REQUIRED: 'Avancen en las preguntas guiadas para habilitar audios.', LIMIT_REACHED: 'Alcanzaste el límite de audios.', GUIDANCE_NOT_AVAILABLE: 'Los audios se habilitarán al avanzar en las preguntas.', WAITING_FOR_BOTH: 'El audio se habilita cuando ambas personas hayan ingresado.', WAITING_DELAY: 'El audio todavía no está disponible.', CHAT_NOT_WRITABLE: 'Este chat no admite nuevos audios.' };
   const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':capability?AUDIO_FAILURE_COPY[capability]:locked?'Esperá a que se envíen los mensajes pendientes para grabar otro audio.':disabled?'El chat no permite grabar en este momento.':'Grabar un mensaje de audio.';
-  const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button type="button" className="chat-icon-button" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || capability?explanation:'Grabar audio'} disabled={!!capability || !policy.enabled || writeDisabled || locked || phase==='permission' || policy.remainingMessages === 0} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
-  return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" onKeyDown={event=>{if(event.key==='Escape' && phase==='permission'){event.preventDefault();cancel();}}}>
+  const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button ref={modeFocus.idle} type="button" className="chat-icon-button" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || capability?explanation:'Grabar audio'} disabled={!!capability || !policy.enabled || writeDisabled || locked || phase==='permission' || policy.remainingMessages === 0} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
+  const mode = phase === 'recording' ? 'recording' : phase === 'checking' ? 'checking' : draft ? 'draft' : 'idle';
+  const previousMode = useRef(mode);
+  useLayoutEffect(() => {
+    if (previousMode.current === mode) return;
+    previousMode.current = mode;
+    // Only a composer control this switch removed, with focus fallen to the document, is handed on; the text
+    // draft is never refocused (that would reopen a virtual keyboard), and focus elsewhere is left alone.
+    const lost = focused.current, active = document.activeElement;
+    if (!lost || lost.isConnected || (active && active !== document.body)) return;
+    focused.current = null;
+    const next = [modeFocus[mode].current, mode === 'draft' ? modeFocus.discard.current : null].find(control => control && !control.disabled);
+    next?.focus({ preventScroll: true });
+  });
+  return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" onFocus={event => { focused.current = event.target; }} onBlur={event => {
+    const target = event.target, next = event.relatedTarget;
+    if (next instanceof Node && root.current?.contains(next)) return;
+    if (next) { focused.current = null; return; }
+    // Focus moving to nothing is either an intentional blur (the control is still there) or the removal a
+    // mode switch performs (the control is gone): only the latter keeps ownership for the hand-off.
+    queueMicrotask(() => { if (target.isConnected && focused.current === target) focused.current = null; });
+  }} onKeyDown={event=>{if(event.key==='Escape' && phase==='permission'){event.preventDefault();cancel();}}}>
     {error && <p role="alert">{error}</p>}
 
     {policy && noticeKey &&
@@ -264,10 +287,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
         </button>
       </div>
     }
-    {phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled} onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
-      : phase === 'checking' ? <div className="chat-composer-row"><p role="status">Comprobando formato…</p><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close"/></button></div>
+    {phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button ref={modeFocus.recording} type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled} onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
+      : phase === 'checking' ? <div className="chat-composer-row"><p role="status">Comprobando formato…</p><button ref={modeFocus.checking} type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close"/></button></div>
         : draft
-          ? <div className="chat-audio-draft"><span>Audio listo para enviar</span><div className="chat-composer-row"><MessageAudio key={draft.url} label="Vista previa del audio" source={draft.url} durationMillis={draft.duration} loadError="No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar."/><button type="button" className="chat-icon-button" aria-label="Eliminar grabación" onClick={discard}><ChatIcon name="close" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => send(draft)}><ChatIcon name="send" /></button></div>
+          ? <div className="chat-audio-draft"><span>Audio listo para enviar</span><div className="chat-composer-row"><MessageAudio key={draft.url} label="Vista previa del audio" source={draft.url} durationMillis={draft.duration} loadError="No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar."/><button type="button" className="chat-icon-button" ref={modeFocus.discard} aria-label="Eliminar grabación" onClick={discard}><ChatIcon name="close" /></button><button ref={modeFocus.draft} type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => send(draft)}><ChatIcon name="send" /></button></div>
       </div> : children ? children(microphone) : microphone}
     {phase==='permission' && showPermissionNotice && <div className="chat-permission-notice"><span role="status">Esperando permiso de micrófono…</span><button type="button" className="chat-text-action" onClick={cancel}>Cancelar solicitud</button></div>}
     <span id={explanationId} className="chat-visually-hidden">

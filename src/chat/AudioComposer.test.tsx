@@ -56,6 +56,29 @@ it('admits the structural fixture and exposes a preview only after byte inspecti
   expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button',{name:'Eliminar grabación'}));expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:synthetic-audio');expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
 });
+it('hands composer focus to the next mode control when a mode switch removes the focused one',async()=>{
+  Recorder.output=admittedAudioFixture();mount();
+  const activate=(name:string)=>{const control=screen.getByRole('button',{name});control.focus();fireEvent.click(control);};
+  activate('Grabar audio');await screen.findByRole('timer');
+  expect(screen.getByRole('button',{name:'Detener'})).toHaveFocus();
+  activate('Detener');await screen.findByLabelText('Vista previa del audio');
+  expect(screen.getByRole('button',{name:'Enviar audio'})).toHaveFocus();
+  activate('Eliminar grabación');
+  expect(screen.getByRole('button',{name:'Grabar audio'})).toHaveFocus();
+  expect(send).not.toHaveBeenCalled();
+});
+it('leaves an intentional blur and focus outside the composer alone across mode switches',async()=>{
+  Recorder.output=admittedAudioFixture();
+  render(<><input aria-label="Fuera del compositor"/><AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/></>);
+  const mic=screen.getByRole('button',{name:'Grabar audio'});mic.focus();fireEvent.click(mic);await screen.findByRole('timer');
+  // The person dismisses focus: a later switch must not take it back.
+  act(()=>screen.getByRole('button',{name:'Detener'}).blur());await act(async()=>{});
+  fireEvent.click(screen.getByRole('button',{name:'Detener'}));await screen.findByLabelText('Vista previa del audio');
+  expect(document.body).toHaveFocus();
+  const outside=screen.getByRole('textbox',{name:'Fuera del compositor'});outside.focus();
+  fireEvent.click(screen.getByRole('button',{name:'Eliminar grabación'}));
+  expect(outside).toHaveFocus();
+});
 it('reserves a direct send at stop, releases the composer and hands the validated bytes to the reservation',async()=>{
   Recorder.output=admittedAudioFixture();const dirty=vi.fn();
   render(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={dirty}>{mic=><div><input aria-label="Texto"/>{mic}</div>}</AudioComposer>);
