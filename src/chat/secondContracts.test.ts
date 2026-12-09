@@ -56,6 +56,56 @@ it.each([
   const value=Array.isArray(patch)||typeof patch==='string'?patch:{...metadata(),...patch};
   expect(()=>parseSecondStatus({...secondFixture(),chatMetadata:value},'connection',['me','them'])).toThrow();
 });
+// B1-W: Backend projects an elapsed MUTUAL_COMPLETION that is still persisted as PENDING (until a write or
+// the lifecycle job times it out) as non-blocking, and computes the capability booleans for it.
+const completionRequest=(requesterUserId:'me'|'them',expiresAt:string)=>({id:'r',type:'MUTUAL_COMPLETION' as const,requesterUserId,responderUserId:requesterUserId==='me'?'them':'me',status:'PENDING' as const,createdAt:'2026-11-13T12:10:00Z',expiresAt,referenceMessageId:null});
+it.each(['them','me'] as const)('offers authoritative capabilities beside an elapsed PENDING completion requested by %s',requester=>{
+  const s={...secondFixture(),serverTime:'2026-11-13T12:13:00Z',activeResolutionRequest:completionRequest(requester,'2026-11-13T12:13:00Z'),
+    canRequestMutualCompletion:true,canClaimPartnerInactivity:true,inactivityClaimableAt:'2026-11-13T12:12:00Z',inactivityClosesAt:'2026-11-13T12:20:00Z',lastMessageSenderId:'me'};
+  // The boundary is inclusive, as in Backend (`expiresAt <= serverTime`).
+  expect(secondPolicy(s,at('12:13:00'))).toMatchObject({completion:true,inactivity:true,writable:true,expiredCompletion:true,pending:{type:'MUTUAL_COMPLETION'}});
+  // Authoritative false stays false; no local elapsed timer turns it on.
+  expect(secondPolicy({...s,canRequestMutualCompletion:false,canClaimPartnerInactivity:false},at('12:19:00'))).toMatchObject({completion:false,inactivity:false});
+});
+it('keeps a live PENDING completion blocking even if a contradictory snapshot reports capabilities',()=>{
+  const s={...secondFixture(),serverTime:'2026-11-13T12:12:59Z',activeResolutionRequest:completionRequest('them','2026-11-13T12:13:00Z'),canRequestMutualCompletion:true,canClaimPartnerInactivity:true,inactivityClosesAt:'2026-11-13T12:20:00Z'};
+  // Judged at the snapshot's serverTime: local time passing expiresAt does not unblock it without a fresh read.
+  expect(secondPolicy(s,at('12:12:59'))).toMatchObject({completion:false,inactivity:false});
+  expect(secondPolicy(s,at('12:14:00'))).toMatchObject({completion:false,inactivity:false,expiredCompletion:true,writable:true});
+});
+it.each(['PARTNER_INACTIVITY','PARTNER_NO_SHOW'] as const)('keeps completion and inactivity hidden beside a pending or elapsed %s claim',type=>{
+  const s={...secondFixture(),serverTime:'2026-11-13T12:14:00Z',canRequestMutualCompletion:true,canClaimPartnerInactivity:true,inactivityClosesAt:'2026-11-13T12:20:00Z'};
+  const claim={id:'r',type,requesterUserId:'them',responderUserId:'me',status:'PENDING' as const,createdAt:'2026-11-13T12:12:00Z',expiresAt:'2026-11-13T12:13:00Z',referenceMessageId:null};
+  if(type==='PARTNER_INACTIVITY'){
+    // Backend reports both booleans false beside an inactivity claim; Web stays conservative even when they contradict it.
+    s.activeResolutionRequest=claim;
+    expect(secondPolicy(s,at('12:12:30'))).toMatchObject({completion:false,inactivity:false});
+    expect(secondPolicy(s,at('12:14:00'))).toMatchObject({completion:false,inactivity:false,writable:false});
+  } else {
+    // A no-show claim is reported separately and only fences writes once elapsed; capabilities stay Backend-owned.
+    s.activeNoShowClaim=claim;
+    expect(secondPolicy(s,at('12:12:30'))).toMatchObject({noShow:false,writable:true});
+    expect(secondPolicy(s,at('12:14:00'))).toMatchObject({writable:false});
+  }
+});
+it('restores the proposal only from a fresh eligible snapshot at the exact cooldown boundary',()=>{
+  const s={...secondFixture(),canRequestMutualCompletion:false,mutualCompletionCooldownUntil:'2026-11-13T12:13:00Z'};
+  expect(secondPolicy(s,at('12:12:59')).completion).toBe(false);
+  // The local cooldown elapsing alone is not eligibility.
+  expect(secondPolicy(s,at('12:13:00')).completion).toBe(false);
+  // Backend stops projecting the cooldown at its boundary (`cooldownUntil.isAfter(now)`) and allows the request.
+  const fresh={...s,serverTime:'2026-11-13T12:13:00Z',canRequestMutualCompletion:true,mutualCompletionCooldownUntil:null};
+  expect(secondPolicy(fresh,at('12:13:00')).completion).toBe(true);
+  // A contradictory snapshot (capability with a projected cooldown) stays conservative.
+  expect(secondPolicy({...fresh,mutualCompletionCooldownUntil:'2026-11-13T12:13:01Z'},at('12:13:00')).completion).toBe(false);
+});
+it('fences capabilities at terminal and inactivity deadlines without synthesizing an outcome',()=>{
+  const s={...secondFixture(),canClaimPartnerInactivity:true,inactivityClosesAt:'2026-11-13T12:20:00Z'};
+  expect(secondPolicy(s,at('12:19:59'))).toMatchObject({completion:true,inactivity:true});
+  expect(secondPolicy(s,at('12:20:00'))).toMatchObject({completion:true,inactivity:false,writable:false});
+  expect(secondPolicy(s,at('14:00:00'))).toMatchObject({completion:false,inactivity:false,expired:true});
+  expect(s.chatStatus).toBe('ACTIVE');
+});
 it('rejects metadata for a chat the same status has not materialized',()=>{
   expect(()=>parseSecondStatus({...secondFixture(),chatId:null,chatStatus:null,chatMetadata:metadata()},'connection',['me','them'])).toThrow();
 });

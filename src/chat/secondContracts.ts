@@ -75,14 +75,18 @@ export function secondPolicy(s: SecondStatus | null, now: number) {
   // message and times the request out. Elapsed inactivity and no-show claims still fence writes.
   const expiredCompletion = elapsedResolution && pending?.type === 'MUTUAL_COMPLETION';
   const elapsedInactivity = !!s?.inactivityClosesAt && now >= Date.parse(s.inactivityClosesAt);
+  // B1: only a request that is still live in this snapshot blocks the capabilities. An elapsed MUTUAL_COMPLETION
+  // (`expiresAt <= serverTime`), still PENDING until a write or the lifecycle job times it out, is non-blocking and
+  // Backend already computed the booleans for it. Judged at the snapshot's serverTime, never by a local timer.
+  const blocking = !!pending && !(pending.type === 'MUTUAL_COMPLETION' && !!s && Date.parse(pending.expiresAt) <= Date.parse(s.serverTime));
   const cutoff = !!s && joined(s.myAttendanceStatus) && !joined(s.partnerAttendanceStatus) && now >= Date.parse(s.entryClosesAt);
   const readable = !!s?.chatId && (active && !expired || !!s?.readOnlyUntil && ['FINISHED','ABANDONED','EXPIRED'].includes(s.chatStatus ?? '') && now < Date.parse(s.readOnlyUntil));
   return { active, expired, pending, claim, readable, expiredCompletion, writable: active && !expired && (!elapsedResolution || expiredCompletion) && !elapsedInactivity && !(claim && now >= Date.parse(claim.expiresAt)),
     canReturn: !s || !active || expired || cutoff, cutoff,
     canJoin: !!s && s.canJoin && now >= Date.parse(s.scheduledAt) && now < Date.parse(s.entryClosesAt) && !expired,
     noShow: active && !expired && !claim && !!s?.canClaimPartnerNoShow && now < Date.parse(s.entryClosesAt),
-    completion: active && !expired && !pending && !!s?.canRequestMutualCompletion && !s.mutualCompletionCooldownUntil,
-    inactivity: active && !expired && !pending && !!s?.canClaimPartnerInactivity && !elapsedInactivity,
+    completion: active && !expired && !blocking && !!s?.canRequestMutualCompletion && !s.mutualCompletionCooldownUntil,
+    inactivity: active && !expired && !blocking && !!s?.canClaimPartnerInactivity && !elapsedInactivity,
   };
 }
 

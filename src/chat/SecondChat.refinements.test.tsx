@@ -228,6 +228,24 @@ it('never shows the completion cooldown notice while the cooldown still gates th
   expect(screen.queryByRole('menuitem', { name: 'Finalizar de común acuerdo' })).toBeNull();
 });
 
+it('restores completion and inactivity controls from the next poll once Backend reports them beside an elapsed request (B1-W)', async () => {
+  const h = secondHarness();
+  Object.assign(h.status, { canRequestMutualCompletion: false, lastMessageSenderId: 'me', inactivityClaimableAt: '2026-11-13T12:11:00Z', inactivityClosesAt: '2026-11-13T12:30:00Z',
+    activeResolutionRequest: { id: 'r', type: 'MUTUAL_COMPLETION', requesterUserId: 'them', responderUserId: 'me', status: 'PENDING', createdAt: '2026-11-13T12:11:30Z', expiresAt: '2026-11-13T12:12:30Z', referenceMessageId: null } });
+  const { session } = mount(h); await ready();
+  expect(screen.getByRole('button', { name: 'Finalizar el chat' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'María no respondió' })).toBeNull();
+  // The request elapsed; the lifecycle job has not persisted the timeout yet, and Backend reports both actions.
+  Object.assign(h.status, { serverTime: '2026-11-13T12:12:31Z', canRequestMutualCompletion: true, canClaimPartnerInactivity: true });
+  await act(async () => { await session.poll(); });
+  expect(screen.getByText('La solicitud venció.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Finalizar el chat' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'María no respondió' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Opciones del chat' }));
+  expect(screen.getByRole('menuitem', { name: 'Finalizar de común acuerdo' })).toBeVisible();
+  expect(h.request.mock.calls.some(c => c[2] === 'POST' && /completion-requests|inactivity-claims|decision/.test(c[0]))).toBe(false);
+});
+
 it('persists the completion coachmark acknowledgement per account and chat across remounts', async () => {
   const h = secondHarness(); h.status.canRequestMutualCompletion = false;
   const first = mount(h); await ready();
