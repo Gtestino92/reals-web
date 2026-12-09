@@ -103,6 +103,32 @@
   line-height: 1rem;
   background: var(--color-background);
 }
+/* WEB-LOGIN-01: browsers paint autofilled or previewed credentials before the page can read the value, so
+   `:placeholder-shown` can still match; autofill floats the label on its own. `:is()` forgives the alias an
+   engine does not know. The UA autofill background is `!important`, so an opaque inset shadow (the field's own
+   mix over the page) covers it and the text keeps the theme colour. */
+.login-field input:is(:autofill, :-webkit-autofill) {
+  padding-top: 22px;
+  padding-bottom: 8px;
+  --login-autofill-fill: color-mix(in srgb, var(--color-surface) 52%, var(--color-background));
+  box-shadow: inset 0 0 0 100vmax var(--login-autofill-fill);
+  -webkit-text-fill-color: var(--color-on-surface);
+  caret-color: var(--color-primary);
+}
+.login-field input:is(:autofill, :-webkit-autofill):focus {
+  --login-autofill-fill: color-mix(in srgb, var(--color-surface) 72%, var(--color-background));
+}
+.login-field input:is(:autofill, :-webkit-autofill) + label {
+  top: -8px;
+  left: 12px;
+  padding: 0 4px;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  background: var(--color-background);
+}
+@media (forced-colors: active) {
+  .login-field input:is(:autofill, :-webkit-autofill) { box-shadow: none; -webkit-text-fill-color: currentColor; }
+}
 .login-remember {
   display: flex;
   align-items: center;
