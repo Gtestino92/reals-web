@@ -25,6 +25,10 @@ function writeError(error: unknown) {
     default: return 'No pudimos confirmar el resultado. Consultá el estado actualizado antes de decidir si querés repetir la acción.';
   }
 }
+// Definitive pre-write validation rejections (400/413): nothing was stored and the reviewed rows stay valid input,
+// so the review is kept and its message asks to adjust it. Every other failure discards the review.
+const reviewable = (error: unknown) => error instanceof ApiError &&
+  ['INVALID_CONTACT_SELECTION', 'CONTACT_SET_LIMIT', 'CONTACT_INPUT_LIMIT', 'CONTACT_BODY_LIMIT'].includes(error.code ?? '');
 interface ImportChoice { mode: ImportMode; revision: string; consentVersion: number; state: ContactStatus['state'] }
 interface Intent extends ImportChoice { native: boolean; rows: ContactRow[] }
 export default function Contacts({ controller, onBack, registerContactDialog, sources = providers }: {
@@ -54,6 +58,14 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   const [phase, setPhase] = useState<'idle' | 'native' | 'provider' | 'writing'>('idle');
   const [stale, setStale] = useState(false);
   const [notice, setNotice] = useState('');
+  // A write outcome shown beside the control that caused it (review confirmation or privacy actions).
+  const [placed, setPlaced] = useState<{ text: string; at: 'review' | 'privacy' } | null>(null);
+  // A successful selection DELETE made the installed status obsolete: it is withdrawn, and the management
+  // shell stays with operation-local progress (no counts, no deleted data) until an authoritative read installs.
+  const [settling, setSettling] = useState(false);
+  // A settled write that removed the focused control (review or delete button) hands focus to the heading of the
+  // region holding its outcome, only if focus fell to the document body.
+  const returnFocus = useRef<'page' | 'privacy' | null>(null);
   const [picker, setPicker] = useState<PickContacts | null>(null);
   const [google, setGoogle] = useState<PickContacts | null>(null);
   const [googleFailed, setGoogleFailed] = useState(false);
@@ -76,12 +88,13 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     if (next) recordInvitation(controller.snapshot.account?.id, invitationOffered(next));
     if (installedRevision.current !== next?.mutationRevision) setConfirmation(null);
     installedRevision.current = next?.mutationRevision ?? '';
+    if (next) setSettling(false);
     setStatus(next);
   }
+  function settle() { operation.current = null; setMutation(''); writing.current = false; setPhase('idle'); }
   function release() {
-    operation.current?.abort(); operation.current = null;
-    setMutation(''); writing.current = false; activeChoice.current = null; setChooser(null);
-    setIntent(null); setPhase('idle');
+    operation.current?.abort(); settle(); activeChoice.current = null; setChooser(null);
+    setIntent(null); setPlaced(current => current?.at === 'review' ? null : current);
   }
   async function refresh(message?: string) {
     if (!lifetime.current || lifetime.current.aborted || writing.current) return;
@@ -113,9 +126,11 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
         if (error instanceof ApiError && (error.kind === 'authorization' || error.kind === 'invalid')) {
           // Definitive denial withdraws the confirmed Home invitation; transient failures keep it.
           recordInvitation(controller.snapshot.account?.id, null);
-          release(); install(null);
+          release(); install(null); setSettling(false); setPlaced(null);
         }
-        setStale(true); setNotice([message, 'No pudimos consultar el estado. Reintentá la consulta.'].filter(Boolean).join(' '));
+        const failure = error instanceof ApiError && error.kind === 'authorization' ? 'Tu cuenta no tiene acceso a Contactos en este momento. Reintentá la consulta más tarde.' :
+          'No pudimos consultar el estado. Reintentá la consulta.';
+        setStale(true); setNotice([message, failure].filter(Boolean).join(' '));
       }
     } finally { window.clearTimeout(timeout); }
   }
@@ -125,7 +140,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     const session = controller.sessionSignal;
     const signal = AbortSignal.any([owner.signal, session]);
     lifetime.current = signal;
-    const reset = () => { read.current?.abort(); release(); install(null); setNotice(''); setGoogle(null); setGoogleFailed(false); setGoogleRetry(value => value + 1); };
+    const reset = () => { read.current?.abort(); release(); install(null); setSettling(false); setNotice(''); setPlaced(null); setGoogle(null); setGoogleFailed(false); setGoogleRetry(value => value + 1); };
     const resume = () => { if (document.visibilityState === 'visible') void refresh(); };
     signal.addEventListener('abort', reset, { once: true });
     window.addEventListener('pagehide', reset); window.addEventListener('pageshow', resume);
@@ -187,7 +202,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     if (next === 'writing') read.current?.abort();
     const task = new AbortController();
     operation.current = task; writing.current = next === 'writing';
-    setPhase(next);
+    setPhase(next); setPlaced(null);
     if (next !== 'native') setNotice('');
     return AbortSignal.any([lifetime.current, task.signal]);
   }
@@ -204,7 +219,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
         if (native) setNotice(current => current === notice ? '' : current);
       } else {
         activeChoice.current = chooser;
-        if (!native) setNotice('No se eligieron teléfonos. Tu selección anterior sigue vigente.');
+        if (!native) setNotice(status.state === 'NOT_CONFIGURED' ? 'No se eligieron teléfonos.' : 'No se eligieron teléfonos. Tu selección anterior sigue vigente.');
       }
     } catch (e) {
       if (!signal.aborted) {
@@ -235,7 +250,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
     if (submitted === undefined) setIntent(null);
     setMutation(method + path);
     let message = '';
-    let reconcile = false, returnToAccount = false, failed = false;
+    let reconcile = false, returnToAccount = false, failed = false, keepReview = false;
     try {
       const raw = await controller.request(ownerPath + '/' + path, signal, method, body, undefined, expected);
       signal.throwIfAborted();
@@ -254,28 +269,48 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
         if (next.acceptedConsentVersion !== next.requiredConsentVersion) throw new ApiError('invalid');
         install(next); message = 'Consentimiento registrado. Ahora podés elegir tus contactos.';
       }
-    } catch (error) { if (!signal.aborted) { message = writeError(error); reconcile = true; failed = true; } }
+    } catch (error) { if (!signal.aborted) { message = writeError(error); reconcile = true; failed = true; keepReview = submitted !== undefined && reviewable(error); } }
     finally {
       if (!signal.aborted) {
-        release(); setNotice(message);
+        // The outcome stays beside the control that caused it; the review keeps its choices only after a
+        // definitive validation rejection, and the reconciliation read still verifies its revision.
+        if (keepReview) settle(); else release();
+        const at = keepReview ? 'review' : method === 'DELETE' ? 'privacy' : null;
+        if (at) { setPlaced({ text: message, at }); setNotice(''); } else setNotice(message);
         // A failed write leaves the confirmed status compatible: keep it and reconcile in place with
         // actions locked. A successful DELETE made it obsolete, so it is withdrawn while re-reading.
-        if (failed) { setReconciling(true); void refresh(message).finally(() => setReconciling(false)); }
-        else if (reconcile) { install(null); void refresh(message); }
+        if (failed) { setReconciling(true); void refresh(at ? '' : message).finally(() => setReconciling(false)); }
+        else if (reconcile) { install(null); setSettling(!returnToAccount); void refresh(at ? '' : message); }
+        if (!keepReview && (submitted !== undefined || method === 'DELETE')) returnFocus.current = at === 'privacy' ? 'privacy' : 'page';
         if (returnToAccount) onBack();
       }
     }
   }
+  useLayoutEffect(() => {
+    const target = returnFocus.current;
+    if (!target) return;
+    returnFocus.current = null;
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    root.current?.querySelector<HTMLElement>(target === 'privacy' ? '.contact-privacy h3' : 'h2')?.focus();
+  });
   const consent = status && status.acceptedConsentVersion === status.requiredConsentVersion;
   const canImport = !stale && available && (!!picker || !!sources.google || !!sources.vcard);
-  const busy = phase !== 'idle' || reconciling;
+  const busy = phase !== 'idle' || reconciling || settling;
   const discovering = available && probing && !sources.google && !sources.vcard;
-  const initialLoading = (!status && !stale) || (discovering && status?.acceptedConsentVersion === null);
+  const initialLoading = (!status && !stale && !settling) || (discovering && status?.acceptedConsentVersion === null);
+  const privacyNotice = placed?.at === 'privacy' && <p className="contact-notice contact-operation-notice" role="status">{placed.text}</p>;
   return <section ref={root} className="home-account contacts"><ContactHeader onBack={() => { if (phase === 'native') release(); onBack(); }}/>
     {initialLoading && <ContactSkeleton/>}
     {notice && <p className="contact-notice" role="status">{notice}</p>}
     {stale && <button onClick={() => void refresh('')}>Reintentar</button>}
-    {status && !initialLoading && <>{!intent?.native && <section className="home-card">
+    {/* The settling shell occupies the same card and privacy slots as the managed status, so the transition keeps
+        their nodes, geometry and the placed outcome instead of remounting through the initial skeleton. */}
+    {(status ? !initialLoading : settling) && <>{!status ? <section className="home-card contact-settling" aria-busy={!stale}>
+      <h3>Actualizando tus contactos</h3>
+      {!stale && <p role="status">Confirmando el estado actualizado…</p>}
+      <div className="contact-skeleton-actions" aria-hidden="true"><span className="placeholder-control"/><span className="placeholder-control"/></div>
+    </section> : !intent?.native && <section className="home-card">
       <h3>{status.acceptedConsentVersion === null ? 'Compartí tus contactos' : status.state === 'SYNCED' ? 'Contactos sincronizados' :
         status.state === 'RESYNC_REQUIRED' ? 'Necesitás volver a sincronizar' : 'Todavía no importaste contactos'}</h3>
       {status.state === 'SYNCED' && typeof status.totalDistinctCount === 'number' &&
@@ -344,9 +379,9 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
       </>}
       {phase === 'provider' && <button onClick={release}>Cancelar</button>}
     </section>}
-    {intent && <Selection registerContactDialog={registerContactDialog} pending={phase === 'writing'} disabled={stale || busy} rows={intent.rows} countryCode={controller.snapshot.profile?.countryCode} initial={intent.state === 'NOT_CONFIGURED'} mode={intent.mode} cancel={release} confirm={numbers => void mutate(intent.mode === 'ADD' ? 'selection/additions' : 'selection', 'PUT', { numbers }, intent.revision, numbers.length)}/>}
-    {status.acceptedConsentVersion !== null && <section className="home-card contact-privacy"><h3>Privacidad</h3>
-      {status.state !== 'NOT_CONFIGURED' && <div className="contact-operation">
+    {intent && <Selection registerContactDialog={registerContactDialog} pending={phase === 'writing'} error={placed?.at === 'review' ? placed.text : null} disabled={stale || busy} rows={intent.rows} countryCode={controller.snapshot.profile?.countryCode} initial={intent.state === 'NOT_CONFIGURED'} mode={intent.mode} cancel={release} confirm={numbers => void mutate(intent.mode === 'ADD' ? 'selection/additions' : 'selection', 'PUT', { numbers }, intent.revision, numbers.length)}/>}
+    {(!status || status.acceptedConsentVersion !== null) && <section className="home-card contact-privacy"><h3 tabIndex={-1}>Privacidad</h3>
+      {status && status.state !== 'NOT_CONFIGURED' && <div className="contact-operation">
         <button className="contact-danger" aria-describedby={deleteHint} aria-busy={mutation === 'DELETEselection'} disabled={busy} onClick={e => { opener.current = e.currentTarget; setConfirmation('selection'); }}>Borrar contactos compartidos</button>
         <p id={deleteHint} className="contact-operation-hint">Elimina la selección, pero conserva tu consentimiento.</p>
       </div>}
@@ -354,6 +389,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
         <button className="contact-danger" aria-describedby={withdrawHint} aria-busy={mutation === 'DELETEconsent'} disabled={busy} onClick={e => { opener.current = e.currentTarget; setConfirmation('consent'); }}>Deshabilitar contactos en común</button>
         <p id={withdrawHint} className="contact-operation-hint">Elimina la selección y retira tu consentimiento.</p>
       </div>
+      {privacyNotice}
     </section>}</>}
     {confirmation && <dialog ref={dialog} className="reals-sign-out-dialog" aria-labelledby={title} aria-describedby={description}
       onCancel={event => { event.preventDefault(); setConfirmation(null); }}>

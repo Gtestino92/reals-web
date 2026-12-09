@@ -191,7 +191,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       }
     }
   };
-  const reconcile = async (signal: AbortSignal, verifyWrite: boolean) => {
+  const reconcile = async (signal: AbortSignal, verifyWrite: boolean, textWrite = false) => {
     const account = controller.snapshot.account;
     if (!account) throw new Error('Sesión no disponible');
     const readProfile = async (readSignal: AbortSignal) => {
@@ -206,14 +206,17 @@ export function Onboarding({ Home, active = true, controller, management, naviga
     let profile: FullProfile | null;
     let queued = false;
     let requirements: Awaited<ReturnType<typeof readRequirements>> | undefined;
-    if (management && !verifyWrite) {
+    if (management) {
+      // Profile, queue and legal reads are independent of each other, so revalidation and write verification read
+      // them together; the first failure aborts the rest. Only a revalidation leaves management on an active queue;
+      // a verified write reports it through `queued`.
       const reads = new AbortController();
       const readSignal = AbortSignal.any([signal, reads.signal]);
       const activeQueue = Symbol();
       try {
-        [profile, , requirements] = await Promise.all([
+        [profile, queued, requirements] = await Promise.all([
           readProfile(readSignal),
-          readQueue(readSignal).then(inQueue => { if (inQueue) throw activeQueue; }),
+          readQueue(readSignal).then(inQueue => { if (inQueue && !verifyWrite) throw activeQueue; return inQueue; }),
           readRequirements(controller, readSignal),
         ]);
       } catch (error) {
@@ -224,12 +227,10 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       }
     } else {
       profile = await readProfile(signal);
-      signal.throwIfAborted();
-      queued = !!management && await readQueue(signal);
-      signal.throwIfAborted();
-      if (management) requirements = await readRequirements(controller, signal);
     }
-    const progressivePhotos = !verifyWrite && management === 'details' && profile?.status === 'ACTIVE';
+    // A confirmed text-only details save leaves photos untouched: the confirmed list stays and is re-read off the
+    // critical path. Photo and uncertain writes keep the blocking photo verification below.
+    const progressivePhotos = (!verifyWrite || textWrite) && management === 'details' && profile?.status === 'ACTIVE';
     const retainPhotos = management === 'filters' || progressivePhotos;
     const list = !profile ? [] : retainPhotos ? null : photos(await controller.request('/me/profile/photos', signal));
     let interactions: boolean | null = false;
@@ -272,11 +273,12 @@ export function Onboarding({ Home, active = true, controller, management, naviga
     let returnHome = false;
     let savedPreferences = false;
     const activeFilters = management === 'filters' && profileMode === 'filters' && model?.profile?.status === 'ACTIVE';
+    const textWrite = !!task && management === 'details' && profileMode === 'details' && !resource.writeUncertain;
     try { if (task) await task(signal); }
     catch (e) { failure = e; }
     try {
       signal.throwIfAborted();
-      const result = await reconcile(signal, !!task || resource.writeUncertain);
+      const result = await reconcile(signal, !!task || resource.writeUncertain, textWrite && !failure);
       signal.throwIfAborted();
       if (!currentAccount()) return false;
       if (!result) {

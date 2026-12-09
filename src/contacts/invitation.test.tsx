@@ -117,7 +117,7 @@ it('withdraws the confirmed invitation on definitive denial in Contacts, never o
   expect(invitation()).toBeVisible();
   kept.unmount();
   const denied = render(<Contacts controller={controller} onBack={vi.fn()} sources={{ vcard: true }}/>);
-  await waitFor(() => expect(screen.getByText(/No pudimos consultar el estado/)).toBeVisible());
+  await waitFor(() => expect(screen.getByText(/Tu cuenta no tiene acceso a Contactos/)).toBeVisible());
   denied.unmount();
   render(<ContactInvitation controller={controller} open={vi.fn()}/>);
   expect(invitation()).toBeNull();

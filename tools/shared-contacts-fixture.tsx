@@ -45,6 +45,8 @@ else if (!options.has('unsupported')) providers.picker = async () => async () =>
 let status = { mutationRevision: crypto.randomUUID(), requiredConsentVersion: 1, acceptedConsentVersion: null as number | null,
   acceptedAt: null as string | null, syncedAt: null as string | null, state: 'NOT_CONFIGURED', importAvailable: true };
 let synchronized = new Set<string>();
+// `settle-delay` / `settle-fail`: the first status read after a DELETE is slow (and fails) to expose reconciliation.
+let settleRead = false;
 function ownerStatus() {
   return { ...status, totalDistinctCount: status.state === 'RESYNC_REQUIRED' ? null : synchronized.size };
 }
@@ -77,6 +79,11 @@ const api = new ApiClient(async (url, init) => {
     id: 'msg1', chatSessionId: 'c', senderId: 'them', sentAt: new Date().toISOString(), messageType: 'TEXT', content: '¡Hola! A mí me gusta caminar.',
   }] : [], { headers: { 'X-Reals-Counterpart-Audio-Access': 'ALLOWED' } });
   if (options.has('recovery') && path.startsWith('/me/shared-contacts')) await new Promise(resolve => setTimeout(resolve, 800));
+  if (path === '/me/shared-contacts' && settleRead) {
+    settleRead = false;
+    if (options.has('settle-delay') || options.has('settle-fail')) await new Promise(resolve => setTimeout(resolve, 1200));
+    if (options.has('settle-fail')) return json({ code: 'SYNTHETIC_UNAVAILABLE' }, { status: 503 });
+  }
   if (path === '/me/shared-contacts') return json(ownerStatus());
   if (!path.startsWith('/me/shared-contacts/')) throw Error('Unexpected synthetic route');
   if (method === 'PUT' && new Headers(init?.headers).get('X-Contact-Revision') !== status.mutationRevision)
@@ -86,6 +93,7 @@ const api = new ApiClient(async (url, init) => {
     status.mutationRevision = crypto.randomUUID();
     if (path.endsWith('/consent')) Object.assign(status, { acceptedConsentVersion: null, acceptedAt: null });
     Object.assign(status, { syncedAt: null, state: 'NOT_CONFIGURED' });
+    settleRead = true;
     return new Response(null, { status: 204 });
   }
   if (path.endsWith('/consent')) { Object.assign(status, { mutationRevision: crypto.randomUUID(), acceptedConsentVersion: 1, acceptedAt: new Date().toISOString() }); return json(ownerStatus()); }

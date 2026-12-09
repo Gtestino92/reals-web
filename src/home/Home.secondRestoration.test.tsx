@@ -40,6 +40,26 @@ it.each(['ON_TIME','PENDING'] as const)('restores joined active chat with partne
   view.unmount();await act(async()=>{});
   render(<Home controller={h.controller}/>);await screen.findByRole('textbox',{name:'Mensaje'});expect(postCount(h)).toBe(0);
 });
+it('keeps an open Second Chat while Home reports DRAFT and hands the profile to setup only after leaving it (W7-R)',async()=>{
+  const h=harness();
+  const install=vi.spyOn(h.controller,'installProfile');
+  render(<Home controller={h.controller}/>);
+  const box=await screen.findByRole('textbox',{name:'Mensaje'});
+  fireEvent.change(box,{target:{value:'Borrador abierto'}});
+  // The backend moves the profile to DRAFT (Home and profile agree) while the chat is open.
+  h.home.profileStatus='DRAFT';const base=h.request.getMockImplementation()!;
+  h.request.mockImplementation(async(...args)=>args[0]==='/me/profile'?{id:'p',userId:'me',status:'DRAFT',displayName:'Usuario'}:base(...args));
+  fireEvent(window,new Event('online'));
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,50));});
+  // The open chat owns the screen: no setup hand-off, no remount, the draft is intact.
+  expect(screen.getByRole('textbox',{name:'Mensaje'})).toBe(box);expect(box).toHaveValue('Borrador abierto');
+  expect(install).not.toHaveBeenCalled();expect(h.controller.snapshot.profile?.status).toBe('ACTIVE');
+  h.status.chatStatus='FINISHED';h.status.readOnlyUntil=h.status.serverTime;h.home.nextSteps=[];
+  fireEvent(window,new Event('online'));
+  fireEvent.click(await screen.findByRole('button',{name:'Volver a Inicio'}));
+  await waitFor(()=>expect(install).toHaveBeenCalledWith(expect.objectContaining({status:'DRAFT'})));
+  expect(install).toHaveBeenCalledOnce();expect(postCount(h)).toBe(0);
+});
 it.each(['alone-after-cutoff','terminal','retention-expired','absolute-expired','unjoined-stale-home'] as const)('allows Home for %s without reentry loops',async kind=>{
   const h=harness();
   if(kind==='alone-after-cutoff'){h.status.partnerAttendanceStatus='PENDING';h.status.serverTime=h.status.entryClosesAt;}

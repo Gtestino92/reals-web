@@ -42,8 +42,8 @@ function review(rows: ContactRow[], country: CountryCode | undefined) {
 
 export type RegisterContactDialog = (close: () => void) => () => void;
 
-export function Selection({ rows, countryCode, mode, initial, disabled, pending = false, registerContactDialog, confirm, cancel }: {
-  registerContactDialog?: RegisterContactDialog | undefined; pending?: boolean; disabled: boolean; rows: ContactRow[]; countryCode: string | null | undefined; mode: ImportMode; initial: boolean;
+export function Selection({ rows, countryCode, mode, initial, disabled, pending = false, error = null, registerContactDialog, confirm, cancel }: {
+  registerContactDialog?: RegisterContactDialog | undefined; pending?: boolean; error?: string | null; disabled: boolean; rows: ContactRow[]; countryCode: string | null | undefined; mode: ImportMode; initial: boolean;
   confirm: (numbers: string[]) => void; cancel: () => void;
 }) {
   const [region, setRegion] = useState(() => countries.find(code => code === countryCode) ?? '');
@@ -142,6 +142,7 @@ export function Selection({ rows, countryCode, mode, initial, disabled, pending 
       onChange={e => { if (e.target.checked) toggle(groups, true);
         else setExcluded({ rows: new Set(rows.map((_, i) => i)), numbers: new Set([...excluded.numbers, ...groups.map(g => g.number)]) }); }}/>
       {groups.length && numbers.size === groups.length ? 'Deseleccionar todos' : 'Seleccionar todos'} <small>{numbers.size}/{groups.length}</small></label>
+    {!groups.length && <p className="contact-hint">{invalid.length ? 'Ninguno de estos teléfonos es válido para sincronizar. Revisá el país o los teléfonos sin incluir.' : 'No hay teléfonos para sincronizar.'}</p>}
     <div className="contact-rows">{visibleGroups.map(group => <label key={group.number}><input type="checkbox" checked={numbers.has(group.number)}
       onChange={e => toggle([group], e.target.checked)}/><span>{group.name || 'Sin nombre'} · {group.number}</span></label>)}</div>
     {!!contactSearch && !visibleGroups.length && <p>No se encontraron contactos.</p>}
@@ -157,6 +158,7 @@ export function Selection({ rows, countryCode, mode, initial, disabled, pending 
       </ul>
     </details>}
     <p role="status">{numbers.size} {numbers.size === 1 ? 'teléfono seleccionado' : 'teléfonos seleccionados'}{numbers.size > 2000 && ' · Elegí hasta 2000 teléfonos.'}</p>
+    {error && <p className="contact-notice contact-operation-notice" role="alert">{error}</p>}
     <button className="contact-primary" aria-busy={pending} disabled={disabled || !numbers.size || numbers.size > 2000} onClick={() => confirm([...numbers])}>{action}</button>
     <button onClick={cancel}>Cancelar selección</button>
   </fieldset>;
