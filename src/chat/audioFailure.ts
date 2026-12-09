@@ -31,8 +31,20 @@ export const AUDIO_FAILURE_COPY: Readonly<Record<AudioFailureKind, string>> = {
   'too-long': 'La grabación supera la duración permitida.',
 };
 
+/**
+ * Structural reason for a binary admission failure, kept apart from the user-facing kind. It names a fixed
+ * category only (never bytes, timestamps or browser text), so a physical QA report can identify the cause
+ * without recovering the private recording.
+ * - `container`: not an MP4 box stream (WebM, Ogg, ADTS, text). `structure`: truncated, malformed or missing boxes.
+ * - `track`: not exactly one audio track, or inconsistent track identifiers. `codec`: unsupported sample entry or AAC configuration.
+ * - `edit-list`: an edit-list layout whose presentation cannot be preserved. `fragment-timing`: fragment decode times
+ *   that overlap, go backwards or leave an unsupported gap. `sample-table`: invalid sample sizes, offsets, references or tables.
+ * - `duration`, `size`, `empty`: the admitted media exceeds the policy limits or contains no samples.
+ */
+export type AdmissionCode = 'container' | 'structure' | 'track' | 'codec' | 'edit-list' | 'fragment-timing' | 'sample-table' | 'duration' | 'size' | 'empty';
+
 export class AudioFailure extends Error {
-  constructor(readonly kind: AudioFailureKind) { super(AUDIO_FAILURE_COPY[kind]); this.name = 'AudioFailure'; }
+  constructor(readonly kind: AudioFailureKind, readonly code?: AdmissionCode) { super(AUDIO_FAILURE_COPY[kind]); this.name = 'AudioFailure'; }
 }
 
 /** Classify by the typed failure only; unexpected exceptions use the caller's fallback, never their text. */
@@ -42,4 +54,28 @@ export const failureKind = (error: unknown, fallback: AudioFailureKind): AudioFa
 /** DOMException/Error name without reading localized messages. */
 export function errorName(error: unknown): string {
   return typeof error === 'object' && error !== null && 'name' in error && typeof error.name === 'string' ? error.name : '';
+}
+
+/** Structural code of a typed admission failure; anything else has none. */
+export const admissionCode = (error: unknown): AdmissionCode | undefined => error instanceof AudioFailure ? error.code : undefined;
+
+/** Bounded, privacy-preserving context of one rejected recording: configuration labels and sizes only. */
+export interface AdmissionContext { readonly requested?: string | undefined; readonly actual?: string | undefined; readonly container?: string | undefined; readonly bytes?: number | undefined }
+
+const label = (value: string | undefined, fallback: string) => {
+  // Browser MIME labels are short ASCII tokens; anything else is not echoed.
+  const text = (value ?? '').trim();
+  return /^[\x20-\x7e]{1,80}$/.test(text) ? text : fallback;
+};
+
+/**
+ * One technical line for support, separated from the Spanish message: structural code, requested and actual
+ * recorder MIME, detected container and byte count. It never contains audio bytes, device identifiers or exception text.
+ */
+export function admissionDetail(error: unknown, context: AdmissionContext): string {
+  const parts = [`admisión ${admissionCode(error) ?? (error instanceof AudioFailure ? error.kind : 'sin código')}`,
+    `pedido ${label(context.requested, 'predeterminado')}`, `grabador ${label(context.actual, 'sin tipo')}`];
+  if (context.container) parts.push(`contenedor ${context.container}`);
+  if (context.bytes !== undefined && Number.isSafeInteger(context.bytes) && context.bytes >= 0) parts.push(`${context.bytes} bytes`);
+  return `Detalle técnico: ${parts.join(' · ')}`;
 }

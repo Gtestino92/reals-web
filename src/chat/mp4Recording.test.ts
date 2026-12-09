@@ -30,7 +30,7 @@ it('finalizes actual native Chrome AAC without changing encoded samples or codec
   const chunk=find(result.bytes,['moov','trak','mdia','minf','stbl','stco']);
   expect(new DataView(result.bytes).getUint32(chunk.start+8)).toBe(find(result.bytes,['mdat']).start);
 });
-it('supports consecutive fragments and rejects decode gaps and overlapping data',()=>{
+it('supports consecutive fragments, preserves a bounded decode gap and rejects overlaps, wide gaps and overlapping data',()=>{
   const original=fixture(), moof=find(original,['moof']), once=prepareRecording(original,60000,maxSize);
   const mdhd=find(once.bytes,['moov','trak','mdia','mdhd']);
   const tail=new Uint8Array(original.slice(moof.offset)), tfdt=find(tail.buffer,['moof','traf','tfdt']);
@@ -44,8 +44,12 @@ it('supports consecutive fragments and rejects decode gaps and overlapping data'
   new DataView(doubled.buffer).setInt32(secondRun,find(original,['mdat']).start-original.byteLength);
   expect(()=>prepareRecording(doubled.buffer,60000,maxSize)).toThrow();
   new DataView(doubled.buffer).setInt32(secondRun,oldOffset);
-  new DataView(doubled.buffer).setUint32(original.byteLength+tfdt.start+8,ticks+1);
-  expect(()=>prepareRecording(doubled.buffer,60000,maxSize)).toThrow();
+  // WEB-AUDIO-03: a positive gap within one AAC frame keeps its timing; an overlap or a wider gap fails closed.
+  const at=(value: number)=>{ new DataView(doubled.buffer).setUint32(original.byteLength+tfdt.start+8,value); return doubled.buffer; };
+  const gapped=prepareRecording(at(ticks+1),60000,maxSize), out=find(gapped.bytes,['moov','trak','mdia','mdhd']);
+  expect(new DataView(gapped.bytes).getUint32(out.start+16)).toBe(ticks*2+1);
+  expect(()=>prepareRecording(at(ticks-1),60000,maxSize)).toThrow();
+  expect(()=>prepareRecording(at(ticks+1025),60000,maxSize)).toThrow();
 });
 it.each([
   [['moof','traf','tfhd'],4,99], // wrong track
