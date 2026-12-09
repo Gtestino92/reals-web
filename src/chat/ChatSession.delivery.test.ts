@@ -113,6 +113,24 @@ it('releases an abandoned preparation so later intents dispatch', async () => {
   await settle();
   expect(posts().map(call => call[0])).toEqual(['/chats/c/messages']);
 });
+it('a hold recording rejected as too short releases its position once, consumes no quota and never stalls the queue', async () => {
+  chat.audioPolicy = { ...chat.audioPolicy!, enabled: true, remainingMessages: 2 };
+  await session.refresh();
+  // Release of a hold: the position is reserved before the bytes exist; text sent right after stays behind it.
+  const short = session.reserveAudio(null)!;
+  void session.send('Justo después', null);
+  expect(session.getSnapshot().deliveries.map(d => d.kind)).toEqual(['audio', 'text']);
+  // Preparation finds the admitted duration below the hold minimum: the composer abandons, once.
+  short.abandon(); short.abandon();
+  await settle();
+  expect(posts().map(call => call[0])).toEqual(['/chats/c/messages']);
+  expect(session.audioPolicy?.remainingMessages).toBe(2);
+  // The next valid hold is admitted normally.
+  const next = session.reserveAudio(null)!;
+  expect(next.fulfil(new Blob(['aac'], { type: 'audio/mp4' }), 1500)).toBe('queued');
+  await settle();
+  expect(posts().map(call => call[0])).toEqual(['/chats/c/messages', '/chats/c/audio-messages']);
+});
 
 it('discards a rejected head and continues with later intents without replaying it', async () => {
   await session.refresh(); hold = true;

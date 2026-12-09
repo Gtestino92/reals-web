@@ -100,6 +100,22 @@ it('keeps Second Chat text behind a reserved audio still being prepared, then se
   await settled(h.session);
   expect(h.request.mock.calls.filter(([, , method]) => method === 'POST').map(([path]) => path)).toEqual(['/chats/c/audio-messages', '/chats/c/messages']);
 });
+it('a Second Chat hold recording rejected as too short releases its position once without a POST, quota use or a stalled queue', async () => {
+  const h = await harness();
+  const remaining = h.session.audioPolicy?.remainingMessages;
+  const short = h.session.reserveAudio(null)!;
+  void h.session.send('Justo después', null);
+  expect(h.session.getSnapshot().deliveries.map(d => d.kind)).toEqual(['audio', 'text']);
+  short.abandon(); short.abandon();
+  await settled(h.session);
+  const posted = () => h.request.mock.calls.filter(([, , method]) => method === 'POST').map(([path]) => path);
+  expect(posted()).toEqual(['/chats/c/messages']);
+  expect(h.session.audioPolicy?.remainingMessages).toBe(remaining);
+  const next = h.session.reserveAudio(null)!;
+  expect(next.fulfil(new Blob(['aac'], { type: 'audio/mp4' }), 1500)).toBe('queued');
+  await settled(h.session);
+  expect(posted()).toEqual(['/chats/c/messages', '/chats/c/audio-messages']);
+});
 
 it('applies the remaining audio quota to pending audio intents without blocking text', async () => {
   const h = secondHarness();

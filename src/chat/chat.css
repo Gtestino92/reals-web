@@ -211,6 +211,16 @@
 .chat-composer-error { margin:0; padding:8px; background:var(--color-error-container); color:var(--color-on-error-container); border-radius:var(--radius-card); font-size:.875rem; }
 .chat-audio-composer progress { width:100%; accent-color:var(--color-primary); }
 .chat-recording .chat-composer-row { justify-content:flex-end; }
+/* Hold-and-release recording: only the microphone press owns touch input; the page keeps its own scrolling, selection and menus. */
+.chat-microphone { touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
+.chat-hold-row { display:flex; align-items:center; justify-content:space-between; gap:12px; min-height:44px; min-width:0; padding-inline-start:24px; overflow:hidden; }
+.chat-hold-cancel, .chat-hold-release { display:inline-flex; align-items:center; gap:4px; min-width:0; }
+.chat-hold-cancel { color:var(--color-on-surface-variant); }
+.chat-hold-chevron { display:inline-flex; transform:scaleX(-1); }
+.chat-hold-release { font-weight:600; }
+.chat-recording-hold[data-near-cancel] .chat-hold-cancel { color:var(--color-error); font-weight:600; text-decoration:underline; }
+.chat-hold-notice { margin:0 0 4px; font-size:.75rem; }
+@media (prefers-reduced-motion: reduce) { .chat-hold-cancel { transform:none !important; } }
 .chat-audio-draft .chat-playback { flex:1; min-width:0; width:auto; max-width:none; }
 .chat-reaction-error { position:absolute; z-index:4; top:8rem; inset-inline:12px; margin:0; max-height:40%; overflow:auto; padding:12px; border:1px solid var(--color-outline); border-radius:var(--radius-card); background:var(--color-error-container); color:var(--color-on-error-container); box-shadow:0 4px 16px #0004; }
 .reply-swipe { position:relative; min-width:0; transition:transform 180ms ease-out; }
