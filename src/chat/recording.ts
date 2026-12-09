@@ -1,0 +1,85 @@
+import { AudioFailure, errorName, type AudioFailureKind } from './audioFailure';
+
+/**
+ * Static recording capability, evaluated during rendering. It never requests permission and never
+ * probes formats: `MediaRecorder.isTypeSupported` is only a negotiation hint (see `recorderCandidates`).
+ * Insecure contexts hide `navigator.mediaDevices`, so that cause is reported first.
+ */
+export function recordingCapability(): 'insecure' | 'unsupported' | null {
+  if (globalThis.isSecureContext === false) return 'insecure';
+  if (typeof MediaRecorder !== 'function') return 'unsupported';
+  return typeof navigator.mediaDevices?.getUserMedia === 'function' ? null : 'unsupported';
+}
+
+export interface RecorderCandidate { readonly mimeType?: string; readonly audioBitsPerSecond?: number }
+/** Canonical upload is audio-only MP4/AAC. `audio/aac` (raw ADTS) and WebM/Ogg are not MP4 and are not requested. */
+export const MP4_RECORDING_TYPES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4'] as const;
+const AUDIO_BITS_PER_SECOND = 64_000;
+
+/** true/false when the browser answers; null when the probe is missing or throws. */
+function advertised(type: string): boolean | null {
+  try {
+    return typeof MediaRecorder.isTypeSupported === 'function' ? MediaRecorder.isTypeSupported(type) === true : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Bounded, deterministic recorder configurations in preference order:
+ * MP4 types the browser advertises, then MP4 types it could not answer for (each with the
+ * established 64 kbit/s bitrate first, then without a bitrate), and finally the browser's native
+ * defaults. A type the browser explicitly refuses is skipped. The native default may produce
+ * any container: the recorded bytes, not the configuration, decide admission.
+ */
+export function recorderCandidates(): RecorderCandidate[] {
+  const probed = MP4_RECORDING_TYPES.map(mimeType => ({ mimeType, supported: advertised(mimeType) }));
+  const ordered = [...probed.filter(p => p.supported === true), ...probed.filter(p => p.supported === null)];
+  return [...ordered.flatMap(({ mimeType }) => [{ mimeType, audioBitsPerSecond: AUDIO_BITS_PER_SECOND }, { mimeType }]), {}];
+}
+
+/** Failures attributable to the requested options: only these move on to the next candidate. */
+const OPTION_FAILURES = new Set(['NotSupportedError', 'TypeError']);
+
+/** Detach a candidate that never became the recording and stop it if it partly started. */
+function retire(recorder: MediaRecorder) {
+  recorder.ondataavailable = null; recorder.onerror = null; recorder.onstop = null;
+  try { if (recorder.state !== 'inactive') recorder.stop(); } catch { /* the candidate is already unusable */ }
+}
+
+const live = (stream: MediaStream) => stream.getTracks().some(track => track.readyState !== 'ended');
+
+/**
+ * Start exactly one recorder on an already acquired stream, trying candidates in order.
+ * `wire` installs the handlers before `start()`; a failed candidate is detached and stopped
+ * without releasing the shared stream, which stays owned by the caller. Only constructor or
+ * synchronous `start()` option failures fall back; security, state and stream failures stop
+ * negotiation. Nothing is retried once a recorder reports the `recording` state.
+ */
+export function startRecorder(stream: MediaStream, candidates: readonly RecorderCandidate[], wire: (recorder: MediaRecorder) => void): MediaRecorder {
+  for (const candidate of candidates) {
+    if (!live(stream)) throw new AudioFailure('interrupted');
+    let recorder: MediaRecorder | null = null;
+    try {
+      recorder = new MediaRecorder(stream, candidate);
+      wire(recorder);
+      recorder.start();
+      if (recorder.state === 'recording') return recorder;
+    } catch (error) {
+      if (recorder) retire(recorder);
+      if (!OPTION_FAILURES.has(errorName(error))) throw new AudioFailure(errorName(error) === 'InvalidStateError' ? 'interrupted' : 'initialization');
+      continue;
+    }
+    retire(recorder);
+  }
+  throw new AudioFailure('initialization');
+}
+
+/** Map a getUserMedia rejection by its standard DOMException name. */
+export function microphoneFailure(error: unknown): AudioFailureKind {
+  switch (errorName(error)) {
+    case 'NotAllowedError': case 'SecurityError': return 'permission';
+    case 'NotFoundError': case 'OverconstrainedError': case 'NotReadableError': case 'AbortError': return 'device';
+    default: return 'microphone';
+  }
+}

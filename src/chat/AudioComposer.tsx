@@ -1,7 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
 import type { AudioPolicy } from './contracts';
-import { prepareRecording, recordingMime } from './audio';
+import { prepareRecording } from './audio';
+import { AUDIO_FAILURE_COPY, AudioFailure, failureKind, type AudioFailureKind } from './audioFailure';
+import { microphoneFailure, recorderCandidates, recordingCapability, startRecorder } from './recording';
 import { ChatIcon } from './ChatIcon';
 import { preserveTextDraftFocus } from './ChatControls';
 import { MessageAudio, stopAudioWithin } from './MessageAudio';
@@ -37,7 +39,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
 }) {
   const [phase, setPhase] = useState<Phase>('idle'), [draft, setDraft] = useState<Draft | null>(null);
   const [showPermissionNotice, setShowPermissionNotice] = useState(false);
-  const [error, setError] = useState(''), [seconds, setSeconds] = useState(0), [incompatible, setIncompatible] = useState(false);
+  const [error, setError] = useState(''), [seconds, setSeconds] = useState(0);
   const [dismissed,setDismissed]=useState<string[]>([]), confirmedText=useRef(textConfirmationVersion), explanationId=useId();
   const unavailable=policy?.remainingMessages===0?'LIMIT_REACHED':!policy?.enabled?policy?.unavailableReason ?? 'UNAVAILABLE':null;
   useEffect(()=>{if(textConfirmationVersion>confirmedText.current){confirmedText.current=textConfirmationVersion;if(unavailable==='LIMIT_REACHED')setDismissed(current=>current.includes(unavailable)?current:[...current,unavailable]);}},[textConfirmationVersion,unavailable]);
@@ -133,36 +135,55 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     }
     if (handoff) changePhase('idle');
   };
+  /** A detached recording failed after its composer moved on: say that it was not sent. */
+  const detachedFailure = (kind: AudioFailureKind) => `El audio no se envió. ${AUDIO_FAILURE_COPY[kind]}`;
+  /**
+   * One explicit attempt: a single permission request, then bounded recorder negotiation on that
+   * stream. Failures are reported per attempt and never disable later attempts.
+   */
   const start = async () => {
-    const mime = recordingMime(), r = owner.current;
-    if (!mime || !policy?.enabled || policy.remainingMessages === 0 || writeDisabled || !capacity || r.phase !== 'idle' || r.url || incompatible) return;
+    const r = owner.current;
+    if (recordingCapability() || !policy?.enabled || policy.remainingMessages === 0 || writeDisabled || !capacity || r.phase !== 'idle' || r.url) return;
     const generation = ++r.generation; changePhase('permission'); setError('');
     stopAudioWithin(document);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      if (!r.alive || generation !== r.generation || settings.current.disabled) { stream.getTracks().forEach(track => track.stop()); return; }
-      r.stream = stream;
-      const recorder = new MediaRecorder(stream, { mimeType: mime, audioBitsPerSecond: 64000 }); r.recorder = recorder;
+    let stream: MediaStream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
+    catch (failure) { if (r.alive && generation === r.generation) { cancel(); setError(AUDIO_FAILURE_COPY[microphoneFailure(failure)]); } return; }
+    // Eligibility and ownership may have changed while the permission prompt was open.
+    const s = settings.current, current = r.alive && generation === r.generation;
+    if (!current || s.disabled || !s.capacity || !s.policy?.enabled || s.policy.remainingMessages === 0) {
+      stream.getTracks().forEach(track => track.stop());
+      if (current) cancel();
+      return;
+    }
+    r.stream = stream;
+    let started = 0;
+    /** Installed on each candidate before start(); only the recorder that becomes `r.recorder` is ever owned. */
+    const wire = (recorder: MediaRecorder) => {
       const owns = () => r.alive && generation === r.generation && r.recorder === recorder;
       const handoff = () => detached.current.get(recorder);
-      const chunks: Blob[] = []; let size = 0; const started = performance.now();
-      const release = (reason: string) => {
+      const chunks: Blob[] = []; let size = 0;
+      const release = (kind: AudioFailureKind) => {
         const reserved = handoff();
-        if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(reason); }
-        else if (owns()) { cancel(); setError(reason); }
+        if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(detachedFailure(kind)); }
+        else if (owns()) { cancel(); setError(AUDIO_FAILURE_COPY[kind]); }
       };
       recorder.ondataavailable = event => {
         if (!owns() && !handoff()) return;
         size += event.data.size; chunks.push(event.data);
-        if (size > (settings.current.policy?.maxFileSizeBytes ?? 0)) release('La grabación superó el tamaño permitido.');
+        if (size > (settings.current.policy?.maxFileSizeBytes ?? 0)) release('too-large');
       };
-      recorder.onerror = () => release('No pudimos grabar. Revisá el micrófono y volvé a intentar.');
+      // An established recording is never restarted automatically after an asynchronous error.
+      recorder.onerror = () => release('interrupted');
       recorder.onstop = async () => {
         const reserved = handoff();
         if (!owns() && !reserved) return;
         if (!reserved) { changePhase('checking'); releaseTracks(); }
         try {
-          const native = new Blob(chunks, { type: recorder.mimeType });
+          // The native MIME label is metadata only; the bytes decide admission.
+          const native = new Blob(chunks, { type: recorder.mimeType }), limit = settings.current.policy?.maxFileSizeBytes;
+          if (!native.size) throw new AudioFailure('empty');
+          if (limit !== undefined && native.size > limit) throw new AudioFailure('too-large');
           const bytes = await native.arrayBuffer(), current = settings.current.policy;
           if (reserved ? handoff() !== reserved : !owns()) return;
           if (!current?.enabled || current.remainingMessages === 0) {
@@ -181,35 +202,45 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
           }
           if (!owns()) return;
           keepPreview(file, duration);
-        } catch {
-          if (reserved) { detached.current.delete(recorder); reserved.abandon(); }
-          if (reserved ? r.alive : owns()) { setIncompatible(true); setError('Este navegador no produjo MP4/AAC compatible con Reals. Podés usar texto o Android.'); }
+        } catch (failure) {
+          const kind = failureKind(failure, 'malformed');
+          // Abandon only a reservation this recording still holds: never one already fulfilled or released.
+          if (reserved) { if (handoff() === reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(detachedFailure(kind)); } }
+          else if (owns()) setError(AUDIO_FAILURE_COPY[kind]);
         }
         finally { if (!reserved && owns()) { r.recorder = null; changePhase('idle'); } }
       };
+    };
+    try {
       // Keep one recording segment. Chrome's timesliced fragments can contain
       // decode-time gaps at each cut; do not rewrite that timing or transcode.
       // Duration still stops locally; binary size/duration are checked before upload.
-      recorder.start(); setSeconds(0); changePhase('recording');
-      r.timer = window.setInterval(() => {
-        if (!owns()) return;
-        const elapsed = performance.now() - started; setSeconds(Math.floor(elapsed / 1000));
-        if (elapsed >= Math.max(1000, (settings.current.policy?.maxDurationMillis ?? 0) - 500)) stop(true);
-      }, 100);
-    } catch { if (r.alive && generation === r.generation) { cancel(); setError('No pudimos acceder al micrófono. Permití su uso en el navegador y volvé a intentar.'); } }
+      r.recorder = startRecorder(stream, recorderCandidates(), wire);
+    } catch (failure) {
+      cancel(); setError(AUDIO_FAILURE_COPY[failureKind(failure, 'initialization')]); return;
+    }
+    // Elapsed time belongs to the recorder that actually started, not to permission or failed candidates.
+    started = performance.now(); setSeconds(0); changePhase('recording');
+    r.timer = window.setInterval(() => {
+      if (!r.alive || generation !== r.generation || !r.recorder) return;
+      const elapsed = performance.now() - started; setSeconds(Math.floor(elapsed / 1000));
+      if (elapsed >= Math.max(1000, (settings.current.policy?.maxDurationMillis ?? 0) - 500)) stop(true);
+    }, 100);
   };
-  const compatible = !!recordingMime() && !!navigator.mediaDevices?.getUserMedia;
+  /** Static capability only: rendering never requests permission or probes formats. */
+  const capability = recordingCapability();
   const locked = !capacity;
   const remaining = policy?.remainingMessages;
   const quotaNotice = policy?.enabled && policy.unavailableReason === null &&
-    !writeDisabled && !quotaUnsettled && !locked && compatible && !incompatible &&
+    !writeDisabled && !quotaUnsettled && !locked && !capability &&
     typeof remaining === 'number' && Number.isInteger(remaining) && remaining > 0
     ? remaining === 1 ? 'Te queda 1 audio disponible.' : `Te quedan ${remaining} audios disponibles.`
     : null;
-  const noticeKey = unavailable ?? (quotaNotice ? `QUOTA_AVAILABLE:${remaining}` : null);
+  // Missing capability is shown as a visible, dismissible notice too: a disabled button's tooltip is not reachable on touch devices.
+  const noticeKey = unavailable ?? (capability ? `CAPABILITY:${capability}` : quotaNotice ? `QUOTA_AVAILABLE:${remaining}` : null);
   const reasons: Record<string, string> = { GUIDANCE_REQUIRED: 'Avancen en las preguntas guiadas para habilitar audios.', LIMIT_REACHED: 'Alcanzaste el límite de audios.', GUIDANCE_NOT_AVAILABLE: 'Los audios se habilitarán al avanzar en las preguntas.', WAITING_FOR_BOTH: 'El audio se habilita cuando ambas personas hayan ingresado.', WAITING_DELAY: 'El audio todavía no está disponible.', CHAT_NOT_WRITABLE: 'Este chat no admite nuevos audios.' };
-  const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':!compatible || incompatible?'Este navegador no puede grabar MP4/AAC compatible. Podés usar texto o Android.':locked?'Esperá a que se envíen los mensajes pendientes para grabar otro audio.':disabled?'El chat no permite grabar en este momento.':'Grabar un mensaje de audio.';
-  const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button type="button" className="chat-icon-button" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || !compatible || incompatible?explanation:'Grabar audio'} disabled={!compatible || !policy.enabled || writeDisabled || incompatible || locked || phase==='permission' || policy.remainingMessages === 0} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
+  const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':capability?AUDIO_FAILURE_COPY[capability]:locked?'Esperá a que se envíen los mensajes pendientes para grabar otro audio.':disabled?'El chat no permite grabar en este momento.':'Grabar un mensaje de audio.';
+  const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button type="button" className="chat-icon-button" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || capability?explanation:'Grabar audio'} disabled={!!capability || !policy.enabled || writeDisabled || locked || phase==='permission' || policy.remainingMessages === 0} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
   return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" onKeyDown={event=>{if(event.key==='Escape' && phase==='permission'){event.preventDefault();cancel();}}}>
     {error && <p role="alert">{error}</p>}
 
@@ -217,7 +248,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       policy.unavailableReason !== 'FEATURE_DISABLED' &&
       !dismissed.includes(noticeKey) &&
       <div className="chat-composer-support">
-        <p>{unavailable ? explanation : quotaNotice}</p>
+        <p>{unavailable || capability ? explanation : quotaNotice}</p>
         <button
           type="button"
           className="chat-icon-button"

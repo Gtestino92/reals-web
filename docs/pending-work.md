@@ -20,6 +20,8 @@ Status vocabulary: **physical QA pending**, **open** (work or investigation not 
 | W4 | Residual contact and onboarding transitions | Open; owner decisions needed (listed in the matrix) | [matrix area 13](android-parity-matrix.md#13-shared-chat-behavior-delivery-focus-layout-and-terminal-navigation), [area 14](android-parity-matrix.md#14-shared-contacts-deliberate-web-first-feature) |
 | W5 | Reported defect not reproduced after refresh | Not reproduced; **not** confirmed fixed — reopen if it recurs | — |
 | W6 | Report caused by a manually generated, incomplete DEV fixture | Dismissed; authorization intentionally unchanged | — |
+| IOS-01A | Browser audio recording negotiation and per-attempt recovery, shared by both chats (iPhone Safari and installed PWA; Chromium/Android regression) | Implemented; physical QA pending. Not verified on iOS | [audio admission policy](first-chat-review.md#audio-admission-policy); [matrix area 11](android-parity-matrix.md#11-first-chat) |
+| IOS-01B | Additional recorded format support (fixture-backed MP4 layout, or transcoding/multi-format storage) | Conditional: open only if IOS-01A physical QA shows genuine iPhone output rejected | [audio admission policy](first-chat-review.md#audio-admission-policy) |
 | iOS / hosted | iOS Safari, hosted DEV and device checks (keyboard, safe areas, OTP autofill, request cache/preflight, startup timing) | Not yet executed | [testing](testing.md#hosted-and-device-checks) |
 
 ## Deferred features and product decisions

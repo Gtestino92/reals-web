@@ -8,19 +8,26 @@ import { StrictMode } from 'react';
 import { MessageAudio } from './MessageAudio';
 import { replyPreview } from './ReplyQuote';
 import type { ReservationOutcome } from './audioReservation';
+type Options={mimeType?:string;audioBitsPerSecond?:number};
 class Recorder {
-  static isTypeSupported = () => true;
+  static isTypeSupported:((type:string)=>boolean)|undefined = () => true;
   static last:Recorder;
   static output:BlobPart='incompatible bytes';
-  state='inactive'; mimeType='audio/mp4';
+  /** Every construction attempt, including refused candidates. */
+  static attempts:Options[]=[];
+  static refuse:(options:Options)=>Error|null=()=>null;
+  static refuseStart:(options:Options)=>Error|null=()=>null;
+  static reportedMime='audio/mp4';
+  static instances:Recorder[]=[];
+  state='inactive'; mimeType=Recorder.reportedMime;
   onstop:(()=>void)|null=null; onerror:(()=>void)|null=null; ondataavailable:((e:{data:Blob})=>void)|null=null;
-  constructor(){Recorder.last=this;}
-  start(){this.state='recording';}
+  constructor(_stream:unknown,readonly options:Options={}){Recorder.attempts.push(options);const refused=Recorder.refuse(options);if(refused)throw refused;Recorder.last=this;Recorder.instances.push(this);}
+  start(){const refused=Recorder.refuseStart(this.options);if(refused){this.state='recording';throw refused;}this.state='recording';}
   stop(){this.state='inactive';this.ondataavailable?.({data:new Blob([Recorder.output])});this.onstop?.();}
 }
 let stop:ReturnType<typeof vi.fn>, get:ReturnType<typeof vi.fn>, send:ReturnType<typeof vi.fn<(file: Blob, durationMillis: number) => boolean>>;
 let handoff:{fulfil:ReturnType<typeof vi.fn<(file: Blob, durationMillis: number) => ReservationOutcome>>;abandon:ReturnType<typeof vi.fn<() => void>>}, reserve:ReturnType<typeof vi.fn<() => typeof handoff | null>>;
-beforeEach(()=>{stop=vi.fn();send=vi.fn(()=>true);handoff={fulfil:vi.fn((): ReservationOutcome => 'queued'),abandon:vi.fn()};reserve=vi.fn(()=>handoff);get=vi.fn().mockResolvedValue({getTracks:()=>[{stop}]});Recorder.output='incompatible bytes';vi.stubGlobal('MediaRecorder',Recorder);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:get}});
+beforeEach(()=>{stop=vi.fn();send=vi.fn(()=>true);handoff={fulfil:vi.fn((): ReservationOutcome => 'queued'),abandon:vi.fn()};reserve=vi.fn(()=>handoff);get=vi.fn().mockResolvedValue({getTracks:()=>[{stop}]});Recorder.output='incompatible bytes';Recorder.isTypeSupported=()=>true;Recorder.attempts=[];Recorder.instances=[];Recorder.refuse=()=>null;Recorder.refuseStart=()=>null;Recorder.reportedMime='audio/mp4';vi.stubGlobal('MediaRecorder',Recorder);Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{getUserMedia:get}});
   Object.defineProperty(Blob.prototype,'arrayBuffer',{configurable:true,value:function(this:Blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsArrayBuffer(this);});}});
   Object.defineProperty(URL,'createObjectURL',{configurable:true,value:vi.fn(()=> 'blob:synthetic-audio')});Object.defineProperty(URL,'revokeObjectURL',{configurable:true,value:vi.fn()});
   vi.spyOn(HTMLMediaElement.prototype,'pause').mockImplementation(()=>{});
@@ -32,7 +39,15 @@ it('permission denial is actionable and never uploads',async()=>{get.mockRejecte
 it('stops all microphone tracks on cancel',async()=>{mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Cancelar grabación'}));expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();expect(send).not.toHaveBeenCalled();});
 it('stops tracks on unmount and ignores late callbacks',async()=>{const view=mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');view.unmount();expect(stop).toHaveBeenCalled();expect(send).not.toHaveBeenCalled();});
 it('releases permission results arriving after unmount',async()=>{let resolve:((stream:unknown)=>void)|undefined;get.mockImplementation(()=>new Promise(r=>{resolve=r;}));const view=mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));view.unmount();await act(async()=>resolve?.({getTracks:()=>[{stop}]}));expect(stop).toHaveBeenCalled();});
-it('does not claim that isTypeSupported proves actual byte compatibility',async()=>{mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('no produjo MP4/AAC compatible'));expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();expect(send).not.toHaveBeenCalled();});
+it('does not claim that isTypeSupported proves byte compatibility, and a rejected recording never blocks a later valid one',async()=>{
+  mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));
+  await waitFor(()=>expect(screen.getByRole('alert')).toHaveTextContent('no produjo un audio MP4/AAC compatible'));
+  expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();expect(URL.createObjectURL).not.toHaveBeenCalled();expect(send).not.toHaveBeenCalled();
+  // The failure is per attempt: the microphone stays available and the next explicit attempt clears the error.
+  Recorder.output=admittedAudioFixture();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');
+  expect(screen.queryByRole('alert')).toBeNull();fireEvent.click(screen.getByRole('button',{name:'Detener'}));
+  expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();expect(get).toHaveBeenCalledTimes(2);
+});
 it('honors server guidance gate before asking for permissions',()=>{render(<AudioComposer policy={{...chatFixture().audioPolicy,enabled:false,unavailableReason:'GUIDANCE_REQUIRED'}} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/>);expect(screen.getByRole('button',{name:'Grabar audio'})).toBeDisabled();expect(screen.getByRole('button',{name:'Grabar audio'})).toHaveAccessibleDescription(/Avancen en las preguntas/);expect(get).not.toHaveBeenCalled();});
 it('admits the structural fixture and exposes a preview only after byte inspection',async()=>{
   Recorder.output=admittedAudioFixture();expect(inspectAudio(Recorder.output,60000,2097152)).toBe(1000);
@@ -57,7 +72,8 @@ it('abandons a direct-send reservation when the recorded bytes are incompatible'
   mount();fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');
   fireEvent.click(screen.getByRole('button',{name:'Enviar audio'}));
   await waitFor(()=>expect(handoff.abandon).toHaveBeenCalledTimes(1));
-  expect(handoff.fulfil).not.toHaveBeenCalled();expect(screen.getByRole('alert')).toHaveTextContent('no produjo MP4/AAC compatible');
+  expect(handoff.fulfil).not.toHaveBeenCalled();expect(screen.getByRole('alert')).toHaveTextContent('El audio no se envió. Este navegador no produjo un audio MP4/AAC compatible');
+  expect(screen.getByRole('button',{name:'Grabar audio'})).toBeEnabled();
 });it('keeps the preview and explains when the queue refuses a previewed audio',async()=>{
   Recorder.output=admittedAudioFixture();send.mockReturnValue(false);mount();
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));await screen.findByRole('timer');fireEvent.click(screen.getByRole('button',{name:'Detener'}));await screen.findByLabelText('Vista previa del audio');
@@ -382,4 +398,166 @@ it('leaves a reserved direct send to the session when the connection drops durin
   render(<MessageAudio source="blob:sent" durationMillis={1000}/>);
   expect(within(screen.getByRole('group',{name:'Mensaje de audio'})).getByLabelText('Tiempo de audio')).toHaveTextContent('0:00 / 0:01');
   expect(replyPreview({type:'MESSAGE',targetId:'a',previewText:null,senderId:'me',messageType:'AUDIO',audioDurationMillis:1000},'me',undefined,undefined).text).toBe('Mensaje de audio (0:01)');
+});
+
+// IOS-01A — native recording negotiation and per-attempt recovery. Mocked recorders exercise the
+// composer's ownership and fallback logic only; they say nothing about real browser codecs.
+const preferred = { mimeType: 'audio/mp4;codecs=mp4a.40.2', audioBitsPerSecond: 64000 };
+const domError = (name: string) => new DOMException('synthetic', name);
+const record = async () => { fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' })); await screen.findByRole('timer'); };
+
+it.each([
+  ['MediaRecorder is missing', () => vi.stubGlobal('MediaRecorder', undefined), 'Este navegador no permite grabar audio'],
+  ['getUserMedia is missing', () => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined }), 'Este navegador no permite grabar audio'],
+  ['the context is insecure', () => vi.stubGlobal('isSecureContext', false), 'conexión segura (HTTPS)'],
+] as const)('explains visibly and accessibly, without requesting the microphone, when %s', (_case, arrange, copy) => {
+  arrange(); mount();
+  const mic = screen.getByRole('button', { name: 'Grabar audio' });
+  expect(mic).toBeDisabled(); expect(mic).toHaveAccessibleDescription(new RegExp(copy.replace(/[()]/g, '\\$&')));
+  // Visible on touch devices, not only in the disabled button's tooltip.
+  expect(screen.getByText(new RegExp(copy.replace(/[()]/g, '\\$&')), { selector: 'p' })).toBeVisible();
+  expect(screen.queryByText(/audios? disponibles/)).toBeNull();
+  fireEvent.click(mic); expect(get).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Ocultar aviso de audio' }));
+  expect(screen.queryByText(new RegExp(copy.replace(/[()]/g, '\\$&')), { selector: 'p' })).toBeNull();
+});
+it('keeps the established Chromium MP4/AAC configuration as the first and only attempt when it works', async () => {
+  mount(); await record();
+  expect(Recorder.attempts).toEqual([preferred]); expect(get).toHaveBeenCalledTimes(1);
+});
+it('records when isTypeSupported is missing, and a throwing probe never breaks rendering', async () => {
+  Recorder.isTypeSupported = undefined; const view = mount(); await record();
+  expect(Recorder.attempts).toEqual([preferred]);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelar grabación' })); view.unmount();
+  Recorder.attempts = []; Recorder.isTypeSupported = () => { throw new Error('probe'); };
+  mount(); expect(screen.getByRole('button', { name: 'Grabar audio' })).toBeEnabled(); await record();
+  expect(Recorder.attempts).toEqual([preferred]);
+});
+it('tries the native default once when every MP4 probe answers false, and admits only validated bytes', async () => {
+  Recorder.isTypeSupported = () => false; Recorder.reportedMime = ''; Recorder.output = admittedAudioFixture();
+  mount(); await record();
+  expect(Recorder.attempts).toEqual([{}]);
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  await waitFor(() => expect(handoff.fulfil).toHaveBeenCalledTimes(1));
+  // An empty native label does not block genuine MP4/AAC; the admitted file is normalized afterwards.
+  expect(handoff.fulfil.mock.calls[0]?.[0].type).toBe('audio/mp4'); expect(reserve).toHaveBeenCalledTimes(1);
+});
+it('falls back from a refused bitrate to the bitrate-free candidate on the same stream after one permission request', async () => {
+  Recorder.refuse = options => options.audioBitsPerSecond ? domError('NotSupportedError') : null;
+  mount();
+  const mic = screen.getByRole('button', { name: 'Grabar audio' }); fireEvent.click(mic); fireEvent.click(mic);
+  await screen.findByRole('timer');
+  expect(Recorder.attempts).toEqual([preferred, { mimeType: 'audio/mp4;codecs=mp4a.40.2' }]);
+  expect(get).toHaveBeenCalledTimes(1); expect(stop).not.toHaveBeenCalled();
+});
+it('detaches and stops a candidate whose start() fails, so it cannot install chunks, previews or errors', async () => {
+  Recorder.refuseStart = options => options.mimeType === 'audio/mp4;codecs=mp4a.40.2' ? domError('NotSupportedError') : null;
+  Recorder.output = admittedAudioFixture(); mount(); await record();
+  expect(Recorder.attempts).toEqual([preferred, { mimeType: 'audio/mp4;codecs=mp4a.40.2' }, { mimeType: 'audio/mp4', audioBitsPerSecond: 64000 }]);
+  const failed = Recorder.instances.slice(0, 2);
+  expect(failed).toHaveLength(2);
+  for (const candidate of failed) {
+    expect(candidate.state).toBe('inactive');
+    expect(candidate.ondataavailable).toBeNull(); expect(candidate.onstop).toBeNull(); expect(candidate.onerror).toBeNull();
+  }
+  // The shared microphone stream survived the failed candidates.
+  expect(stop).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Detener' }));
+  expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(1); expect(screen.queryByRole('alert')).toBeNull();
+});
+it('releases every track when all candidates are refused and lets a later explicit attempt succeed', async () => {
+  Recorder.refuse = () => domError('NotSupportedError'); mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos iniciar la grabación');
+  expect(Recorder.attempts).toEqual([preferred, { mimeType: 'audio/mp4;codecs=mp4a.40.2' }, { mimeType: 'audio/mp4', audioBitsPerSecond: 64000 }, { mimeType: 'audio/mp4' }, {}]);
+  expect(get).toHaveBeenCalledTimes(1); expect(stop).toHaveBeenCalledTimes(1); expect(screen.queryByRole('timer')).toBeNull();
+  Recorder.refuse = () => null; await record(); expect(get).toHaveBeenCalledTimes(2);
+});
+it.each([
+  ['NotAllowedError', 'Permití su uso'],
+  ['NotFoundError', 'No encontramos un micrófono disponible'],
+  ['NotReadableError', 'No encontramos un micrófono disponible'],
+  ['UnknownError', 'No pudimos usar el micrófono'],
+] as const)('reports a %s microphone failure distinctly, once, without recorder fallback', async (name, copy) => {
+  get.mockRejectedValue(domError(name)); mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(copy);
+  expect(get).toHaveBeenCalledTimes(1); expect(Recorder.attempts).toEqual([]);
+  expect(screen.getByRole('button', { name: 'Grabar audio' })).toBeEnabled();
+});
+it('does not fall back after a non-option recorder failure', async () => {
+  Recorder.refuse = () => domError('SecurityError'); mount();
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos iniciar la grabación');
+  expect(Recorder.attempts).toHaveLength(1); expect(stop).toHaveBeenCalledTimes(1);
+});
+it.each([
+  ['the policy is withdrawn', { policy: { ...chatFixture().audioPolicy, enabled: false, unavailableReason: 'CHAT_NOT_WRITABLE' as const } }],
+  ['local capacity is exhausted', { capacity: false }],
+])('starts no recorder when %s during the permission prompt and releases the late stream', async (_case, change) => {
+  let grant: ((stream: unknown) => void) | undefined; get.mockImplementation(() => new Promise(resolve => { grant = resolve; }));
+  const props = { policy: chatFixture().audioPolicy, disabled: false, onSend: send, reserve, onDirtyChange: () => {} };
+  const view = render(<AudioComposer {...props}/>);
+  fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  view.rerender(<AudioComposer {...props} {...change}/>);
+  await act(async () => grant?.({ getTracks: () => [{ stop }] }));
+  expect(stop).toHaveBeenCalledTimes(1); expect(Recorder.attempts).toEqual([]); expect(screen.queryByRole('timer')).toBeNull();
+});
+it('releases the microphone and allows a new attempt after an established recording is interrupted', async () => {
+  mount(); await record(); const interrupted = Recorder.last;
+  act(() => interrupted.onerror?.());
+  expect(await screen.findByRole('alert')).toHaveTextContent('La grabación se interrumpió');
+  expect(stop).toHaveBeenCalledTimes(1); expect(screen.queryByRole('timer')).toBeNull();
+  // No automatic restart; the late stop of the interrupted recorder cannot produce a preview.
+  expect(Recorder.attempts).toHaveLength(1); await act(async () => interrupted.onstop?.());
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  await record(); expect(get).toHaveBeenCalledTimes(2);
+});
+it.each([
+  ['empty output', '', 'La grabación quedó vacía'],
+  ['WebM bytes labelled as MP4', new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]), 'no produjo un audio MP4/AAC compatible'],
+  ['a truncated MP4', admittedAudioFixture().slice(0, 60), 'no tiene audio válido'],
+] as const)('rejects %s with specific feedback and keeps recording available', async (_case, output, copy) => {
+  Recorder.output = output; mount(); await record();
+  fireEvent.click(screen.getByRole('button', { name: 'Detener' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(copy);
+  expect(screen.queryByLabelText('Vista previa del audio')).toBeNull(); expect(send).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: 'Grabar audio' })).toBeEnabled();
+});
+it('enforces the encoded-duration limit and the size limit before reading the bytes', async () => {
+  Recorder.output = admittedAudioFixture(3000);
+  const view = render(<AudioComposer policy={{ ...chatFixture().audioPolicy, maxDurationMillis: 2000 }} disabled={false} onSend={send} reserve={reserve} onDirtyChange={() => {}}/>);
+  await record(); fireEvent.click(screen.getByRole('button', { name: 'Detener' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('supera la duración permitida'); view.unmount();
+  const read = vi.spyOn(Blob.prototype, 'arrayBuffer');
+  Recorder.output = admittedAudioFixture();
+  render(<AudioComposer policy={{ ...chatFixture().audioPolicy, maxFileSizeBytes: 10 }} disabled={false} onSend={send} reserve={reserve} onDirtyChange={() => {}}/>);
+  await record(); act(() => { Recorder.last.ondataavailable?.({ data: new Blob([Recorder.output]) }); });
+  expect(await screen.findByRole('alert')).toHaveTextContent('supera el tamaño permitido');
+  expect(read).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
+});
+it('lets an older detached failure abandon only its own reservation without touching a newer recording', async () => {
+  const release = deferFirstPreparation();
+  const second = { fulfil: vi.fn((): ReservationOutcome => 'queued'), abandon: vi.fn() };
+  reserve.mockReturnValueOnce(handoff).mockReturnValueOnce(second);
+  mount(); await record();
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  Recorder.output = admittedAudioFixture(); await record();
+  await act(async () => { release(); });
+  await waitFor(() => expect(handoff.abandon).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('alert')).toHaveTextContent('El audio no se envió');
+  // The newer recording keeps running and is still sent through its own reservation.
+  expect(screen.getByRole('timer')).toBeVisible(); expect(stop).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  await waitFor(() => expect(second.fulfil).toHaveBeenCalledTimes(1));
+  expect(handoff.fulfil).not.toHaveBeenCalled(); expect(second.abandon).not.toHaveBeenCalled(); expect(handoff.abandon).toHaveBeenCalledTimes(1);
+});
+it('never abandons a reservation that was already fulfilled when later presentation fails', async () => {
+  Recorder.output = admittedAudioFixture(); handoff.fulfil.mockReturnValue('rejected');
+  vi.mocked(URL.createObjectURL).mockImplementation(() => { throw new Error('quota'); });
+  mount(); await record(); fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  await waitFor(() => expect(handoff.fulfil).toHaveBeenCalledTimes(1));
+  await act(async () => { await Promise.resolve(); });
+  expect(handoff.abandon).not.toHaveBeenCalled();
 });

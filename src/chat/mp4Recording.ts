@@ -1,11 +1,16 @@
+import { AudioFailure, type AudioFailureKind } from './audioFailure';
+
 // Flatten a single-track fragmented AAC recording into ordinary M4A sample tables.
 // Encoded samples and codec configuration are copied byte-for-byte, never decoded
 // or transcoded. Unsupported layouts fail closed; audio.ts validates the result.
+// Failures are typed: truncated boxes are `malformed`, size limits `too-large`, missing samples
+// `empty`, and every unsupported but well-formed layout `format`.
 export function flattenRecording(bytes: ArrayBuffer, maxSize: number): ArrayBuffer {
   const data = new Uint8Array(bytes), view = new DataView(bytes);
-  const fail = (): never => { throw new Error('Contenedor de audio no compatible.'); };
-  if (!data.length || data.length > maxSize) return fail();
-  const u32 = (p: number) => { if (p < 0 || p + 4 > data.length) return fail(); return view.getUint32(p); };
+  const fail = (kind: AudioFailureKind = 'format'): never => { throw new AudioFailure(kind); };
+  if (!data.length) return fail('empty');
+  if (data.length > maxSize) return fail('too-large');
+  const u32 = (p: number) => { if (p < 0 || p + 4 > data.length) return fail('malformed'); return view.getUint32(p); };
   const u64 = (p: number) => { const n = u32(p) * 4294967296 + u32(p + 4); if (!Number.isSafeInteger(n)) return fail(); return n; };
   const word = (n: number) => { if (!Number.isInteger(n) || n < 0 || n > 0xffffffff) return fail(); const out = new Uint8Array(4); new DataView(out.buffer).setUint32(0,n); return out; };
   const join = (parts: Uint8Array[]) => { const out = new Uint8Array(parts.reduce((n,p) => n+p.length,0)); let offset=0; for (const p of parts) { out.set(p,offset); offset+=p.length; } return out; };
@@ -14,9 +19,9 @@ export function flattenRecording(bytes: ArrayBuffer, maxSize: number): ArrayBuff
   const boxes = (start: number, end: number): Box[] => {
     const result: Box[] = [];
     while (start < end) {
-      if (start+8 > end) return fail();
+      if (start+8 > end) return fail('malformed');
       const size=u32(start), type=String.fromCharCode(...data.subarray(start+4,start+8));
-      if (size<8 || start+size>end) return fail();
+      if (size<8 || start+size>end) return fail('malformed');
       result.push({type,offset:start,start:start+8,end:start+size}); start+=size;
     }
     return result;
@@ -85,7 +90,7 @@ export function flattenRecording(bytes: ArrayBuffer, maxSize: number): ArrayBuff
         if (runFlags&0x800) { if (u32(cursor)!==0) return fail(); cursor+=4; }
         const sampleOffset=offset;
         if (!ticks || !size || sampleOffset<lastDataEnd || !top.some(b=>b.type==='mdat' && sampleOffset>=b.start && sampleOffset+size<=b.end)) return fail();
-        payloadSize+=size; if (payloadSize>maxSize) return fail();
+        payloadSize+=size; if (payloadSize>maxSize) return fail('too-large');
         samples.push(data.slice(offset,offset+size)); sizes.push(size); durations.push(ticks);
         offset+=size; lastDataEnd=offset; fragmentDuration+=ticks;
       }
@@ -95,7 +100,7 @@ export function flattenRecording(bytes: ArrayBuffer, maxSize: number): ArrayBuff
     duration+=fragmentDuration; decodeEnd=decode+fragmentDuration;
     if (duration>0xffffffff || !Number.isSafeInteger(decodeEnd)) return fail();
   }
-  if (!samples.length) return fail();
+  if (!samples.length) return fail('empty');
   const ftyp=box('ftyp',new TextEncoder().encode('M4A '),word(0),new TextEncoder().encode('isommp42'));
   const times: number[]=[];
   for (const ticks of durations) { if (times.length && times[times.length-1]===ticks) times[times.length-2]=(times[times.length-2] ?? 0)+1; else times.push(1,ticks); }
@@ -106,6 +111,6 @@ export function flattenRecording(bytes: ArrayBuffer, maxSize: number): ArrayBuff
   const movieTicks=Math.ceil(duration*movieScale/scale);
   word(movieTicks); new DataView(movieHeader.buffer).setUint32(16,movieTicks); new DataView(trackHeader.buffer).setUint32(20,movieTicks);
   const flattened=join([ftyp,box('mdat',join(samples)),box('moov',box('mvhd',movieHeader),box('trak',box('tkhd',trackHeader),box('mdia',box('mdhd',mediaHeader),raw(hdlr),box('minf',...mediaInfo.filter(b=>b.type!=='stbl').map(raw),table))))]);
-  if (flattened.length>maxSize) return fail();
+  if (flattened.length>maxSize) return fail('too-large');
   return flattened.buffer;
 }

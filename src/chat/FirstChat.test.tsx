@@ -331,7 +331,7 @@ it('reply selection focuses input without asking the browser to scroll ancestors
   fireEvent.click(screen.getByRole('button',{name:'Responder pregunta'}));expect(focus).toHaveBeenCalledWith({preventScroll:true});
 });
 it('presents refreshed finite audio quota without replacing the text draft', async () => {
-  vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+  vi.stubGlobal('MediaRecorder', Object.assign(function MediaRecorder() {}, { isTypeSupported: () => true }));
   const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true, value: { getUserMedia: vi.fn() }
