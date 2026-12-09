@@ -1,7 +1,7 @@
 // Synthetic ISO-BMFF admission fixture, not an audible recording or an encoder test.
-// `layout` selects standard structural variants (version-1 mdhd, 64-bit chunk offsets); it does not
-// claim that any particular browser emits them.
-export interface FixtureLayout { mediaHeaderVersion?: 0 | 1; chunkOffsets?: 'stco' | 'co64' }
+// `layout` selects standard structural variants (version-1 mdhd, 64-bit chunk offsets, a leading
+// free-space box of `leadingFree` payload bytes); it does not claim that any particular browser emits them.
+export interface FixtureLayout { mediaHeaderVersion?: 0 | 1; chunkOffsets?: 'stco' | 'co64'; leadingFree?: number }
 export function admittedAudioFixture(durationMillis = 1000, layout: FixtureLayout = {}): ArrayBuffer {
   const join = (...parts: Uint8Array[]) => {
     const result = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -20,6 +20,8 @@ export function admittedAudioFixture(durationMillis = 1000, layout: FixtureLayou
   const moov = (offset: number) => box('moov',box('trak',box('mdia',box('mdhd',header),box('hdlr',word(0),word(0),text('soun')),box('minf',box('stbl',
     box('stsd',word(0),word(1),box('mp4a',new Uint8Array(28),box('esds',word(0),new Uint8Array([3,22,0,1,0,4,17,0x40,...new Uint8Array(12),5,2,0x12,0x10])))),
     box('stsz',word(0),word(samples.length),word(1)),box('stsc',word(0),word(1),word(1),word(1),word(1)),chunk(offset))))));
-  const result = join(ftyp,moov(ftyp.length+moov(0).length+8),box('mdat',samples));
+  const free = layout.leadingFree === undefined ? new Uint8Array() : box('free',new Uint8Array(layout.leadingFree));
+  // The chunk offset is absolute, so it accounts for the leading box.
+  const result = join(free,ftyp,moov(free.length+ftyp.length+moov(0).length+8),box('mdat',samples));
   return result.slice().buffer;
 }

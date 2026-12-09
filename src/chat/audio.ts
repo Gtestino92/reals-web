@@ -9,7 +9,8 @@ export function inspectAudio(bytes: ArrayBuffer, maxDuration: number, maxSize: n
   const fail = (kind: AudioFailureKind = 'malformed'): never => { throw new AudioFailure(kind); };
   if (!b.length) return fail('empty');
   if (b.length > maxSize) return fail('too-large');
-  if (!startsAsMp4(b)) return fail('format');
+  const container = mp4Container(b);
+  if (container !== 'mp4') return fail(container);
   const u32 = (p: number) => v.getUint32(p);
   const u64 = (p: number, kind: AudioFailureKind) => { const n = u32(p) * 4294967296 + u32(p + 4); return Number.isSafeInteger(n) ? n : fail(kind); };
   const text = (p: number, n: number) => String.fromCharCode(...b.slice(p,p+n));
@@ -51,6 +52,10 @@ export function inspectAudio(bytes: ArrayBuffer, maxDuration: number, maxSize: n
   const offsets = tables.filter(x => x.type === 'stco' || x.type === 'co64'), chunks = offsets[0];
   if (!stsd || !stsz || !stsc || !chunks || offsets.length !== 1) return fail();
   if (!u32(sized(stsc,8).start+4) || !u32(sized(chunks,8).start+4) || !u32(sized(stsz,12).start+8)) return fail('empty');
+  // Every declared chunk offset must fit inside the table (as the backend requires); no allocation by declared count.
+  // count <= 2^32-1, so count*8 stays far below 2^53.
+  const chunkCount = u32(chunks.start+4), chunkEntry = chunks.type === 'co64' ? 8 : 4;
+  if (8 + chunkCount*chunkEntry > chunks.end - chunks.start) return fail();
   const entries = boxes(sized(stsd,8).start+8,stsd.end), entry = entries[0];
   if (entries.length !== 1 || !entry || entry.type !== 'mp4a') return fail('format');
   const esds = boxes(entry.start+28,entry.end).find(x => x.type === 'esds'); if (!esds) return fail('format');
@@ -69,25 +74,42 @@ export function inspectAudio(bytes: ArrayBuffer, maxDuration: number, maxSize: n
   descriptors(esds.start+4,esds.end);
   if (!aac || !config) return fail('format');
   const fixedSize = u32(stsz.start+4), sampleSize = fixedSize || u32(sized(stsz,16).start+12);
-  const chunk = chunks.type === 'co64' ? u64(sized(chunks,16).start+8,'malformed') : u32(sized(chunks,12).start+8);
+  const chunk = chunks.type === 'co64' ? u64(chunks.start+8,'malformed') : u32(chunks.start+8);
   if (!sampleSize) return fail('empty');
   if (!mdat.some(x => chunk >= x.start && chunk+sampleSize <= x.end)) return fail();
   return Math.ceil(duration*1000/scale);
 }
 
-/** An ISO-BMFF file starts with its `ftyp` box; anything else (WebM, Ogg, ADTS, PCM) is another format. */
-function startsAsMp4(b: Uint8Array) {
-  return b.length >= 8 && String.fromCharCode(...b.subarray(4,8)) === 'ftyp';
+/** ISO-BMFF free-space boxes that may precede `ftyp` (ISO/IEC 14496-12 §8.1.2). */
+const LEADING_FREE_SPACE = new Set(['free', 'skip']);
+/**
+ * Bounded structural signature check: walk top-level box headers (never payload bytes) until `ftyp`.
+ * Only free-space boxes may come before it, as `ftyp` must precede every significant box.
+ * Headers that are not a box stream from the start (WebM, Ogg, ADTS, PCM, text) are another format;
+ * a box stream that breaks after a valid free-space box is malformed.
+ */
+function mp4Container(b: Uint8Array): 'mp4' | 'format' | 'malformed' {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (let start = 0; start < b.length;) {
+    const size = start + 8 <= b.length ? v.getUint32(start) : 0;
+    const type = size ? String.fromCharCode(...b.subarray(start+4,start+8)) : '';
+    if (size < 8 || start + size > b.length || !/^[\x20-\x7e]{4}$/.test(type)) return start ? 'malformed' : 'format';
+    if (type === 'ftyp') return 'mp4';
+    if (!LEADING_FREE_SPACE.has(type)) return 'format';
+    start += size;
+  }
+  return 'format';
 }
 
 /**
  * Admit recorded bytes regardless of the MIME label the browser reported: size first, then the
- * container signature, lossless fragment finalization and structural inspection. Never transcodes.
+ * structural container check, lossless fragment finalization and structural inspection. Never transcodes.
  */
 export function prepareRecording(bytes: ArrayBuffer, maxDuration: number, maxSize: number) {
   if (!bytes.byteLength) throw new AudioFailure('empty');
   if (bytes.byteLength > maxSize) throw new AudioFailure('too-large');
-  if (!startsAsMp4(new Uint8Array(bytes))) throw new AudioFailure('format');
+  const container = mp4Container(new Uint8Array(bytes));
+  if (container !== 'mp4') throw new AudioFailure(container);
   const fileBytes = flattenRecording(bytes,maxSize);
   return { bytes: fileBytes, duration: inspectAudio(fileBytes,maxDuration,maxSize) };
 }

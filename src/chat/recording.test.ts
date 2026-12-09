@@ -81,3 +81,30 @@ it.each([
 ] as const)('maps a getUserMedia %s to %s by name', (name, kind) => {
   expect(microphoneFailure(name ? new DOMException('localized text', name) : 'opaque')).toBe(kind);
 });
+
+/** A candidate that starts recording, then throws an option failure from start(). */
+class Partial extends Fake {
+  static attempts: MediaRecorderOptions[] = [];
+  static stopBehaviour: 'stops' | 'throws' | 'stays-active' = 'stops';
+  constructor(stream: MediaStream, options: MediaRecorderOptions) { super(stream, options); Partial.attempts.push(options); }
+  override start() { this.state = 'recording'; if (Partial.attempts.length === 1) throw new DOMException('synthetic', 'NotSupportedError'); }
+  override stop = vi.fn(() => {
+    if (Partial.stopBehaviour === 'throws') throw new DOMException('synthetic', 'InvalidStateError');
+    if (Partial.stopBehaviour === 'stops') this.state = 'inactive';
+  });
+}
+
+it.each(['throws', 'stays-active'] as const)('aborts negotiation when a partly started candidate %s on stop, constructing no later candidate', behaviour => {
+  Fake.refuse = () => null; Partial.attempts = []; Partial.stopBehaviour = behaviour; vi.stubGlobal('MediaRecorder', Partial);
+  const recorders: Partial[] = [];
+  expect(() => startRecorder(stream(), [{ mimeType: codec }, {}], r => { recorders.push(r as unknown as Partial); })).toThrow(new AudioFailure('initialization'));
+  expect(Partial.attempts).toEqual([{ mimeType: codec }]);
+  // Handlers are detached before the cleanup attempt, whatever its outcome.
+  expect(recorders[0]?.stop).toHaveBeenCalledTimes(1); expect(recorders[0]?.ondataavailable).toBeNull(); expect(recorders[0]?.onstop).toBeNull(); expect(recorders[0]?.onerror).toBeNull();
+});
+
+it('continues on the same stream when a partly started candidate is safely retired', () => {
+  Fake.refuse = () => null; Partial.attempts = []; Partial.stopBehaviour = 'stops'; vi.stubGlobal('MediaRecorder', Partial);
+  const recorder = startRecorder(stream(), [{ mimeType: codec }, {}], () => {});
+  expect(Partial.attempts).toEqual([{ mimeType: codec }, {}]); expect((recorder as unknown as Partial).options).toEqual({});
+});

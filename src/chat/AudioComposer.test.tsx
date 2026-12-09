@@ -561,3 +561,17 @@ it('never abandons a reservation that was already fulfilled when later presentat
   await act(async () => { await Promise.resolve(); });
   expect(handoff.abandon).not.toHaveBeenCalled();
 });
+it.each([
+  ['throws', function (this: Recorder) { throw domError('InvalidStateError'); }],
+  ['leaves it active', function (this: Recorder) { /* state stays 'recording' */ }],
+] as const)('aborts negotiation, releases the microphone and stays retryable when stopping a failed candidate %s', async (_case, failingStop) => {
+  Recorder.refuseStart = options => options.audioBitsPerSecond ? domError('NotSupportedError') : null;
+  const spy = vi.spyOn(Recorder.prototype, 'stop').mockImplementation(failingStop);
+  mount(); fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('No pudimos iniciar la grabación');
+  // No second recorder shares the stream; every track is released; permission is not requested again.
+  expect(Recorder.attempts).toEqual([preferred]); expect(stop).toHaveBeenCalledTimes(1); expect(get).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('timer')).toBeNull(); expect(screen.getByRole('button', { name: 'Grabar audio' })).toBeEnabled();
+  spy.mockRestore(); Recorder.refuseStart = () => null;
+  await record(); expect(get).toHaveBeenCalledTimes(2);
+});

@@ -41,10 +41,18 @@ export function recorderCandidates(): RecorderCandidate[] {
 /** Failures attributable to the requested options: only these move on to the next candidate. */
 const OPTION_FAILURES = new Set(['NotSupportedError', 'TypeError']);
 
-/** Detach a candidate that never became the recording and stop it if it partly started. */
-function retire(recorder: MediaRecorder) {
+/**
+ * Detach a candidate that never became the recording and stop it if it partly started.
+ * Returns whether it is provably inactive; only then may another candidate use the same stream.
+ */
+function retire(recorder: MediaRecorder): boolean {
   recorder.ondataavailable = null; recorder.onerror = null; recorder.onstop = null;
-  try { if (recorder.state !== 'inactive') recorder.stop(); } catch { /* the candidate is already unusable */ }
+  try {
+    if (recorder.state !== 'inactive') recorder.stop();
+    return recorder.state === 'inactive';
+  } catch {
+    return false;
+  }
 }
 
 const live = (stream: MediaStream) => stream.getTracks().some(track => track.readyState !== 'ended');
@@ -54,7 +62,9 @@ const live = (stream: MediaStream) => stream.getTracks().some(track => track.rea
  * `wire` installs the handlers before `start()`; a failed candidate is detached and stopped
  * without releasing the shared stream, which stays owned by the caller. Only constructor or
  * synchronous `start()` option failures fall back; security, state and stream failures stop
- * negotiation. Nothing is retried once a recorder reports the `recording` state.
+ * negotiation. Nothing is retried once a recorder reports the `recording` state, and negotiation
+ * aborts (`initialization`) when a failed candidate cannot be shown to be inactive, so two recorders
+ * never share the stream. The caller then releases every track; nothing requests permission again.
  */
 export function startRecorder(stream: MediaStream, candidates: readonly RecorderCandidate[], wire: (recorder: MediaRecorder) => void): MediaRecorder {
   for (const candidate of candidates) {
@@ -66,11 +76,12 @@ export function startRecorder(stream: MediaStream, candidates: readonly Recorder
       recorder.start();
       if (recorder.state === 'recording') return recorder;
     } catch (error) {
-      if (recorder) retire(recorder);
+      const retired = !recorder || retire(recorder);
       if (!OPTION_FAILURES.has(errorName(error))) throw new AudioFailure(errorName(error) === 'InvalidStateError' ? 'interrupted' : 'initialization');
+      if (!retired) throw new AudioFailure('initialization');
       continue;
     }
-    retire(recorder);
+    if (!retire(recorder)) throw new AudioFailure('initialization');
   }
   throw new AudioFailure('initialization');
 }
