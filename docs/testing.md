@@ -32,7 +32,7 @@ Start from the tests beside the changed module, then add the integration suites 
 | Profile mutations | `src/onboarding/Onboarding.test.tsx` plus the changed field/photo/crop tests (`ProfileForm`, `PhotoGrid`, `PhotoSlot`, `CropDialog`, `AgeRangeSlider`, `contracts`) |
 | First Chat | `src/chat/ChatSession.test.ts`, `src/chat/ChatSession.delivery.test.ts`, `src/chat/FirstChat.test.tsx`, `src/chat/textSend.test.tsx`, `src/home/hiddenFirstChats.test.ts` |
 | Second Chat | `src/chat/SecondChatSession*.test.ts`, `src/chat/SecondChat*.test.tsx`, `src/chat/secondContracts.test.ts` |
-| Chat audio and media security | `src/chat/AudioComposer.test.tsx`, `src/chat/MessageAudio.test.tsx`, `src/chat/recording.test.ts`, `src/chat/audio.test.ts`, `src/chat/mp4Recording.test.ts`, `src/chat/postBlockMedia.security.test.ts` |
+| Chat audio and media security | `src/chat/AudioComposer.test.tsx`, `src/chat/MessageAudio.test.tsx`, `src/chat/recording.test.ts`, `src/chat/audio.test.ts`, `src/chat/mp4Recording.test.ts`, `src/chat/mp4Recording.timeline.test.ts`, `src/chat/postBlockMedia.security.test.ts` |
 | Delivery queue | `src/chat/deliveryQueue.test.ts`, `src/chat/ChatSession.delivery.test.ts`, `src/chat/SecondChatSession.delivery.test.ts` |
 | Shared contacts | `src/contacts/`, `src/chat/sharedContacts.test.tsx` |
 | Scheduling, visual review, profiles | `src/scheduling/`, `src/visual/`, `src/profile/` |
@@ -54,7 +54,7 @@ Start from the tests beside the changed module, then add the integration suites 
 - **Firebase**: session and App tests use a typed fake `AuthService`; adapter tests (`firebase.test.ts`, `appCheck.test.ts`) mock the modular SDK and inspect call order and returned claims. `persistence-sdk.test.ts` exercises the real Auth SDK browser build in jsdom (aliased in `vite.config.ts`).
 - **HTTP**: inject a fake `fetch` into `ApiClient`. Fixtures (`src/chat/fixtures.ts`, `src/scheduling/fixtures.ts`) build a real `SessionController` over fake auth and `ApiClient`. Contract fixtures (`src/admin/fixtures.ts`, `src/chat/secondFixtures.ts`, `src/home/fixtures.ts`, `src/home/secondHome.fixtures.ts`) mirror backend DTOs with synthetic data only.
 - **Startup and legal**: `src/test/startupSamples.ts` (bootstrap/snapshot samples) and `src/test/emptyLegalCatalog.ts`. `src/test/signOut.ts` confirms sign-out through the real dialog.
-- **Media**: `src/chat/audio.test-support.ts` builds a synthetic ISO-BMFF admission fixture; `src/chat/fixtures/` holds small synthetic recordings (see its README). Media element events are mocked; no real codec or device playback is exercised.
+- **Media**: `src/chat/audio.test-support.ts` builds a synthetic ISO-BMFF admission fixture; `src/chat/mp4Fragments.test-support.ts` rebuilds the box structure and timing of real Chrome Android and Safari fragmented recordings with filler payloads (WEB-AUDIO-03); `src/chat/fixtures/` holds small synthetic recordings (see its README). Media element events are mocked; no real codec or device playback is exercised.
 - **Time and browser APIs**: fake timers for cooldowns, polling and resume; `matchMedia` stubs for narrow layouts (jsdom applies no CSS layout); mocked GIS, People API pagination and `navigator.contacts` for contact providers.
 
 ### Tool tests
@@ -100,6 +100,7 @@ Diagnostics policy: `tools/browser-diagnostics.mjs` records CDP runtime exceptio
 WEB-FINAL-02 harnesses (simulated browser evidence, not physical QA):
 - `tools/second-chat-synthetic.mjs` imports the production MP4 parser through `tools/node-typescript-hooks.mjs`, so the synthetic Second Chat harnesses (`mobile-chat-browser.mjs`, including `--focus-taps`) run again.
 - `tools/audio-hold-browser.mjs` checks hold-and-release recording with emulated touch and a mouse (permission granted through CDP), including the WEB-AUDIO-02 upward lock and an explicit send.
+- `tools/audio-duration-browser.mjs` (WEB-AUDIO-03) records natively on Chromium's fake device for ~5/15/25 s and up to the 30 s and a 60 s test limit, ordinary and locked, and checks one send, the admitted duration, unchanged payloads and decode times with its own box parser, and a full Chromium decode. Desktop Chromium reproduces Chrome Android's 681/682-tick fragment gaps from ~21.3 s; it does not produce Safari's edit list, which only the fixture tests cover.
 - `tools/audio-native-browser.mjs` (WEB-AUDIO-01-R) uses Chromium's native `getUserMedia` on its fake audio device with permission states set through CDP (undecided → enabling, granted holds, blocked never requested) and saves idle, recording, dragged and discard screenshots (mobile, landscape, dark, desktop) to `artifacts/audio-gesture/`. Chromium's fake permission UI is not Android's permission UI.
 - `tools/update-browser.mjs` builds two real production identities and checks safe reloads.
 
@@ -139,7 +140,7 @@ With Vite on 5187 and `CONTACT_PLAYWRIGHT_ANCHOR` set, `node tools/first-chat-ex
 
 ## Physical QA scenarios (not yet executed)
 
-Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09 and BUG-10 passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md), [admin security](admin-security.md) and the [pending-work register](pending-work.md)). The checklists below describe remaining or broader scenarios; developer-confirmed checks listed above are no longer pending. Synthetic browser harnesses and jsdom do not establish these results.
+Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09, BUG-10 and WEB-AUDIO-02 gesture interaction (including hands-free recording) passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md), [admin security](admin-security.md) and the [pending-work register](pending-work.md)). The checklists below describe remaining or broader scenarios; developer-confirmed checks listed above are no longer pending. Synthetic browser harnesses and jsdom do not establish these results.
 
 ### WEB-FINAL-01/02 physical QA checklist
 
@@ -226,6 +227,10 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
 13. *Locked recording lifecycle.*
     - Do: lock a recording and release; then, separately: switch apps or lock the screen; let it reach 30 s; send a text from the other account so the quota or access changes, if practical.
     - Expect: leaving the page discards it (nothing sent); the 30 s limit sends exactly one audio; the microphone indicator turns off whenever the recording ends.
+14. *Long recordings (WEB-AUDIO-03).*
+    - Do: on Android Chrome, send recordings of about 5, 15, 25 s and one that reaches the 30 s limit, both ordinary (tap) and locked; repeat on desktop Chrome.
+    - Expect: each sends exactly one audio whose duration matches the recording and plays to the end for both accounts (Web and Android app). No «no produjo un audio MP4/AAC compatible» message.
+    - If a recording is rejected: note the «Detalle técnico: admisión …» line exactly (code, requested and recorder MIME, container, bytes); it identifies the cause without sharing the recording.
 
 **5. Second Chat** **[2 accounts]**
 1. *Hold recording.*
@@ -279,7 +284,7 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Expect: it is detected and installed the same way.
 
 #### iOS checklist (physical iPhone; later)
-1. IOS-01A: record in Safari and in the installed PWA, in both chats. The audio sends and plays back for the partner. Record any rejected format (IOS-01B evidence).
+1. IOS-01A/IOS-01B (WEB-AUDIO-03): record in Safari and in the installed PWA, in both chats, ordinary and locked, short (~5 s) and near the 30 s limit. The audio sends and plays back for the partner on Web and on the Android app, with no audible click or missing start. If one is rejected, record the «Detalle técnico: admisión …» line (IOS-01B evidence).
 2. WEB-AUDIO-01 in Safari and the PWA: hold to send, too-short, slide to cancel, tap, and permission released mid-prompt. No callout or magnifier, no page scroll, and no stuck recording after the app is locked.
 3. Login autofill with iCloud Keychain (WEB-LOGIN-01). The keyboard and safe areas stay correct on the login and chat screens.
 4. WEB-UPDATE-01 in the installed PWA: a new build is picked up from the settled Home after returning to the app, and a background app never reloads while hidden.
