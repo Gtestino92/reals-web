@@ -79,6 +79,39 @@ it('leaves an intentional blur and focus outside the composer alone across mode 
   fireEvent.click(screen.getByRole('button',{name:'Eliminar grabación'}));
   expect(outside).toHaveFocus();
 });
+it('never restores composer focus for a mode switch caused by the document becoming hidden',async()=>{
+  mount();const mic=screen.getByRole('button',{name:'Grabar audio'});mic.focus();fireEvent.click(mic);await screen.findByRole('timer');
+  expect(screen.getByRole('button',{name:'Detener'})).toHaveFocus();
+  const visibility=vi.spyOn(document,'visibilityState','get').mockReturnValue('hidden');
+  fireEvent(document,new Event('visibilitychange'));
+  // The hidden-document cancellation removed the focused control; nothing takes focus while hidden or on return.
+  expect(screen.queryByRole('timer')).toBeNull();expect(document.body).toHaveFocus();
+  visibility.mockReturnValue('visible');fireEvent(document,new Event('visibilitychange'));await act(async()=>{});
+  expect(document.body).toHaveFocus();expect(send).not.toHaveBeenCalled();visibility.mockRestore();
+});
+it('a replaced composer owner never takes focus from its predecessor',async()=>{
+  const props={policy:chatFixture().audioPolicy,disabled:false,onSend:send,reserve,onDirtyChange:()=>{}};
+  const view=render(<AudioComposer key="one" {...props}/>);
+  const mic=screen.getByRole('button',{name:'Grabar audio'});mic.focus();fireEvent.click(mic);await screen.findByRole('timer');
+  expect(screen.getByRole('button',{name:'Detener'})).toHaveFocus();
+  // Chat identity replacement remounts the composer (new key): the old owner is retired and releases the microphone.
+  view.rerender(<AudioComposer key="two" {...props}/>);await act(async()=>{});
+  expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();
+  expect(screen.getByRole('button',{name:'Grabar audio'})).not.toHaveFocus();expect(document.body).toHaveFocus();
+});
+it('a detached recording returning as a preview later does not pull focus back from outside the composer',async()=>{
+  Recorder.output=admittedAudioFixture();handoff.fulfil.mockReturnValue('rejected');
+  render(<><input aria-label="Fuera del compositor"/><AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={()=>{}}/></>);
+  let finish:(()=>void)|undefined;const native=Blob.prototype.arrayBuffer;
+  Object.defineProperty(Blob.prototype,'arrayBuffer',{configurable:true,value:function(this:Blob){const pending=native.call(this);return new Promise(resolve=>{finish=()=>resolve(pending);});}});
+  const mic=screen.getByRole('button',{name:'Grabar audio'});mic.focus();fireEvent.click(mic);await screen.findByRole('timer');
+  const direct=screen.getByRole('button',{name:'Enviar audio'});direct.focus();fireEvent.click(direct);
+  const outside=screen.getByRole('textbox',{name:'Fuera del compositor'});outside.focus();
+  await act(async()=>{finish?.();});
+  expect(await screen.findByLabelText('Vista previa del audio')).toBeVisible();
+  expect(outside).toHaveFocus();
+  Object.defineProperty(Blob.prototype,'arrayBuffer',{configurable:true,value:native});
+});
 it('reserves a direct send at stop, releases the composer and hands the validated bytes to the reservation',async()=>{
   Recorder.output=admittedAudioFixture();const dirty=vi.fn();
   render(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={dirty}>{mic=><div><input aria-label="Texto"/>{mic}</div>}</AudioComposer>);

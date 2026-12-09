@@ -1,5 +1,7 @@
 import { createServer } from 'node:http';
-import { flattenRecording } from '../src/chat/mp4Recording.ts';
+import './node-typescript-hooks.mjs';
+// Dynamic so the hooks above resolve the production parser's extensionless TypeScript imports.
+const { flattenRecording } = await import('../src/chat/mp4Recording.ts');
 import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile, mkdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

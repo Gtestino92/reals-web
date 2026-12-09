@@ -1,5 +1,7 @@
 // Synthetic lifecycle scheduler and HTTP contract. No production backend/accounts.
-import { flattenRecording } from '../src/chat/mp4Recording.ts';
+import './node-typescript-hooks.mjs';
+// Dynamic so the hooks above resolve the production parser's extensionless TypeScript imports.
+const { flattenRecording } = await import('../src/chat/mp4Recording.ts');
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 export const iso = n => new Date(n).toISOString();

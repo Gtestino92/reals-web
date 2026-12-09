@@ -254,6 +254,8 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const lost = focused.current, active = document.activeElement;
     if (!lost || lost.isConnected || (active && active !== document.body)) return;
     focused.current = null;
+    // A switch caused by leaving the page (hidden-document cancellation) never takes focus on return.
+    if (document.visibilityState !== 'visible') return;
     const next = [modeFocus[mode].current, mode === 'draft' ? modeFocus.discard.current : null].find(control => control && !control.disabled);
     next?.focus({ preventScroll: true });
   });
