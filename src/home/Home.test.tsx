@@ -396,6 +396,47 @@ it('hands an authoritative DRAFT refresh to the setup surface and keeps its inte
   expect(fetcher.mock.calls.filter(([url]) => url === '/api/me/bootstrap')).toHaveLength(1);
   expect(history.state.trail).toEqual(['home']);
 });
+it('keeps an open First Chat through an ACTIVE→DRAFT change and reaches setup once it ends (W7-R)', async () => {
+  installFirstChatBackend(); home.pendingActions = [{ type: 'FIRST_CHAT', matchId: 'm', chatId: 'c' }];
+  mount();
+  const draft = await screen.findByRole('textbox', { name: 'Mensaje' });
+  await waitFor(() => expect(draft).toBeEnabled());
+  fireEvent.change(draft, { target: { value: 'Borrador abierto' } });
+  const base = fetcher.getMockImplementation()!;
+  const full = () => ({ ...profile, birthDate: '1995-01-01', gender: 'FEMALE', lookingForGenders: ['MALE'], intention: 'DATE', city: 'Córdoba', countryCode: 'AR', bio: '', preferredMinAge: 18, preferredMaxAge: 45, maxDistanceKm: 50, authenticityVerificationStatus: 'STALE' });
+  let ended = false;
+  fetcher.mockImplementation(async (url, options) => {
+    if (url === '/api/me/profile') return json(full());
+    if (url === '/api/me/profile/photos') return json([]);
+    if (url === '/api/reference/countries') return json([{ code: 'AR', displayName: 'Argentina' }]);
+    const response = await base(url, options);
+    if (ended && url === '/api/matches/m/chat') return json({ ...await response.json(), status: 'EXPIRED' });
+    return response;
+  });
+  // The backend now reports DRAFT while the chat is open. The open chat owns the screen: Home does not
+  // revalidate behind it, so no setup hand-off can unmount it; the transition is deferred until it ends.
+  profile.status = 'DRAFT'; home.profileStatus = 'DRAFT';
+  const homeReads = () => fetcher.mock.calls.filter(([url]) => url === '/api/me/home' || url === '/api/me/home/snapshot').length;
+  const before = homeReads();
+  refreshView();
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+  expect(homeReads()).toBe(before);
+  expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(draft);
+  expect(draft).toHaveValue('Borrador abierto');
+  expect(draft).toBeEnabled();
+  expect(screen.queryByRole('heading', { name: 'Completá tu perfil' })).toBeNull();
+  // The chat ends authoritatively; leaving it lands once on the main DRAFT setup surface, without a bootstrap or save.
+  home.pendingActions = []; ended = true;
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect(await screen.findByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Mensaje' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Datos y preferencias' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Completar perfil' })).toBeNull();
+  expect(fetcher.mock.calls.filter(([url]) => url === '/api/me/bootstrap')).toHaveLength(1);
+  expect(fetcher.mock.calls.filter(([, options]) => ['PATCH', 'PUT'].includes(options?.method ?? ''))).toHaveLength(0);
+  expect(history.state.trail).toEqual(['home']);
+});
+
 it.each(['version','due'])('refreshes full Home for a status %s change', async mode => {
   vi.useFakeTimers();
   await act(async () => { mount(); await vi.advanceTimersByTimeAsync(0); }); fetcher.mockClear();
