@@ -197,8 +197,8 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Do: on Android Chrome, hold the mic.
    - Expect: no context menu, text selection or page scroll.
 6. *Interruptions.*
-   - Do: hold, then switch apps, lock the screen or get a call.
-   - Expect: nothing is sent; the composer is usable on return.
+   - Do: hold, then switch apps, lock the screen or get a call; separately, disconnect a Bluetooth or USB microphone while holding.
+   - Expect: nothing is sent and no preview remains; releasing afterwards does nothing; the composer is usable on return.
 7. *First permission.*
    - Setup: microphone permission not granted.
    - Do: hold, and release while the prompt is open; then allow.

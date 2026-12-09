@@ -98,7 +98,7 @@ WEB-UPDATE-01 moves open tabs and installed apps to a newly deployed build witho
 - On Pages a missing file returns the SPA HTML with HTTP 200 (see [Deployed development baseline](#deployed-development-baseline)). The client therefore rejects any HTML or other non-matching body.
 
 **Client policy.**
-- **Transport.** A same-origin `GET /version.json` with `cache: no-store`, credentials omitted, redirects rejected and no referrer. It allows 10 seconds and accepts only HTTP 200 with a JSON content type, at most 1 KiB, the exact schema and the running environment.
+- **Transport.** A same-origin `GET /version.json` with `cache: no-store`, credentials omitted, redirects rejected and no referrer. It allows 10 seconds and accepts only HTTP 200 with a JSON content type, at most 1 KiB, the exact schema and the running environment. The 1 KiB bound counts the body bytes actually received while streaming; `Content-Length` is only an early rejection, and reading stops and cancels the body past the bound.
 - **Cadence.**
   - The first check runs 15 seconds after start, then every 5 minutes while visible.
   - Foreground return and reconnect also trigger a check, at most once a minute.

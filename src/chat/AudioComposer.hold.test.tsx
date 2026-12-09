@@ -15,7 +15,9 @@ class Recorder {
   onstop: (() => void) | null = null; onerror: (() => void) | null = null; ondataavailable: ((e: { data: Blob }) => void) | null = null;
   constructor() { Recorder.instances.push(this); }
   start() { this.state = 'recording'; }
-  stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob([Recorder.output]) }); this.onstop?.(); }
+  stop() { this.end(); }
+  /** What a browser does on its own when the recorded stream ends: final data, then `stop`, with no stop() call. */
+  end() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob([Recorder.output]) }); this.onstop?.(); }
 }
 type Handoff = { fulfil: ReturnType<typeof vi.fn<(file: Blob, duration: number) => ReservationOutcome>>; abandon: ReturnType<typeof vi.fn<() => void>> };
 let trackStop: ReturnType<typeof vi.fn>, getUserMedia: ReturnType<typeof vi.fn>, send: ReturnType<typeof vi.fn<(file: Blob, duration: number) => boolean>>;
@@ -310,6 +312,46 @@ describe('hold ownership and lifecycle', () => {
     const view = mount(); await hold(); await flush(1400);
     view.update({ capacity: false }); up(); await settle();
     expect(screen.queryByLabelText('Vista previa del audio')).toBeNull(); expect(screen.getByRole('alert')).toHaveTextContent(HOLD_COPY.tooShort);
+  });
+  it.each([[600, 'short'], [1500, 'valid-length']])('a recorder that stops on its own during a hold (%i ms, %s) is an interruption, never a preview or a send', async duration => {
+    Recorder.output = admittedAudioFixture(duration);
+    mount(); await hold(); await flush(700);
+    await act(async () => { Recorder.instances[0]!.end(); }); await settle();
+    expect(screen.queryByRole('timer')).toBeNull(); expect(screen.queryByText(HOLD_COPY.release)).toBeNull();
+    expect(screen.queryByLabelText('Vista previa del audio')).toBeNull(); expect(screen.queryByRole('button', { name: 'Enviar audio' })).toBeNull();
+    expect(screen.getByRole('alert')).toHaveTextContent(HOLD_COPY.interrupted); expect(trackStop).toHaveBeenCalled();
+    // The finger is still down: its release neither sends nor restarts the interrupted attempt.
+    move(-10); up(); compatibilityClick(); await settle();
+    expect(reserve).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
+    expect(getUserMedia).toHaveBeenCalledTimes(1); expect(Recorder.instances).toHaveLength(1);
+    expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
+    // A new explicit recording is ordinary and keeps its own duration rules: a short one becomes a preview.
+    Recorder.output = admittedAudioFixture(600); await afterClickWindow();
+    fireEvent.click(mic(), { detail: 1 }); await flush();
+    expect(getUserMedia).toHaveBeenCalledTimes(2); expect(screen.getByRole('timer')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Detener' })); await settle();
+    expect(screen.getByLabelText('Vista previa del audio')).toBeVisible(); expect(screen.queryByRole('alert')).toBeNull();
+  });
+  it('an ordinary recording that stops on its own keeps its existing recoverable preview', async () => {
+    Recorder.output = admittedAudioFixture(400);
+    mount(); fireEvent.click(mic(), { detail: 0 }); await flush(600);
+    await act(async () => { Recorder.instances[0]!.end(); }); await settle();
+    expect(screen.getByLabelText('Vista previa del audio')).toBeVisible(); expect(screen.queryByRole('alert')).toBeNull();
+    expect(reserve).not.toHaveBeenCalled();
+  });
+  it('an interrupted hold leaves an earlier detached preparation to finish on its own', async () => {
+    let finish: (() => void) | undefined; const native = Blob.prototype.arrayBuffer;
+    Object.defineProperty(Blob.prototype, 'arrayBuffer', { configurable: true, value: function (this: Blob) { const pending = native.call(this); return new Promise(resolve => { finish = () => resolve(pending); }); } });
+    mount(); await hold(); await flush(1600); up(); await flush();
+    expect(reserve).toHaveBeenCalledTimes(1);
+    Object.defineProperty(Blob.prototype, 'arrayBuffer', { configurable: true, value: native });
+    await afterClickWindow(); Recorder.output = admittedAudioFixture(600);
+    await hold(); await flush(700);
+    await act(async () => { Recorder.instances[1]!.end(); }); await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent(HOLD_COPY.interrupted);
+    await act(async () => { finish?.(); }); await flush(20);
+    expect(handoffs[0]!.fulfil).toHaveBeenCalledWith(expect.any(Blob), 1500); expect(handoffs[0]!.abandon).not.toHaveBeenCalled();
+    up(); await settle(); expect(reserve).toHaveBeenCalledTimes(1);
   });
   it('a hold never moves focus to the text draft (no virtual keyboard) and leaves outside focus alone', async () => {
     mount(); const draft = screen.getByRole('textbox', { name: 'Mensaje' });

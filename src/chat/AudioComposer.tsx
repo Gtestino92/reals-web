@@ -24,6 +24,7 @@ export const HOLD_COPY = {
   cancelled: 'Grabación cancelada. No se envió.',
   tooShort: 'El audio fue demasiado corto. No se envió.',
   permissionReleased: 'Soltaste antes de habilitar el micrófono. No se grabó audio: mantené presionado de nuevo o tocá para grabar.',
+  interrupted: 'La grabación se interrumpió. No se envió: volvé a intentar.',
 } as const;
 type Draft = {
   file: Blob;
@@ -147,8 +148,6 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   const stop = (sendAfter = false) => {
     const r = owner.current, recorder = r.recorder;
     if (r.phase !== 'recording' || !recorder) return;
-    // Belongs to this recording, including a detached preparation; a later ordinary attempt is unaffected.
-    if (r.holdGeneration === r.generation) minimums.current.set(recorder, HOLD_MINIMUM_MS);
     // A direct send reserves its position now; preparation continues without holding the composer.
     const handoff = sendAfter && !settings.current.disabled && settings.current.capacity ? callbacks.current.reserve() : null;
     // Transfer ownership before stopping: the recorder may deliver its final data synchronously.
@@ -195,6 +194,9 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       const owns = () => r.alive && generation === r.generation && r.recorder === recorder;
       const handoff = () => detached.current.get(recorder);
       const chunks: Blob[] = []; let size = 0;
+      // A hold recorder owns its minimum before it starts, so no recorder event can settle it without the rule;
+      // it belongs to this recorder, including a detached preparation, and a later ordinary attempt is unaffected.
+      if (mode === 'hold') minimums.current.set(recorder, HOLD_MINIMUM_MS);
       const release = (kind: AudioFailureKind) => {
         const reserved = handoff();
         if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(detachedFailure(kind)); }
@@ -210,6 +212,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       recorder.onstop = async () => {
         const reserved = handoff();
         if (!owns() && !reserved) return;
+        // Release and the duration limit both move a hold out of `recording` before stopping its recorder: one
+        // that stops while still recording ended under the finger (its stream ended), so it is interrupted and
+        // its bytes are dropped. The generation moves on, so the later release neither sends nor restarts it.
+        if (!reserved && mode === 'hold' && r.phase === 'recording') { setHold(null); cancel(); setError(HOLD_COPY.interrupted); return; }
         if (!reserved) { changePhase('checking'); releaseTracks(); }
         try {
           // The native MIME label is metadata only; the bytes decide admission.
