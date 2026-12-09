@@ -84,6 +84,46 @@ Use a clean profile and an approved account after an authorized release. Inspect
 
 Enforcement requires separate review after these flows pass and unexplained violations, including provider styles and media redirects, are resolved. Inventory production independently. To roll back, remove the hostname-specific rule and its test expectation in a reviewed revision, release through the normal DEV process and recheck the shared headers. See the [resource inventory and local evidence](security-technical-debt.md#1-content-security-policy-csp).
 
+## Build identity and safe updates
+
+WEB-UPDATE-01 moves open tabs and installed apps to a newly deployed build without losing session, drafts or in-flight work. Implementation: [`src/config/buildIdentity.ts`](../src/config/buildIdentity.ts), [`vite.config.ts`](../vite.config.ts), [`src/update/`](../src/update/). Parity and evidence: [matrix area 1](android-parity-matrix.md#1-platform-build-environment-and-browser-integration).
+
+**Build identity and marker.**
+- A Pages build with `CF_PAGES=1` and a full 40-character `CF_PAGES_COMMIT_SHA` gets the identity `<sha40>-<16 hex nonce>`.
+  - The nonce is generated once per build process, so a retried build of the same commit is a different identity.
+  - The identity is compiled into the bundle as `VITE_REALS_BUILD_ID`. The same build emits `dist/version.json`, which contains exactly `{"schema":1,"environment":"dev"|"prod","build":"<identity>"}` and nothing else: no secrets, URLs, keys or user data.
+  - The 7-character revision shown in Cuenta is unchanged.
+- Builds without trusted Pages metadata emit no marker, and update detection stays off. This covers local development, GitHub Actions and Pages metadata without a valid SHA.
+- `public/_headers` serves `/version.json` with `Cache-Control: no-store`.
+- On Pages a missing file returns the SPA HTML with HTTP 200 (see [Deployed development baseline](#deployed-development-baseline)). The client therefore rejects any HTML or other non-matching body.
+
+**Client policy.**
+- **Transport.** A same-origin `GET /version.json` with `cache: no-store`, credentials omitted, redirects rejected and no referrer. It allows 10 seconds and accepts only HTTP 200 with a JSON content type, at most 1 KiB, the exact schema and the running environment. The 1 KiB bound counts the body bytes actually received while streaming; `Content-Length` is only an early rejection, and reading stops and cancels the body past the bound.
+- **Cadence.**
+  - The first check runs 15 seconds after start, then every 5 minutes while visible.
+  - Foreground return and reconnect also trigger a check, at most once a minute.
+  - Checks are coalesced to one request at a time. Hidden documents do not check.
+  - A failed or invalid check changes nothing.
+- **What counts as an update.** Identity equality, not ordering: any different identity, including a rollback, is an update.
+- **Safe states.** Only two states may reload:
+  - an untouched, idle sign-in form;
+  - a settled ACTIVE Home overview in the owning tab.
+
+  Every other state has no claim and waits. That includes startup, restoration, setup, chats, search, management, legal, admin, suspension, dialogs, visible entered or autofilled values, and non-owning or hidden tabs. A reload needs two consecutive safe evaluations 2 seconds apart and a recheck immediately before reloading.
+- **Notice.** While waiting: «Hay una nueva versión de Reals. Se actualizará cuando termines lo que estás haciendo.» (non-modal, never in chats).
+- **Loop prevention.**
+  - Before reloading, the tab stores only `{target, from}` in `sessionStorage` (`reals:update-attempt:v1`).
+  - If the reloaded document still runs `from`, the target is not retried automatically. The notice instead offers «Actualizar ahora», which applies the same safety evaluation.
+  - A later different identity is handled normally.
+  - Without usable storage there is no automatic reload, only the explicit, safety-checked action.
+
+**Hosted verification (after an authorized release; not yet performed).**
+1. Request `/version.json` on the Pages origin. Expect HTTP 200, `Content-Type: application/json`, `Cache-Control: no-store`, the three fields, and a `build` whose first 7 characters match the revision in Cuenta.
+2. With a tab open on an untouched login or the settled Home, release another build. Within about 5 minutes of visibility (or sooner after a foreground return), the tab reloads once into the new identity. A tab in a chat or with typed input shows the notice and waits.
+3. Repeat with an installed PWA on Android and iOS, and with a backgrounded tab. Hidden tabs must not reload until they are visible and safe.
+
+**Disable or roll back.** Removing the marker (for example, a build without Pages metadata) disables detection; clients treat its absence as invalid and do nothing. A rollback deployment is a different identity and is picked up as an update.
+
 ## Remaining rollout steps
 
 1. Use the existing `development` branch for the workflow PR, wait for **Web validation** to pass on GitHub, and enforce required PR checks on both branches where supported before merging.

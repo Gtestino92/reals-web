@@ -7,9 +7,25 @@ import { microphoneFailure, recorderCandidates, recordingCapability, startRecord
 import { ChatIcon } from './ChatIcon';
 import { preserveTextDraftFocus } from './ChatControls';
 import { MessageAudio, stopAudioWithin } from './MessageAudio';
+import { HOLD_CANCEL_DISTANCE_PX, HOLD_EARLY_DISCARD_MARGIN_MS, HOLD_MINIMUM_MS, HoldGesture, type HoldCallbacks } from './holdGesture';
 import type { AudioReservation, ReservationOutcome } from './audioReservation';
 
+/** Past half the cancel distance the affordance says that continuing will cancel. */
+const HOLD_CANCEL_HINT_PX = HOLD_CANCEL_DISTANCE_PX / 2;
+/** The affordance follows the finger only this far, so it never leaves the composer. */
+const HOLD_VISUAL_TRAVEL_PX = 24;
 type Phase = 'idle' | 'permission' | 'recording' | 'checking';
+/** Hold-mode copy; the thresholds live in holdGesture.ts. */
+export const HOLD_COPY = {
+  hint: 'Tocá para grabar o mantené presionado para enviar.',
+  release: 'Soltá para enviar',
+  slide: 'Deslizá para cancelar',
+  slideNear: 'Seguí deslizando para cancelar',
+  cancelled: 'Grabación cancelada. No se envió.',
+  tooShort: 'El audio fue demasiado corto. No se envió.',
+  permissionReleased: 'Soltaste antes de habilitar el micrófono. No se grabó audio: mantené presionado de nuevo o tocá para grabar.',
+  interrupted: 'La grabación se interrumpió. No se envió: volvé a intentar.',
+} as const;
 type Draft = {
   file: Blob;
   url: string;
@@ -52,7 +68,14 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   const writeDisabled = disabled || writeUnverified;
   const settings = useRef({ policy, disabled: writeDisabled, capacity }); settings.current = { policy, disabled: writeDisabled, capacity };
   const owner = useRef({ recorder: null as MediaRecorder | null, stream: null as MediaStream | null, timer: null as number | null,
-    url: null as string | null, generation: 0, alive: true, life: 0, phase: 'idle' as Phase });
+    url: null as string | null, generation: 0, alive: true, life: 0, phase: 'idle' as Phase,
+    /** Generation of the attempt a hold gesture started; any other value means the attempt is no longer the hold's. */
+    holdGeneration: -1, started: 0 });
+  /** Per-recorder minimum admitted duration: set only for a hold recording, so no later attempt inherits it. */
+  const minimums = useRef(new WeakMap<MediaRecorder, number>());
+  /** Presentation of an owned hold (pointer still down); null otherwise. */
+  const [hold, setHold] = useState<{ offset: number } | null>(null);
+  const [holdNotice, setHoldNotice] = useState('');
   /** Stopped recorders whose bytes belong to a delivery reservation, not to this composer. */
   const detached = useRef(new Map<MediaRecorder, AudioHandoff>());
   const changePhase = (next: Phase) => { owner.current.phase = next; if (next !== 'permission') setShowPermissionNotice(false); setPhase(next); };
@@ -144,10 +167,15 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
    * One explicit attempt: a single permission request, then bounded recorder negotiation on that
    * stream. Failures are reported per attempt and never disable later attempts.
    */
-  const start = async () => {
+  const startable = () => {
+    const r = owner.current, s = settings.current;
+    return !recordingCapability() && !!s.policy?.enabled && s.policy.remainingMessages !== 0 && !s.disabled && s.capacity && r.phase === 'idle' && !r.url;
+  };
+  const start = async (mode: 'ordinary' | 'hold' = 'ordinary') => {
     const r = owner.current;
-    if (recordingCapability() || !policy?.enabled || policy.remainingMessages === 0 || writeDisabled || !capacity || r.phase !== 'idle' || r.url) return;
-    const generation = ++r.generation; changePhase('permission'); setError('');
+    if (!startable()) return;
+    const generation = ++r.generation; changePhase('permission'); setError(''); setHoldNotice('');
+    r.holdGeneration = mode === 'hold' ? generation : -1;
     stopAudioWithin(document);
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
@@ -166,6 +194,9 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       const owns = () => r.alive && generation === r.generation && r.recorder === recorder;
       const handoff = () => detached.current.get(recorder);
       const chunks: Blob[] = []; let size = 0;
+      // A hold recorder owns its minimum before it starts, so no recorder event can settle it without the rule;
+      // it belongs to this recorder, including a detached preparation, and a later ordinary attempt is unaffected.
+      if (mode === 'hold') minimums.current.set(recorder, HOLD_MINIMUM_MS);
       const release = (kind: AudioFailureKind) => {
         const reserved = handoff();
         if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(detachedFailure(kind)); }
@@ -181,6 +212,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       recorder.onstop = async () => {
         const reserved = handoff();
         if (!owns() && !reserved) return;
+        // Release and the duration limit both move a hold out of `recording` before stopping its recorder: one
+        // that stops while still recording ended under the finger (its stream ended), so it is interrupted and
+        // its bytes are dropped. The generation moves on, so the later release neither sends nor restarts it.
+        if (!reserved && mode === 'hold' && r.phase === 'recording') { setHold(null); cancel(); setError(HOLD_COPY.interrupted); return; }
         if (!reserved) { changePhase('checking'); releaseTracks(); }
         try {
           // The native MIME label is metadata only; the bytes decide admission.
@@ -194,7 +229,13 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
             return;
           }
           const prepared = prepareRecording(bytes, current.maxDurationMillis, current.maxFileSizeBytes);
-          const duration = prepared.duration;
+          const duration = prepared.duration, minimum = minimums.current.get(recorder) ?? 0;
+          // The admitted media duration, not the press or the UI timer, decides a hold recording's minimum.
+          if (duration < minimum) {
+            if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(HOLD_COPY.tooShort); }
+            else if (owns()) setError(HOLD_COPY.tooShort);
+            return;
+          }
           // Normalize MIME only after binary admission; never transcode.
           const file = new Blob([prepared.bytes], { type: 'audio/mp4' });
           if (reserved) {
@@ -223,13 +264,41 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       cancel(); setError(AUDIO_FAILURE_COPY[failureKind(failure, 'initialization')]); return;
     }
     // Elapsed time belongs to the recorder that actually started, not to permission or failed candidates.
-    started = performance.now(); setSeconds(0); changePhase('recording');
+    started = performance.now(); r.started = started; setSeconds(0); changePhase('recording');
     r.timer = window.setInterval(() => {
       if (!r.alive || generation !== r.generation || !r.recorder) return;
       const elapsed = performance.now() - started; setSeconds(Math.floor(elapsed / 1000));
       if (elapsed >= Math.max(1000, (settings.current.policy?.maxDurationMillis ?? 0) - 500)) stop(true);
     }, 100);
   };
+  /** Ends the hold's own attempt (permission or recording) without sending; never touches a newer attempt. */
+  const endHold = (message: string) => {
+    const r = owner.current;
+    setHold(null);
+    if (r.holdGeneration !== r.generation || (r.phase !== 'permission' && r.phase !== 'recording')) return;
+    cancel(); setHoldNotice(message);
+  };
+  const holdActions = useRef<HoldCallbacks | null>(null);
+  holdActions.current = {
+    canActivate: startable,
+    activate: () => { setHold({ offset: 0 }); void start('hold'); },
+    slide: offset => setHold(current => current && current.offset !== offset ? { offset } : current),
+    cancel: () => endHold(HOLD_COPY.cancelled),
+    interrupt: () => endHold(HOLD_COPY.cancelled),
+    release: () => {
+      const r = owner.current;
+      setHold(null);
+      // An attempt that already ended (sent at the limit, failed, cancelled) is not the release's to end.
+      if (r.holdGeneration !== r.generation) return;
+      // Released while the permission prompt was open: never let a late grant record unattended.
+      if (r.phase === 'permission') { cancel(); setError(HOLD_COPY.permissionReleased); return; }
+      if (r.phase !== 'recording' || !r.recorder) return;
+      if (performance.now() - r.started < HOLD_MINIMUM_MS - HOLD_EARLY_DISCARD_MARGIN_MS) { cancel(); setError(HOLD_COPY.tooShort); return; }
+      stop(true);
+    },
+  };
+  const [gesture] = useState(() => new HoldGesture(() => holdActions.current ?? { canActivate: () => false, activate() {}, slide() {}, cancel() {}, release() {}, interrupt() {} }, () => root.current));
+  useEffect(() => () => gesture.dispose(), [gesture]);
   /** Static capability only: rendering never requests permission or probes formats. */
   const capability = recordingCapability();
   const locked = !capacity;
@@ -242,11 +311,15 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   // Missing capability is shown as a visible, dismissible notice too: a disabled button's tooltip is not reachable on touch devices.
   const noticeKey = unavailable ?? (capability ? `CAPABILITY:${capability}` : quotaNotice ? `QUOTA_AVAILABLE:${remaining}` : null);
   const reasons: Record<string, string> = { GUIDANCE_REQUIRED: 'Avancen en las preguntas guiadas para habilitar audios.', LIMIT_REACHED: 'Alcanzaste el límite de audios.', GUIDANCE_NOT_AVAILABLE: 'Los audios se habilitarán al avanzar en las preguntas.', WAITING_FOR_BOTH: 'El audio se habilita cuando ambas personas hayan ingresado.', WAITING_DELAY: 'El audio todavía no está disponible.', CHAT_NOT_WRITABLE: 'Este chat no admite nuevos audios.' };
-  const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':capability?AUDIO_FAILURE_COPY[capability]:locked?'Esperá a que se envíen los mensajes pendientes para grabar otro audio.':disabled?'El chat no permite grabar en este momento.':'Grabar un mensaje de audio.';
-  const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button ref={modeFocus.idle} type="button" className="chat-icon-button" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || capability?explanation:'Grabar audio'} disabled={!!capability || !policy.enabled || writeDisabled || locked || phase==='permission' || policy.remainingMessages === 0} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
+  const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':capability?AUDIO_FAILURE_COPY[capability]:locked?'Esperá a que se envíen los mensajes pendientes para grabar otro audio.':disabled?'El chat no permite grabar en este momento.':HOLD_COPY.hint;
+  const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button ref={modeFocus.idle} type="button" className="chat-icon-button chat-microphone" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || capability?explanation:'Grabar audio'} disabled={!!capability || !policy.enabled || writeDisabled || locked || phase==='permission' || policy.remainingMessages === 0} onPointerDown={event => gesture.down(event.nativeEvent)} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
   const mode = phase === 'recording' ? 'recording' : phase === 'checking' ? 'checking' : draft ? 'draft' : 'idle';
   const previousMode = useRef(mode);
   useLayoutEffect(() => {
+    // Ownership kept across a focus fixup lasts only while its control stays disabled: enabled again without
+    // focus (permission denied or cancelled), it is no longer where the person's focus is.
+    const kept = focused.current;
+    if (kept?.isConnected && kept !== document.activeElement && !kept.matches(':disabled')) focused.current = null;
     if (previousMode.current === mode) return;
     previousMode.current = mode;
     // Only a composer control this switch removed, with focus fallen to the document, is handed on; the text
@@ -254,13 +327,21 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const lost = focused.current, active = document.activeElement;
     if (!lost || lost.isConnected || (active && active !== document.body)) return;
     focused.current = null;
+    // A switch caused by leaving the page (hidden-document cancellation) never takes focus on return.
+    if (document.visibilityState !== 'visible') return;
     const next = [modeFocus[mode].current, mode === 'draft' ? modeFocus.discard.current : null].find(control => control && !control.disabled);
     next?.focus({ preventScroll: true });
   });
-  return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" onFocus={event => { focused.current = event.target; }} onBlur={event => {
+  return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" onClickCapture={event => {
+    // Only the click a consumed hold generated: a later tap or keyboard activation always reaches its control.
+    if (gesture.consumeClick(event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); }
+  }} onFocus={event => { focused.current = event.target; }} onBlur={event => {
     const target = event.target, next = event.relatedTarget;
     if (next instanceof Node && root.current?.contains(next)) return;
     if (next) { focused.current = null; return; }
+    // Focus fixup: a control the composer itself disabled (the microphone while permission is pending) loses
+    // focus without the person moving it, and keeps ownership for the mode switch that later removes it.
+    if (target.matches(':disabled')) return;
     // Focus moving to nothing is either an intentional blur (the control is still there) or the removal a
     // mode switch performs (the control is gone): only the latter keeps ownership for the hand-off.
     queueMicrotask(() => { if (target.isConnected && focused.current === target) focused.current = null; });
@@ -287,7 +368,16 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
         </button>
       </div>
     }
-    {phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button ref={modeFocus.recording} type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled} onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
+    {holdNotice && <p className="chat-hold-notice" role="status">{holdNotice}</p>}
+    {phase === 'recording' && hold ? <div className="chat-recording chat-recording-hold" data-near-cancel={hold.offset <= -HOLD_CANCEL_HINT_PX || undefined}>
+      <span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span>
+      <progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} />
+      <div className="chat-hold-row">
+        <span className="chat-hold-cancel" style={{ transform: `translateX(${Math.max(hold.offset, -HOLD_VISUAL_TRAVEL_PX)}px)` }}><span className="chat-hold-chevron"><ChatIcon name="next" /></span>{hold.offset <= -HOLD_CANCEL_HINT_PX ? HOLD_COPY.slideNear : HOLD_COPY.slide}</span>
+        <span className="chat-hold-release"><ChatIcon name="mic" />{HOLD_COPY.release}</span>
+      </div>
+    </div>
+      : phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button ref={modeFocus.recording} type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled} onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
       : phase === 'checking' ? <div className="chat-composer-row"><p role="status">Comprobando formato…</p><button ref={modeFocus.checking} type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close"/></button></div>
         : draft
           ? <div className="chat-audio-draft"><span>Audio listo para enviar</span><div className="chat-composer-row"><MessageAudio key={draft.url} label="Vista previa del audio" source={draft.url} durationMillis={draft.duration} loadError="No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar."/><button type="button" className="chat-icon-button" ref={modeFocus.discard} aria-label="Eliminar grabación" onClick={discard}><ChatIcon name="close" /></button><button ref={modeFocus.draft} type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => send(draft)}><ChatIcon name="send" /></button></div>

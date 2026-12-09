@@ -25,7 +25,8 @@ All `VITE_*` values are public client data.
 | `src/App.tsx` | `App` (optional `TabGate`), `OperationalApp` (one `SessionController` per operational mount), `SessionApp`/`SessionDestination` (login, loading, restricted and recovery states) and `ReadySession` (Home or setup, administrative mode, activity notifications). The administrative gate and backoffice are lazy chunks. |
 | `src/SessionLoading.tsx` | `StartupBoundary`: startup visibility only (see [Initial presentation](#initial-presentation)). |
 | `src/auth/` | Firebase adapter, App Check, `ApiClient` transport, `SessionController`, consolidated bootstrap, safe error mapping, login, sign-out, account suspension/appeal and deletion recovery. |
-| `src/config/` | Reals environment resolution (`local`/`dev`/`prod`) and build-time validation. |
+| `src/config/` | Reals environment resolution (`local`/`dev`/`prod`), build-time validation and deployed build identity (`buildIdentity.ts`). |
+| `src/update/` | Safe application updates (WEB-UPDATE-01): `/version.json` reads, the update coordinator, and the safe-surface claim registry with its notice. Surfaces register claims through `useUpdateSafeSurface`; the coordinator never imports screens. Policy: [deployment](deployment.md#build-identity-and-safe-updates). |
 | `src/tabs/` | Single-active-tab ownership (`TabOwnershipManager`, `TabGate`); see [single active tab](single-active-tab.md). |
 | `src/legal/` | Legal gate (`LegalSession`), requirement parsing and the safe document reader. |
 | `src/onboarding/` | Profile creation and editing, match preferences, photos, crop and activation. |

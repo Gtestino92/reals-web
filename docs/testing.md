@@ -6,7 +6,7 @@ This is the current validation policy for Reals Web. It follows [AGENTS.md](../A
 
 | Stage | What to run | Notes |
 | --- | --- | --- |
-| During implementation | `npm run test:focused -- <test-file paths>` for the smallest relevant set. | The wrapper (`tools/test-focused.mjs`) refuses a call without an existing test path, so an iterative command cannot run the whole suite by accident. `npm run test:watch -- <paths>` is available for interactive work. |
+| During implementation | `npm run test:focused -- <test-file paths>` for the smallest relevant set. | The wrapper (`tools/test-focused.mjs`) refuses a call without an existing test path, so an iterative command cannot run the whole suite by accident. `npm run test:watch -- <paths>` is available for interactive work. Run `npm ci` after every lockfile change: a stale `node_modules` (for example jsdom 30 instead of the locked 31, which runs the HTML focus-fixup rule) can pass or fail differently from CI. |
 | After meaningful TypeScript changes | `npm run typecheck` | Covers application, tests and configuration. |
 | Import structure changes | `npm run check:architecture` | Run when adding modules, moving code between folders, or adding lazy/dynamic imports. Rules and limits: [frontend architecture](frontend-architecture.md#dependency-rules-and-the-architecture-check). Guard tests: `npm run test:focused -- tools/check-cycles.test.mjs`. |
 | Build | `npm run build` only when the change requires it (build configuration, environment validation, legal publication, headers) or when explicitly requested. | `build` repeats typecheck. A local build needs explicit public settings: use the synthetic values from the CI build step, or a valid remote configuration with both local-only flags (`VITE_FIREBASE_APP_CHECK_DEBUG`, `VITE_LOCAL_FIREBASE_EMAIL_AUTO_VERIFICATION`) set to `false`. See [deployment](deployment.md). |
@@ -97,6 +97,13 @@ Activation (environment configuration, last observed 2026-11-16, UNVERIFIED sinc
 
 Diagnostics policy: `tools/browser-diagnostics.mjs` records CDP runtime exceptions (including unhandled rejections), console errors and warnings, browser log entries, failed or canceled resources and HTTP ≥ 400 as category/count reports only — never console arguments, URLs, payloads or credentials. Uncaught exceptions fail the run. Expected negative-scenario statuses (for example scripted 403/409/503) must be classified explicitly, never suppressed. Chromium's `beforeunload-no-user-gesture` intervention in synthetic reload scenarios is a harness diagnostic, not an application exception. Measurement assertions must test the measured object.
 
+WEB-FINAL-02 harnesses (simulated browser evidence, not physical QA):
+- `tools/second-chat-synthetic.mjs` imports the production MP4 parser through `tools/node-typescript-hooks.mjs`, so the synthetic Second Chat harnesses (`mobile-chat-browser.mjs`, including `--focus-taps`) run again.
+- `tools/audio-hold-browser.mjs` checks hold-and-release recording with emulated touch and a mouse.
+- `tools/update-browser.mjs` builds two real production identities and checks safe reloads.
+
+See [tools](../tools/README.md).
+
 Known broken legacy harnesses (per the pre-cleanup navigation review; results must not be counted as passing): `tools/first-chat-navigation.mjs` (incomplete standalone controller mock; fails Home-ready) and `tools/home-account-transitions.mjs` (stale affinity text selector). `tools/navigation-flicker-smoke.mjs` covers terminal Chat return through the actual App.
 
 ### Synthetic shared-contact validation
@@ -132,6 +139,141 @@ With Vite on 5187 and `CONTACT_PLAYWRIGHT_ANCHOR` set, `node tools/first-chat-ex
 ## Physical QA scenarios (not yet executed)
 
 Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09 and BUG-10 passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md), [admin security](admin-security.md) and the [pending-work register](pending-work.md)). The checklists below describe remaining or broader scenarios; developer-confirmed checks listed above are no longer pending. Synthetic browser harnesses and jsdom do not establish these results.
+
+### WEB-FINAL-01/02 physical QA checklist
+
+One ordered pass for after WEB-FINAL-02 is merged and deployed to DEV. It combines the outstanding W2/W3 checks, B1-R/B1-W timing, WEB-FINAL-01 (login autofill, Contacts, onboarding, focus), audio duration and playback recovery, WEB-AUDIO-01 hold recording and WEB-UPDATE-01 updates. Approved items (M5–M10, W7-R, W8, W9, BUG-09, BUG-10) are not repeated unless this batch touches them.
+
+Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPhone-only items are in the separate list below. Tags mark setup needs: **[2 accounts]**, **[deadline]** (a controlled fixture or manipulated deadline), **[delay]** (delayed responses, e.g. DevTools throttling), **[2 builds]** (two deployed frontend versions). Automated and simulated results recorded in the [parity matrix](android-parity-matrix.md) do not count as physical QA.
+
+**1. Login and session**
+1. *Autofill (WEB-LOGIN-01).*
+   - Setup: a saved password manager entry; signed out.
+   - Do: autofill email and password on login, then in Cuenta → change password.
+   - Expect: labels stay above the values, with no blue fill, in light and dark themes.
+2. *Restoration.*
+   - Setup: signed in.
+   - Do: close and reopen the tab or PWA.
+   - Expect: the branded shell, then Home, with no intermediate login form.
+
+**2. Profile and onboarding**
+1. *In-place creation (W4-R).*
+   - Setup: a disposable account with no profile.
+   - Do: complete creation.
+   - Expect: setup appears without a full-screen reload flash; the same session stays signed in.
+2. *Post-save verification (W4-R).*
+   - Setup: DRAFT profile.
+   - Do: save details, then preferences.
+   - Expect: one feedback after save; focus on the save status (or on the button after a failure).
+   - Network: PATCH plus 5 parallel reads.
+3. *Nested DRAFT Home.*
+   - Setup: DRAFT with an operational interaction.
+   - Do: background the tab during a failed `/me/home`.
+   - Expect: record the observed behaviour (open product decision; no expected result yet).
+
+**3. Contacts**
+1. *Delete and import (W4-R).*
+   - Setup: ACTIVE, with contacts.
+   - Do: delete one contact, then import.
+   - Expect: «Actualizando tus contactos» instead of the skeleton, no stale count, controls disabled until settled, and the outcome shown in its section.
+2. *Privacy reset.*
+   - Do: leave Contacts via `pagehide` (switch apps, then return).
+   - Expect: the list is cleared and re-read (intentional).
+
+**4. First Chat** **[2 accounts]**
+1. *Hold to send (WEB-AUDIO-01).*
+   - Do: press and hold the mic about 2 s, then release.
+   - Expect: «Soltá para enviar» while holding, exactly one audio bubble, and the remaining count down by one.
+2. *Too short.*
+   - Do: hold under 1 s.
+   - Expect: «El audio fue demasiado corto. No se envió.», no bubble, quota unchanged.
+3. *Slide to cancel.*
+   - Do: hold, then slide left about 2 cm.
+   - Expect: «Seguí deslizando para cancelar» past halfway; on cancel, «Grabación cancelada. No se envió.» and nothing sent.
+4. *Tap still works.*
+   - Do: a short tap on the mic.
+   - Expect: the ordinary recording with Detener, then the preview; keyboard Enter/Space behaves the same.
+5. *Long press and scrolling.*
+   - Do: on Android Chrome, hold the mic.
+   - Expect: no context menu, text selection or page scroll.
+6. *Interruptions.*
+   - Do: hold, then switch apps, lock the screen or get a call; separately, disconnect a Bluetooth or USB microphone while holding.
+   - Expect: nothing is sent and no preview remains; releasing afterwards does nothing; the composer is usable on return.
+7. *First permission.*
+   - Setup: microphone permission not granted.
+   - Do: hold, and release while the prompt is open; then allow.
+   - Expect: «Soltaste antes de habilitar el micrófono…» and no recording starts after allowing.
+8. *Limit.*
+   - Do: hold past 30 s.
+   - Expect: exactly one automatic send.
+9. *Playback recovery.*
+   - Setup: an audio older than its signed URL lifetime.
+   - Do: play it.
+   - Expect: it plays after a silent renewal, or shows a retry that works.
+10. *Mode-switch focus (M9-R).*
+    - Do: with the keyboard, start a recording, stop it, and send from the preview; once more with the microphone permission prompt open, then allow.
+    - Expect: focus moves to the next control each time and never jumps into the text draft.
+11. *B1-R exit deadline* **[deadline]**.
+    - Do: request an ordinary exit when the chat deadline is already due.
+    - Expect: the exit is not shown as accepted, and the chat shows the backend's deadline outcome after the refresh.
+
+**5. Second Chat** **[2 accounts]**
+1. *Hold recording.*
+   - Do: repeat 4.1–4.3 in Second Chat.
+   - Expect: the same results.
+2. *B1-W* **[deadline]**.
+   - Setup: a PENDING mutual completion whose `expiresAt` has passed.
+   - Do: open the chat.
+   - Expect: completion and inactivity actions are offered again; a live request still hides them.
+3. *W2 terminal return.*
+   - Do: accept a completion while holding a draft, a recording and a pending send.
+   - Expect: Home without a leave prompt; the notice reports uncertain delivery when applicable.
+4. *W2 partner profile.*
+   - Do: open the partner profile from the header and go Back.
+   - Expect: the chat returns with its draft and scroll.
+
+**6. Delivery concurrency and interruption (W3)**
+1. *Rapid mix.*
+   - Do: send text, a hold-recorded audio and text in quick succession.
+   - Expect: order preserved, no duplicates, keyboard stays open.
+2. *Short hold in a queue.*
+   - Do: send a text, then immediately make a too-short hold, then send another text.
+   - Expect: both texts arrive in order and no audio is posted.
+3. *Offline* **[delay]**.
+   - Do: go offline mid-send, then reconnect.
+   - Expect: «Falló el envío. Sin conexión.», no upload until Reintentar, and no server duplicate after a retry.
+4. *Background with a pending send.*
+   - Do: background the app during a slow send, then return.
+   - Expect: the row resolves to sent, failed or uncertain with Reintentar, Editar borrador or Descartar envío available.
+
+**7. Automatic application updates** **[2 builds]**
+1. *Marker.*
+   - Do: open `/version.json` on the Pages origin.
+   - Expect: HTTP 200 JSON with `Cache-Control: no-store`, fields `schema`, `environment` and `build`, and `build` starting with the Cuenta revision.
+2. *Safe Home.*
+   - Setup: a tab on the settled Home.
+   - Do: release a new build and wait up to 5 min while visible (or switch tabs and return after 1 min).
+   - Expect: one reload into the new revision (check Cuenta); session kept.
+3. *Blocked states.*
+   - Setup: one tab in a chat with a draft, one in Cuenta, one on login with a typed email.
+   - Do: release a new build.
+   - Expect: «Hay una nueva versión de Reals…» outside chats; no reload until the user returns to the settled Home or an empty login.
+4. *Hidden and non-owning tabs.*
+   - Do: keep one tab hidden and one tab not owning the session.
+   - Expect: neither reloads while hidden or not owning.
+5. *Installed PWA.*
+   - Do: repeat 7.2 in the installed app on Android.
+   - Expect: the same single reload.
+6. *Rollback.*
+   - Do: redeploy the earlier build.
+   - Expect: it is detected and installed the same way.
+
+#### iOS checklist (physical iPhone; later)
+1. IOS-01A: record in Safari and in the installed PWA, in both chats. The audio sends and plays back for the partner. Record any rejected format (IOS-01B evidence).
+2. WEB-AUDIO-01 in Safari and the PWA: hold to send, too-short, slide to cancel, tap, and permission released mid-prompt. No callout or magnifier, no page scroll, and no stuck recording after the app is locked.
+3. Login autofill with iCloud Keychain (WEB-LOGIN-01). The keyboard and safe areas stay correct on the login and chat screens.
+4. WEB-UPDATE-01 in the installed PWA: a new build is picked up from the settled Home after returning to the app, and a background app never reloads while hidden.
+5. IOS-02 and P3.15: a vCard import from Files (standby; do this only with physical access).
 
 ### Login presentation (Chrome Android, Safari iOS)
 
