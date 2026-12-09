@@ -1,7 +1,9 @@
 // WEB-AUDIO-01 hold-and-release recording with real Chromium input (emulated touch at 390 px, desktop
 // mouse at 1440 px) against the real AudioComposer, Chrome's MediaRecorder on a synthetic oscillator
 // stream (no microphone) and the production byte preparation. The reservation is a recorder: nothing is
-// uploaded. Real browser events only; not evidence for Safari, iOS or physical devices.
+// uploaded. The microphone permission is granted through CDP (holds record only once access is known; the
+// undecided and blocked states are covered by audio-native-browser.mjs). Real browser events only; not
+// evidence for Safari, iOS or physical devices.
 // Usage: node tools/audio-hold-browser.mjs [--url=http://127.0.0.1:5174]
 import assert from 'node:assert/strict';
 import { withIdentityChrome } from './identity-chrome.mjs';
@@ -25,6 +27,7 @@ await withIdentityChrome(async ({ call, evaluate }) => {
       }
     };
     const mount = async () => {
+      await call('Browser.setPermission', { permission: { name: 'microphone' }, setting: 'granted', origin: new URL(base).origin });
       await call('Page.navigate', { url: `${base}/` }); await sleep(1500);
       await evaluate(`(async()=>{
         const {default:React}=await import('/node_modules/.vite/deps/react.js'),{createRoot}=(await import('/node_modules/.vite/deps/react-dom_client.js')).default,{AudioComposer}=await import('/src/chat/AudioComposer.tsx');

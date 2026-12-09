@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode, RefObject } from 'react';
+import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { AudioPolicy } from './contracts';
 import { prepareRecording } from './audio';
-import { AUDIO_FAILURE_COPY, AudioFailure, failureKind, type AudioFailureKind } from './audioFailure';
+import { AUDIO_FAILURE_COPY, AudioFailure, errorName, failureKind, type AudioFailureKind } from './audioFailure';
+import { microphoneAcquiredHere, noteMicrophoneAcquired, PERMISSION_LABEL, readMicrophonePermission, watchMicrophonePermission, type MicrophonePermission } from './microphonePermission';
 import { microphoneFailure, recorderCandidates, recordingCapability, startRecorder } from './recording';
 import { ChatIcon } from './ChatIcon';
 import { preserveTextDraftFocus } from './ChatControls';
@@ -12,8 +13,18 @@ import type { AudioReservation, ReservationOutcome } from './audioReservation';
 
 /** Past half the cancel distance the affordance says that continuing will cancel. */
 const HOLD_CANCEL_HINT_PX = HOLD_CANCEL_DISTANCE_PX / 2;
-/** The affordance follows the finger only this far, so it never leaves the composer. */
-const HOLD_VISUAL_TRAVEL_PX = 24;
+/** Exit animations of the hold strip (CSS uses the same durations); skipped under reduced motion. */
+const HOLD_RELEASE_MS = 200, HOLD_DISCARD_MS = 220;
+/**
+ * Hold presentation, independent of the recording phase: `active` while the press owns its attempt, then a
+ * short purely visual exit (`release` returns the control to rest, `discard` drops it into the trash). The
+ * delivery pipeline never waits for it.
+ */
+type HoldView = 'active' | 'release' | 'discard';
+/** Composer-relative geometry of the composer row and the resting microphone's center, measured at activation. */
+type HoldGeometry = { top: number; left: number; width: number; height: number; micX: number; micY: number };
+const elapsedLabel = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+const reducedMotion = () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 type Phase = 'idle' | 'permission' | 'recording' | 'checking';
 /** Hold-mode copy; the thresholds live in holdGesture.ts. */
 export const HOLD_COPY = {
@@ -24,6 +35,10 @@ export const HOLD_COPY = {
   cancelled: 'Grabación cancelada. No se envió.',
   tooShort: 'El audio fue demasiado corto. No se envió.',
   permissionReleased: 'Soltaste antes de habilitar el micrófono. No se grabó audio: mantené presionado de nuevo o tocá para grabar.',
+  enableNeeded: 'Para grabar manteniendo presionado, primero habilitá el micrófono.',
+  enable: 'Habilitar micrófono',
+  enabling: 'Esperando permiso de micrófono…',
+  enabled: 'Micrófono habilitado. Mantené presionado para grabar y soltá para enviar.',
   interrupted: 'La grabación se interrumpió. No se envió: volvé a intentar.',
 } as const;
 type Draft = {
@@ -73,9 +88,18 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     holdGeneration: -1, started: 0 });
   /** Per-recorder minimum admitted duration: set only for a hold recording, so no later attempt inherits it. */
   const minimums = useRef(new WeakMap<MediaRecorder, number>());
-  /** Presentation of an owned hold (pointer still down); null otherwise. */
-  const [hold, setHold] = useState<{ offset: number } | null>(null);
+  const [holdView, setHoldView] = useState<HoldView | null>(null);
+  const [holdGeometry, setHoldGeometry] = useState<HoldGeometry | null>(null);
+  const [pressed, setPressed] = useState(false), [nearCancel, setNearCancel] = useState(false);
+  /** The hold strip; its drag offset is written directly so following the finger never re-renders the composer. */
+  const strip = useRef<HTMLDivElement>(null), holdOffset = useRef(0), holdExit = useRef<number | null>(null);
   const [holdNotice, setHoldNotice] = useState('');
+  /** Explicit microphone enabling offered to a hold press when a prompt could interrupt the press. */
+  const [enablePanel, setEnablePanel] = useState<'needed' | 'busy' | 'done' | null>(null);
+  /** Last known permission state; read without ever prompting. */
+  const permission = useRef<MicrophonePermission>('unknown');
+  /** Technical detail for the current acquisition failure only (error name and permission state, no personal data). */
+  const [diagnostic, setDiagnostic] = useState<{ message: string; detail: string } | null>(null);
   /** Stopped recorders whose bytes belong to a delivery reservation, not to this composer. */
   const detached = useRef(new Map<MediaRecorder, AudioHandoff>());
   const changePhase = (next: Phase) => { owner.current.phase = next; if (next !== 'permission') setShowPermissionNotice(false); setPhase(next); };
@@ -114,8 +138,9 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const r = owner.current; r.alive = true; r.life++;
     const hide = () => { if (document.visibilityState !== 'visible') { cancel(); pausePreview(); } };
     document.addEventListener('visibilitychange', hide);
-    return () => { r.alive = false; r.life++; cancel(); if (r.url) URL.revokeObjectURL(r.url); document.removeEventListener('visibilitychange', hide); };
+    return () => { r.alive = false; r.life++; cancel(); if (r.url) URL.revokeObjectURL(r.url); document.removeEventListener('visibilitychange', hide); if (holdExit.current !== null) clearTimeout(holdExit.current); };
   }, []);
+  useEffect(() => watchMicrophonePermission(state => { permission.current = state; }), []);
   useEffect(() => { if (disabled || !policy?.enabled || policy.remainingMessages === 0) { cancel(); pausePreview(); } }, [disabled, policy?.enabled, policy?.remainingMessages]);
   useEffect(() => {
     if (writeUnverified && owner.current.phase === 'permission') cancel();
@@ -169,17 +194,62 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
    */
   const startable = () => {
     const r = owner.current, s = settings.current;
-    return !recordingCapability() && !!s.policy?.enabled && s.policy.remainingMessages !== 0 && !s.disabled && s.capacity && r.phase === 'idle' && !r.url;
+    return !recordingCapability() && !!s.policy?.enabled && s.policy.remainingMessages !== 0 && !s.disabled && s.capacity && r.phase === 'idle' && !r.url && !enabling.current;
   };
+  /** A failed acquisition: its message, plus a technical detail (error name and permission state) for support. */
+  const acquisitionFailed = (kind: AudioFailureKind, name: string, state: MicrophonePermission = permission.current) => {
+    const message = AUDIO_FAILURE_COPY[kind];
+    setError(message); setDiagnostic({ message, detail: `Detalle técnico: ${name || 'sin nombre'} · permiso ${PERMISSION_LABEL[state]}` });
+  };
+  /** A denial is refined by the state the browser reports afterwards, never by its localized message. */
+  const deniedState = async (failure: unknown) => {
+    if (errorName(failure) !== 'NotAllowedError') return permission.current;
+    const state = await readMicrophonePermission();
+    // A known state replaces the remembered one, so a denial just reported blocked is not requested again.
+    if (state !== 'unknown') permission.current = state;
+    return state;
+  };
+  /** An explicit enabling request in flight (the composer stays idle meanwhile). */
+  const enabling = useRef(false), enableEpoch = useRef(0);
+  /**
+   * Explicit enabling for hold recording: one request from a click, whose stream is released at once. It only
+   * proves access, so later hold presses need no prompt; it never records and never keeps the microphone open.
+   */
+  const enableMicrophone = async () => {
+    const r = owner.current;
+    if (!startable()) return;
+    if (permission.current === 'denied') { setEnablePanel(null); acquisitionFailed('blocked', 'no se solicitó'); return; }
+    const epoch = ++enableEpoch.current; enabling.current = true; setEnablePanel('busy'); setError(''); setHoldNotice('');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      stream.getTracks().forEach(track => track.stop());
+      noteMicrophoneAcquired();
+      if (r.alive && epoch === enableEpoch.current) setEnablePanel('done');
+    } catch (failure) {
+      const state = await deniedState(failure);
+      if (r.alive && epoch === enableEpoch.current) { setEnablePanel(null); acquisitionFailed(microphoneFailure(failure, state), errorName(failure), state); }
+    } finally { if (epoch === enableEpoch.current) enabling.current = false; }
+  };
+  /** Abandons a pending enabling request; a late grant is released by the request itself. */
+  const cancelEnable = () => { enableEpoch.current++; enabling.current = false; setEnablePanel(null); };
   const start = async (mode: 'ordinary' | 'hold' = 'ordinary') => {
     const r = owner.current;
     if (!startable()) return;
-    const generation = ++r.generation; changePhase('permission'); setError(''); setHoldNotice('');
+    // A denied permission is not requested again: the browser would refuse without asking.
+    if (permission.current === 'denied') { setHoldNotice(''); setEnablePanel(null); acquisitionFailed('blocked', 'no se solicitó'); return; }
+    const generation = ++r.generation; changePhase('permission'); setError(''); setHoldNotice(''); setEnablePanel(null);
     r.holdGeneration = mode === 'hold' ? generation : -1;
     stopAudioWithin(document);
     let stream: MediaStream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
-    catch (failure) { if (r.alive && generation === r.generation) { cancel(); setError(AUDIO_FAILURE_COPY[microphoneFailure(failure)]); } return; }
+    catch (failure) {
+      if (!r.alive || generation !== r.generation) return;
+      // The attempt stays owned (phase `permission`) while the state is read: a release meanwhile still cancels it.
+      const state = await deniedState(failure);
+      if (r.alive && generation === r.generation) { cancel(); acquisitionFailed(microphoneFailure(failure, state), errorName(failure), state); }
+      return;
+    }
+    noteMicrophoneAcquired();
     // Eligibility and ownership may have changed while the permission prompt was open.
     const s = settings.current, current = r.alive && generation === r.generation;
     if (!current || s.disabled || !s.capacity || !s.policy?.enabled || s.policy.remainingMessages === 0) {
@@ -215,7 +285,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
         // Release and the duration limit both move a hold out of `recording` before stopping its recorder: one
         // that stops while still recording ended under the finger (its stream ended), so it is interrupted and
         // its bytes are dropped. The generation moves on, so the later release neither sends nor restarts it.
-        if (!reserved && mode === 'hold' && r.phase === 'recording') { setHold(null); cancel(); setError(HOLD_COPY.interrupted); return; }
+        if (!reserved && mode === 'hold' && r.phase === 'recording') { retireHoldView(null); cancel(); setError(HOLD_COPY.interrupted); return; }
         if (!reserved) { changePhase('checking'); releaseTracks(); }
         try {
           // The native MIME label is metadata only; the bytes decide admission.
@@ -268,35 +338,90 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     r.timer = window.setInterval(() => {
       if (!r.alive || generation !== r.generation || !r.recorder) return;
       const elapsed = performance.now() - started; setSeconds(Math.floor(elapsed / 1000));
-      if (elapsed >= Math.max(1000, (settings.current.policy?.maxDurationMillis ?? 0) - 500)) stop(true);
+      if (elapsed >= Math.max(1000, (settings.current.policy?.maxDurationMillis ?? 0) - 500)) {
+        // The limit sends the hold's recording: its control returns to rest exactly as on release.
+        if (r.holdGeneration === generation && holdViewRef.current === 'active') retireHoldView('release');
+        stop(true);
+      }
     }, 100);
   };
+  const holdViewRef = useRef<HoldView | null>(null);
+  const showHold = (view: HoldView | null) => { holdViewRef.current = view; setHoldView(view); };
+  /**
+   * Ends the hold presentation, at once or after its short exit animation. Purely visual: the attempt has
+   * already been sent, cancelled or retired by the caller, and nothing waits for the animation.
+   */
+  const retireHoldView = (exit: 'release' | 'discard' | null) => {
+    if (holdExit.current !== null) { clearTimeout(holdExit.current); holdExit.current = null; }
+    setNearCancel(false);
+    // Only a visible strip animates its exit.
+    if (!exit || reducedMotion() || !owner.current.alive || owner.current.phase !== 'recording') { showHold(null); return; }
+    showHold(exit);
+    holdExit.current = window.setTimeout(() => { holdExit.current = null; showHold(null); }, exit === 'release' ? HOLD_RELEASE_MS : HOLD_DISCARD_MS);
+  };
+  /** Composer row and resting microphone geometry, relative to the composer, for the strip that covers the row. */
+  const measureHold = (): HoldGeometry | null => {
+    const section = root.current, mic = modeFocus.idle.current;
+    if (!section || !mic) return null;
+    const row = mic.closest('.chat-composer-row') ?? mic, s = section.getBoundingClientRect(), b = row.getBoundingClientRect(), m = mic.getBoundingClientRect();
+    return { top: b.top - s.top, left: b.left - s.left, width: b.width, height: b.height, micX: m.left + m.width / 2 - b.left, micY: m.top + m.height / 2 - b.top };
+  };
   /** Ends the hold's own attempt (permission or recording) without sending; never touches a newer attempt. */
-  const endHold = (message: string) => {
+  const endHold = (message: string, exit: 'discard' | null) => {
     const r = owner.current;
-    setHold(null);
-    if (r.holdGeneration !== r.generation || (r.phase !== 'permission' && r.phase !== 'recording')) return;
+    const owned = r.holdGeneration === r.generation && (r.phase === 'permission' || r.phase === 'recording');
+    if (!owned) { if (holdViewRef.current === 'active') retireHoldView(null); return; }
+    retireHoldView(exit);
     cancel(); setHoldNotice(message);
+  };
+  /** The strip follows the finger: written straight to its style, so dragging never re-renders the composer. */
+  const followHold = (offset: number) => {
+    holdOffset.current = offset;
+    strip.current?.style.setProperty('--hold-dx', `${offset}px`);
+    strip.current?.style.setProperty('--hold-progress', String(Math.min(1, -offset / HOLD_CANCEL_DISTANCE_PX)));
+    setNearCancel(offset <= -HOLD_CANCEL_HINT_PX);
   };
   const holdActions = useRef<HoldCallbacks | null>(null);
   holdActions.current = {
+    press: setPressed,
     canActivate: startable,
-    activate: () => { setHold({ offset: 0 }); void start('hold'); },
-    slide: offset => setHold(current => current && current.offset !== offset ? { offset } : current),
-    cancel: () => endHold(HOLD_COPY.cancelled),
-    interrupt: () => endHold(HOLD_COPY.cancelled),
+    activate: () => {
+      if (permission.current === 'denied') { setHoldNotice(''); acquisitionFailed('blocked', 'no se solicitó'); return; }
+      // A first prompt shown under a held finger can be dismissed by the press itself (or never shown), so a hold
+      // records only once access is known: otherwise it offers explicit enabling and records nothing.
+      if (permission.current !== 'granted' && !microphoneAcquiredHere()) { setError(''); setHoldNotice(''); setEnablePanel('needed'); return; }
+      holdOffset.current = 0; setNearCancel(false); setHoldGeometry(measureHold());
+      if (holdExit.current !== null) { clearTimeout(holdExit.current); holdExit.current = null; }
+      showHold('active'); void start('hold');
+    },
+    slide: followHold,
+    cancel: () => endHold(HOLD_COPY.cancelled, 'discard'),
+    interrupt: () => endHold(HOLD_COPY.cancelled, null),
     release: () => {
       const r = owner.current;
-      setHold(null);
       // An attempt that already ended (sent at the limit, failed, cancelled) is not the release's to end.
-      if (r.holdGeneration !== r.generation) return;
+      if (r.holdGeneration !== r.generation) { if (holdViewRef.current === 'active') retireHoldView(null); return; }
       // Released while the permission prompt was open: never let a late grant record unattended.
-      if (r.phase === 'permission') { cancel(); setError(HOLD_COPY.permissionReleased); return; }
-      if (r.phase !== 'recording' || !r.recorder) return;
-      if (performance.now() - r.started < HOLD_MINIMUM_MS - HOLD_EARLY_DISCARD_MARGIN_MS) { cancel(); setError(HOLD_COPY.tooShort); return; }
-      stop(true);
+      if (r.phase === 'permission') { retireHoldView(null); cancel(); setError(HOLD_COPY.permissionReleased); return; }
+      if (r.phase !== 'recording' || !r.recorder) { if (holdViewRef.current === 'active') retireHoldView(null); return; }
+      if (performance.now() - r.started < HOLD_MINIMUM_MS - HOLD_EARLY_DISCARD_MARGIN_MS) { retireHoldView('discard'); cancel(); setError(HOLD_COPY.tooShort); return; }
+      // The queue reservation happens now; the return animation runs alongside it.
+      retireHoldView('release'); stop(true);
     },
   };
+  // An exit can reflow the composer (a cancellation notice above the row): its animation follows the row, before paint.
+  useLayoutEffect(() => {
+    if (holdView !== 'release' && holdView !== 'discard') return;
+    const geometry = measureHold();
+    if (geometry) setHoldGeometry(geometry);
+  }, [holdView]);
+  // The composer can reflow while held (rotation, a notice above): keep the strip over the row.
+  useEffect(() => {
+    if (holdView !== 'active') return;
+    const remeasure = () => setHoldGeometry(measureHold());
+    window.addEventListener('resize', remeasure);
+    return () => window.removeEventListener('resize', remeasure);
+  }, [holdView]);
   const [gesture] = useState(() => new HoldGesture(() => holdActions.current ?? { canActivate: () => false, activate() {}, slide() {}, cancel() {}, release() {}, interrupt() {} }, () => root.current));
   useEffect(() => () => gesture.dispose(), [gesture]);
   /** Static capability only: rendering never requests permission or probes formats. */
@@ -312,8 +437,15 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   const noticeKey = unavailable ?? (capability ? `CAPABILITY:${capability}` : quotaNotice ? `QUOTA_AVAILABLE:${remaining}` : null);
   const reasons: Record<string, string> = { GUIDANCE_REQUIRED: 'Avancen en las preguntas guiadas para habilitar audios.', LIMIT_REACHED: 'Alcanzaste el límite de audios.', GUIDANCE_NOT_AVAILABLE: 'Los audios se habilitarán al avanzar en las preguntas.', WAITING_FOR_BOTH: 'El audio se habilita cuando ambas personas hayan ingresado.', WAITING_DELAY: 'El audio todavía no está disponible.', CHAT_NOT_WRITABLE: 'Este chat no admite nuevos audios.' };
   const explanation=unavailable?reasons[unavailable] ?? 'El servidor no habilitó los audios en este momento.':capability?AUDIO_FAILURE_COPY[capability]:locked?'Esperá a que se envíen los mensajes pendientes para grabar otro audio.':disabled?'El chat no permite grabar en este momento.':HOLD_COPY.hint;
-  const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button ref={modeFocus.idle} type="button" className="chat-icon-button chat-microphone" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || capability?explanation:'Grabar audio'} disabled={!!capability || !policy.enabled || writeDisabled || locked || phase==='permission' || policy.remainingMessages === 0} onPointerDown={event => gesture.down(event.nativeEvent)} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
+  const microphone = policy && policy.unavailableReason!=='FEATURE_DISABLED' ? <button ref={modeFocus.idle} type="button" className="chat-icon-button chat-microphone" aria-label="Grabar audio" aria-describedby={explanationId} title={unavailable || capability?explanation:'Grabar audio'} disabled={!!capability || !policy.enabled || writeDisabled || locked || phase==='permission' || enablePanel === 'busy' || policy.remainingMessages === 0} data-pressed={pressed || undefined} onPointerDown={event => gesture.down(event.nativeEvent)} onClick={() => void start()}>{phase==='permission'?<span className="chat-spinner" aria-hidden="true"/>:<ChatIcon name="mic" />}</button> : null;
   const mode = phase === 'recording' ? 'recording' : phase === 'checking' ? 'checking' : draft ? 'draft' : 'idle';
+  /** The strip appears once the hold's recorder actually runs, and stays for its exit animation. */
+  const holdStrip = holdView !== null && holdGeometry !== null && (holdView !== 'active' || phase === 'recording');
+  const stripStyle = holdGeometry && {
+    '--hold-top': `${holdGeometry.top}px`, '--hold-left': `${holdGeometry.left}px`, '--hold-width': `${holdGeometry.width}px`, '--hold-height': `${holdGeometry.height}px`,
+    '--hold-mic-x': `${holdGeometry.micX}px`, '--hold-mic-y': `${holdGeometry.micY}px`,
+    '--hold-dx': `${holdOffset.current}px`, '--hold-progress': String(Math.min(1, -holdOffset.current / HOLD_CANCEL_DISTANCE_PX)),
+  } as CSSProperties;
   const previousMode = useRef(mode);
   useLayoutEffect(() => {
     // Ownership kept across a focus fixup lasts only while its control stays disabled: enabled again without
@@ -332,7 +464,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const next = [modeFocus[mode].current, mode === 'draft' ? modeFocus.discard.current : null].find(control => control && !control.disabled);
     next?.focus({ preventScroll: true });
   });
-  return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" onClickCapture={event => {
+  return <section ref={root} aria-label="Audio y mensaje" className="chat-audio-composer" data-hold={holdStrip ? holdView ?? undefined : undefined} onClickCapture={event => {
     // Only the click a consumed hold generated: a later tap or keyboard activation always reaches its control.
     if (gesture.consumeClick(event.nativeEvent)) { event.preventDefault(); event.stopPropagation(); }
   }} onFocus={event => { focused.current = event.target; }} onBlur={event => {
@@ -346,7 +478,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     // mode switch performs (the control is gone): only the latter keeps ownership for the hand-off.
     queueMicrotask(() => { if (target.isConnected && focused.current === target) focused.current = null; });
   }} onKeyDown={event=>{if(event.key==='Escape' && phase==='permission'){event.preventDefault();cancel();}}}>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{error}{diagnostic?.message === error && <small className="chat-audio-diagnostic">{diagnostic.detail}</small>}</p>}
 
     {policy && noticeKey &&
       policy.unavailableReason !== 'FEATURE_DISABLED' &&
@@ -369,19 +501,31 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       </div>
     }
     {holdNotice && <p className="chat-hold-notice" role="status">{holdNotice}</p>}
-    {phase === 'recording' && hold ? <div className="chat-recording chat-recording-hold" data-near-cancel={hold.offset <= -HOLD_CANCEL_HINT_PX || undefined}>
-      <span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span>
-      <progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} />
-      <div className="chat-hold-row">
-        <span className="chat-hold-cancel" style={{ transform: `translateX(${Math.max(hold.offset, -HOLD_VISUAL_TRAVEL_PX)}px)` }}><span className="chat-hold-chevron"><ChatIcon name="next" /></span>{hold.offset <= -HOLD_CANCEL_HINT_PX ? HOLD_COPY.slideNear : HOLD_COPY.slide}</span>
-        <span className="chat-hold-release"><ChatIcon name="mic" />{HOLD_COPY.release}</span>
-      </div>
-    </div>
+    {enablePanel && <div className="chat-permission-notice chat-microphone-enable">
+      <span role="status">{enablePanel === 'needed' ? HOLD_COPY.enableNeeded : enablePanel === 'busy' ? HOLD_COPY.enabling : HOLD_COPY.enabled}</span>
+      {enablePanel === 'needed' && <button type="button" className="chat-text-action" onClick={() => void enableMicrophone()}>{HOLD_COPY.enable}</button>}
+      {enablePanel === 'busy' && <button type="button" className="chat-text-action" onClick={cancelEnable}>Cancelar solicitud</button>}
+      {enablePanel === 'done' && <button type="button" className="chat-icon-button" aria-label="Ocultar aviso de micrófono" onClick={() => setEnablePanel(null)}><ChatIcon name="close"/></button>}
+    </div>}
+    {/* An active hold keeps the ordinary composer row mounted (draft, geometry, stable gesture surface) under its strip;
+        an exit animation never delays what follows (the ordinary row, a check or a recoverable preview). */}
+    {holdView === 'active' ? children ? children(microphone) : microphone
       : phase === 'recording' ? <div className="chat-recording"><span role="timer">Grabando: {seconds} s / {Math.ceil((policy?.maxDurationMillis ?? 0) / 1000)} s</span><progress aria-label="Duración de la grabación" value={seconds} max={(policy?.maxDurationMillis ?? 1000) / 1000} /><div className="chat-composer-row"><button type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close" /></button><button ref={modeFocus.recording} type="button" className="chat-icon-button" aria-label="Detener" title="Detener y revisar" onClick={() => stop()}><ChatIcon name="stop" /></button><button type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled} onClick={() => stop(true)}><ChatIcon name="send" /></button></div></div>
       : phase === 'checking' ? <div className="chat-composer-row"><p role="status">Comprobando formato…</p><button ref={modeFocus.checking} type="button" className="chat-icon-button" aria-label="Cancelar grabación" onClick={cancel}><ChatIcon name="close"/></button></div>
         : draft
           ? <div className="chat-audio-draft"><span>Audio listo para enviar</span><div className="chat-composer-row"><MessageAudio key={draft.url} label="Vista previa del audio" source={draft.url} durationMillis={draft.duration} loadError="No pudimos reproducir la vista previa. Podés eliminar la grabación y volver a intentar."/><button type="button" className="chat-icon-button" ref={modeFocus.discard} aria-label="Eliminar grabación" onClick={discard}><ChatIcon name="close" /></button><button ref={modeFocus.draft} type="button" className="chat-icon-button chat-send" aria-label="Enviar audio" disabled={writeDisabled || !policy?.enabled || policy.remainingMessages === 0 || locked} onClick={() => send(draft)}><ChatIcon name="send" /></button></div>
       </div> : children ? children(microphone) : microphone}
+    {holdStrip && <div ref={strip} className="chat-hold-strip" data-stage={holdView} data-near-cancel={nearCancel || undefined} style={stripStyle ?? undefined}>
+      <div className="chat-hold-track"><span className="chat-hold-elapsed">
+        <span className="chat-hold-indicator" aria-hidden="true"><span className="chat-hold-dot"/><span className="chat-hold-trash"><ChatIcon name="delete"/></span></span>
+        {holdView === 'active' ? <span role="timer" aria-label={`Grabando: ${seconds} s`}>{elapsedLabel(seconds)}</span> : <span>{elapsedLabel(seconds)}</span>}
+      </span></div>
+      <div className="chat-hold-drag">
+        <span className="chat-hold-slide"><span className="chat-hold-chevron"><ChatIcon name="next"/></span>{nearCancel ? HOLD_COPY.slideNear : HOLD_COPY.slide}</span>
+        <span className="chat-hold-control"><ChatIcon name="mic"/></span>
+      </div>
+      {holdView === 'active' && <span className="chat-visually-hidden" role="status">{HOLD_COPY.release}</span>}
+    </div>}
     {phase==='permission' && showPermissionNotice && <div className="chat-permission-notice"><span role="status">Esperando permiso de micrófono…</span><button type="button" className="chat-text-action" onClick={cancel}>Cancelar solicitud</button></div>}
     <span id={explanationId} className="chat-visually-hidden">
     {explanation}

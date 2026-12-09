@@ -99,7 +99,8 @@ Diagnostics policy: `tools/browser-diagnostics.mjs` records CDP runtime exceptio
 
 WEB-FINAL-02 harnesses (simulated browser evidence, not physical QA):
 - `tools/second-chat-synthetic.mjs` imports the production MP4 parser through `tools/node-typescript-hooks.mjs`, so the synthetic Second Chat harnesses (`mobile-chat-browser.mjs`, including `--focus-taps`) run again.
-- `tools/audio-hold-browser.mjs` checks hold-and-release recording with emulated touch and a mouse.
+- `tools/audio-hold-browser.mjs` checks hold-and-release recording with emulated touch and a mouse (permission granted through CDP).
+- `tools/audio-native-browser.mjs` (WEB-AUDIO-01-R) uses Chromium's native `getUserMedia` on its fake audio device with permission states set through CDP (undecided → enabling, granted holds, blocked never requested) and saves idle, recording, dragged and discard screenshots (mobile, landscape, dark, desktop) to `artifacts/audio-gesture/`. Chromium's fake permission UI is not Android's permission UI.
 - `tools/update-browser.mjs` builds two real production identities and checks safe reloads.
 
 See [tools](../tools/README.md).
@@ -183,13 +184,13 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
 **4. First Chat** **[2 accounts]**
 1. *Hold to send (WEB-AUDIO-01).*
    - Do: press and hold the mic about 2 s, then release.
-   - Expect: «Soltá para enviar» while holding, exactly one audio bubble, and the remaining count down by one.
+   - Expect: the mic grows into a circle centered on itself, a strip with a red dot, «0:01…» and «‹ Deslizá para cancelar» covers the text row (the draft remains when it ends; the keyboard does not reopen); on release the circle returns to the mic, exactly one audio bubble appears, and the remaining count goes down by one.
 2. *Too short.*
    - Do: hold under 1 s.
    - Expect: «El audio fue demasiado corto. No se envió.», no bubble, quota unchanged.
 3. *Slide to cancel.*
    - Do: hold, then slide left about 2 cm.
-   - Expect: «Seguí deslizando para cancelar» past halfway; on cancel, «Grabación cancelada. No se envió.» and nothing sent.
+   - Expect: the circle and its hint follow the finger together and moving back reverses it; past halfway «Seguí deslizando para cancelar» turns red and the dot becomes a trash can; on cancel the circle drops into the trash, «Grabación cancelada. No se envió.», nothing sent and the draft kept. Check light and dark themes, a narrow phone and landscape.
 4. *Tap still works.*
    - Do: a short tap on the mic.
    - Expect: the ordinary recording with Detener, then the preview; keyboard Enter/Space behaves the same.
@@ -200,9 +201,11 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Do: hold, then switch apps, lock the screen or get a call; separately, disconnect a Bluetooth or USB microphone while holding.
    - Expect: nothing is sent and no preview remains; releasing afterwards does nothing; the composer is usable on return.
 7. *First permission.*
-   - Setup: microphone permission not granted.
-   - Do: hold, and release while the prompt is open; then allow.
-   - Expect: «Soltaste antes de habilitar el micrófono…» and no recording starts after allowing.
+   - Setup: microphone permission not decided (site settings → Microphone → Ask, or reset permissions).
+   - Do: hold the mic; release.
+   - Expect: no prompt and no recording; «Para grabar manteniendo presionado, primero habilitá el micrófono.» with «Habilitar micrófono». Tap it and allow: «Micrófono habilitado…», no recording indicator remains (the browser's mic indicator turns off), and the next hold records normally. A plain tap on the mic while undecided still prompts and records.
+   - Blocked: set the site's microphone to Block. A hold or a tap shows «El micrófono está bloqueado para Reals…» with «Detalle técnico: no se solicitó · permiso bloqueado» and never prompts.
+   - **WEB-AUDIO-01-R evidence:** on the Android device that showed «No pudimos acceder al micrófono», note the «Detalle técnico» line (error name and permission state), Chrome's site setting for the microphone, and Android's app permission for Chrome; this establishes the cause.
 8. *Limit.*
    - Do: hold past 30 s.
    - Expect: exactly one automatic send.

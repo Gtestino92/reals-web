@@ -19,6 +19,8 @@ export const HOLD_CLICK_WINDOW_MS = 700;
 export type HoldInterruption = 'pointercancel' | 'lostpointercapture' | 'contextmenu' | 'blur' | 'hidden' | 'pagehide';
 
 export interface HoldCallbacks {
+  /** Presentation only: true when an accepted press begins, false when that press ends for any reason. */
+  press?: (pressed: boolean) => void;
   /** Whether a recording may start now; checked when the press reaches the activation time. */
   canActivate: () => boolean;
   activate: () => void;
@@ -40,8 +42,8 @@ interface Press {
 
 /**
  * One press of the microphone control at a time. Ownership moves to a stable surface (the composer
- * section) once the press becomes a hold, because the microphone button itself unmounts when recording
- * starts. Window-level listeners follow only the owning pointer for the lifetime of the press; nothing
+ * section) once the press becomes a hold, independent of the animated recording control that follows the
+ * finger. Window-level listeners follow only the owning pointer for the lifetime of the press; nothing
  * changes scrolling, selection or context menus outside that press. A short press is left to the native
  * click (and keyboard activation never arrives here), so ordinary recording keeps its existing path.
  */
@@ -68,6 +70,7 @@ export class HoldGesture {
     window.addEventListener('pagehide', this.pagehide);
     document.addEventListener('visibilitychange', this.visibility);
     this.surface()?.addEventListener('lostpointercapture', this.lost);
+    this.callbacks().press?.(true);
   }
 
   /** Swallows only the pointer-generated click of a press this gesture consumed. */
@@ -150,5 +153,6 @@ export class HoldGesture {
     document.removeEventListener('visibilitychange', this.visibility);
     surface?.removeEventListener('lostpointercapture', this.lost);
     if (consumed) this.suppressUntil = performance.now() + HOLD_CLICK_WINDOW_MS;
+    this.callbacks().press?.(false);
   }
 }
