@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { AudioComposer, HOLD_COPY } from './AudioComposer';
 import { chatFixture } from './fixtures';
 import { admittedAudioFixture } from './audio.test-support';
-import { HOLD_ACTIVATION_MS, HOLD_CANCEL_DISTANCE_PX, HOLD_CLICK_WINDOW_MS, HOLD_MINIMUM_MS } from './holdGesture';
+import { HOLD_ACTIVATION_MS, HOLD_AXIS_DEAD_ZONE_PX, HOLD_CANCEL_DISTANCE_PX, HOLD_CLICK_WINDOW_MS, HOLD_LOCK_DISTANCE_PX, HOLD_MINIMUM_MS } from './holdGesture';
 import type { AudioPolicy } from './contracts';
 import type { ReservationOutcome } from './audioReservation';
 import { AUDIO_FAILURE_COPY } from './audioFailure';
@@ -62,6 +62,12 @@ const pointer = { pointerId: 1, isPrimary: true, button: 0, pointerType: 'touch'
 const down = (overrides: Partial<typeof pointer> = {}) => fireEvent.pointerDown(mic(), { ...pointer, ...overrides });
 const move = (dx: number, overrides: Partial<typeof pointer> = {}) => fireEvent.pointerMove(document.body, { ...pointer, clientX: pointer.clientX + dx, ...overrides });
 const up = (dx = 0, overrides: Partial<typeof pointer> = {}) => fireEvent.pointerUp(document.body, { ...pointer, clientX: pointer.clientX + dx, ...overrides });
+/** Two-axis movement from the press origin (negative y is upward). */
+const drag = (dx: number, dy: number) => fireEvent.pointerMove(document.body, { ...pointer, clientX: pointer.clientX + dx, clientY: pointer.clientY + dy });
+/** The hidden live region for outcomes the composer already shows visually. */
+const announced = () => document.querySelector('.chat-audio-composer > .chat-visually-hidden[role=status]')?.textContent ?? '';
+/** Visible text of the composer, excluding the hidden live regions. */
+const visibleText = () => [...document.querySelectorAll('.chat-audio-composer *')].filter(e => !e.closest('.chat-visually-hidden') && e.childElementCount === 0).map(e => e.textContent).join(' ');
 /** Microtasks plus fake time, so permission, recorder and FileReader callbacks settle. */
 const flush = async (ms = 0) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
 /** Press until the hold starts and the recorder runs. */
@@ -148,7 +154,8 @@ describe('hold recording', () => {
     expect(screen.getByText(HOLD_COPY.slideNear)).toBeVisible();
     move(-HOLD_CANCEL_DISTANCE_PX - 1);
     expect(screen.queryByRole('timer')).toBeNull(); expect(trackStop).toHaveBeenCalled();
-    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.cancelled);
+    // The discard animation says it; only assistive technology gets the words, and nothing is an error.
+    expect(announced()).toBe(HOLD_COPY.discarded); expect(visibleText()).not.toContain('No se envió'); expect(screen.queryByRole('alert')).toBeNull();
     move(0); up(0); compatibilityClick(); await flush(100);
     expect(reserve).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled(); expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
@@ -168,6 +175,8 @@ describe('hold recording', () => {
     mount(); await hold(mouse ? { pointerType: 'mouse' } : {}); await flush(1200);
     act(() => { interrupt(); });
     expect(screen.queryByRole('timer')).toBeNull(); expect(trackStop).toHaveBeenCalled();
+    // An interruption the person did not choose stays an actionable error (pagehide leaves the page anyway).
+    if (_name !== 'pagehide') expect(screen.getByRole('alert')).toHaveTextContent(HOLD_COPY.interrupted);
     up(0, mouse ? { pointerType: 'mouse' } : {}); compatibilityClick(); await flush(100);
     expect(reserve).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled(); expect(getUserMedia).toHaveBeenCalledTimes(1);
   });
@@ -380,13 +389,13 @@ describe('microphone permission and hold', () => {
     permissionState = state;
     mount(); await hold();
     expect(getUserMedia).not.toHaveBeenCalled(); expect(screen.queryByRole('timer')).toBeNull();
-    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.enableNeeded);
+    expect(screen.getByText(HOLD_COPY.enableNeeded)).toBeVisible();
     // The release of that press is consumed: no recording, no send, no ordinary recording from its click.
     up(); compatibilityClick(); await flush(100);
     expect(getUserMedia).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
     await afterClickWindow(); fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
     expect(getUserMedia).toHaveBeenCalledTimes(1); expect(trackStop).toHaveBeenCalledTimes(1); expect(Recorder.instances).toHaveLength(0);
-    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.enabled);
+    expect(screen.getByText(HOLD_COPY.enabled)).toBeVisible();
     // Access is now known for this document: a hold records and sends normally, without another prompt-time request.
     await hold(); await flush(1600); up(); await settleFulfil();
     expect(getUserMedia).toHaveBeenCalledTimes(2); expect(handoffs[0]!.fulfil).toHaveBeenCalledWith(expect.any(Blob), 1500);
@@ -412,7 +421,7 @@ describe('microphone permission and hold', () => {
     getUserMedia.mockImplementation(() => new Promise(resolve => { grant = resolve; }));
     mount(); await hold(); up(); await afterClickWindow();
     fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
-    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.enabling); expect(mic()).toBeDisabled();
+    expect(screen.getByText(HOLD_COPY.enabling)).toBeVisible(); expect(mic()).toBeDisabled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar solicitud' }));
     expect(screen.queryByText(HOLD_COPY.enabling)).toBeNull(); expect(mic()).toBeEnabled();
     await act(async () => { grant?.(stream()); }); await flush();
@@ -477,7 +486,9 @@ describe('hold presentation', () => {
     expect(strip()!.style.getPropertyValue('--hold-dx')).toBe(`${-HOLD_CANCEL_DISTANCE_PX + 1}px`);
     expect(strip()).toHaveAttribute('data-near-cancel'); expect(screen.getByText(HOLD_COPY.slideNear)).toBeVisible();
     // Before the threshold the movement is reversible and the recording continues.
-    move(-5); expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('-5px'); expect(strip()).not.toHaveAttribute('data-near-cancel');
+    move(-20); expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('-20px'); expect(strip()).not.toHaveAttribute('data-near-cancel');
+    // Inside the dead zone nothing follows the finger.
+    move(-HOLD_AXIS_DEAD_ZONE_PX + 2); expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('0px');
     expect(screen.getByRole('timer')).toBeVisible();
     move(-HOLD_CANCEL_DISTANCE_PX);
     expect(strip()).toHaveAttribute('data-stage', 'discard'); expect(strip()!.querySelector('.chat-hold-trash')).not.toBeNull();
@@ -485,7 +496,7 @@ describe('hold presentation', () => {
     // Committed: moving back and releasing does not resurrect or send it.
     move(0); up(); await flush(250);
     expect(strip()).toBeNull(); expect(section()).not.toHaveAttribute('data-hold'); expect(reserve).not.toHaveBeenCalled();
-    expect(screen.getByRole('status')).toHaveTextContent(HOLD_COPY.cancelled);
+    expect(announced()).toBe(HOLD_COPY.discarded); expect(visibleText()).not.toContain('No se envió');
   });
   it('release reserves at once while the control animates back, then the ordinary composer is shown', async () => {
     mount(); await hold(); await flush(1600); move(-20); up();
@@ -512,5 +523,261 @@ describe('hold presentation', () => {
     expect(strip()).toBeNull(); expect(reserve).toHaveBeenCalledTimes(1);
     await afterClickWindow(); await hold(); await flush(1200); move(-HOLD_CANCEL_DISTANCE_PX);
     expect(strip()).toBeNull(); up();
+  });
+});
+
+/**
+ * jsdom has no layout: a fake one where an alert above the composer row pushes the row down by 24 px, as the
+ * browser does, so geometry ownership can be checked against the committed layout.
+ */
+function fakeLayout() {
+  const layout = { rowTop: 100 };
+  const rect = (x: number, y: number, width: number, height: number) => ({ x, y, left: x, top: y, width, height, right: x + width, bottom: y + height, toJSON: () => ({}) }) as DOMRect;
+  // Notices above the row push it down while they are in the DOM: an error by 24 px, the enabling panel by 40 px.
+  const shift = () => (document.querySelector('.chat-audio-composer > [role=alert]') ? 24 : 0) + (document.querySelector('.chat-microphone-enable') ? 40 : 0);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.matches('section.chat-audio-composer')) return rect(0, 0, 390, 300);
+    if (this.matches('.chat-composer-row')) return rect(8, layout.rowTop + shift(), 374, 44);
+    if (this.matches('.chat-microphone')) return rect(330, layout.rowTop + shift(), 44, 44);
+    return rect(0, 0, 0, 0);
+  });
+  return layout;
+}
+
+describe('hold geometry (WEB-AUDIO-02)', () => {
+  const strip = () => document.querySelector<HTMLElement>('.chat-hold-strip');
+  const placed = () => ({ top: strip()?.style.getPropertyValue('--hold-top'), micX: strip()?.style.getPropertyValue('--hold-mic-x'), micY: strip()?.style.getPropertyValue('--hold-mic-y') });
+  it('an immediate second hold after a cancellation is placed on the resting microphone', async () => {
+    fakeLayout(); mount(); await hold(); await flush(1200);
+    expect(placed()).toEqual({ top: '100px', micX: '344px', micY: '22px' });
+    move(-HOLD_CANCEL_DISTANCE_PX); up(); await flush(250);
+    expect(visibleText()).not.toContain('No se envió');
+    await afterClickWindow(); await hold(); await flush(400);
+    expect(strip()).toHaveAttribute('data-stage', 'active'); expect(placed()).toEqual({ top: '100px', micX: '344px', micY: '22px' });
+    up(); await settle();
+  });
+  it('a hold after an error above the row is measured once the error is cleared, not at press time', async () => {
+    fakeLayout(); mount(); await hold(); await flush(400); up(); await flush();
+    // The too-short error pushes the resting microphone down while it is shown.
+    expect(screen.getByRole('alert')).toHaveTextContent(HOLD_COPY.tooShort);
+    await afterClickWindow(); await hold(); await flush(400);
+    expect(screen.queryByRole('alert')).toBeNull(); expect(placed().top).toBe('100px');
+    up(); await settle();
+  });
+  it('a hold after the enabling notice disappears is measured on the final row', async () => {
+    const layout = fakeLayout(); permissionState = 'prompt';
+    mount(); await hold(); up(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+    expect(screen.getByText(HOLD_COPY.enabled)).toBeVisible();
+    // The notice moves the row down while it is shown; the hold removes it in the render that starts it.
+    expect(layout.rowTop).toBe(100); await hold(); await flush(400);
+    expect(screen.queryByText(HOLD_COPY.enabled)).toBeNull(); expect(placed().top).toBe('100px');
+    up(); await settle();
+  });
+  it('a layout change while held (rotation, viewport) moves the strip with the row', async () => {
+    const layout = fakeLayout(); mount(); await hold(); await flush(600);
+    layout.rowTop = 60; act(() => { window.dispatchEvent(new Event('resize')); });
+    expect(placed().top).toBe('60px');
+    up(); await settle();
+  });
+  it('an earlier exit animation never overwrites a new active hold, which starts from rest', async () => {
+    mount(); await hold(); await flush(1200);
+    drag(-HOLD_CANCEL_DISTANCE_PX + 2, 0); drag(-HOLD_CANCEL_DISTANCE_PX, 0); up(); await afterClickWindow();
+    await hold(); await flush(200);
+    expect(strip()).toHaveAttribute('data-stage', 'active'); expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('0px');
+    await flush(1000); expect(strip()).toHaveAttribute('data-stage', 'active'); expect(screen.getByRole('timer')).toBeVisible();
+    up(); await settleFulfil(); expect(handoffs).toHaveLength(1);
+  });
+});
+
+describe('hold lock gesture (WEB-AUDIO-02)', () => {
+  const strip = () => document.querySelector<HTMLElement>('.chat-hold-strip');
+  const lockedRow = () => document.querySelector('.chat-recording-locked');
+  const lockAffordance = () => strip()?.querySelector('.chat-hold-lock') ?? null;
+  async function lock() { await hold(); await flush(200); drag(0, -30); drag(0, -HOLD_LOCK_DISTANCE_PX); }
+  it('the lock affordance appears with the active recording, not while permission is pending', async () => {
+    let grant: ((value: unknown) => void) | undefined;
+    getUserMedia.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+    mount(); await hold();
+    expect(lockAffordance()).toBeNull();
+    await act(async () => { grant?.(stream()); }); await flush();
+    expect(lockAffordance()).not.toBeNull(); expect(strip()).toHaveAttribute('data-stage', 'active');
+    up(); await settle();
+  });
+  it('a partial upward drag follows the finger and is reversible before the threshold', async () => {
+    mount(); await hold(); await flush(1200);
+    drag(0, -30);
+    expect(strip()!.style.getPropertyValue('--hold-dy')).toBe('-30px'); expect(strip()!.style.getPropertyValue('--hold-lock')).toBe('0.375');
+    expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('0px'); expect(lockAffordance()).not.toHaveAttribute('data-near');
+    drag(0, -HOLD_LOCK_DISTANCE_PX + 2); expect(lockAffordance()).toHaveAttribute('data-near');
+    drag(0, -20); expect(strip()!.style.getPropertyValue('--hold-dy')).toBe('-20px'); expect(lockAffordance()).not.toHaveAttribute('data-near');
+    drag(0, 0); expect(strip()!.style.getPropertyValue('--hold-dy')).toBe('0px');
+    expect(lockedRow()).toBeNull(); up(); await settleFulfil();
+    // Back at rest the release sends as usual.
+    expect(handoffs[0]!.fulfil).toHaveBeenCalledTimes(1);
+  });
+  it('the threshold locks exactly once, keeping the same recorder, stream and timer; the release neither sends nor stops', async () => {
+    mount(); await lock();
+    expect(lockedRow()).not.toBeNull(); expect(strip()).toBeNull(); expect(announced()).toBe(HOLD_COPY.locked);
+    expect(screen.getByRole('button', { name: 'Detener' })).toBeVisible(); expect(screen.getByRole('button', { name: 'Enviar audio' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Cancelar grabación' })).toBeVisible();
+    // Further movement of the same press neither cancels nor locks again.
+    drag(0, -200); drag(-200, -200); drag(-200, 0);
+    expect(lockedRow()).not.toBeNull(); expect(Recorder.instances).toHaveLength(1); expect(Recorder.instances[0]!.state).toBe('recording');
+    up(-200); compatibilityClick(); await flush(2000);
+    expect(getUserMedia).toHaveBeenCalledTimes(1); expect(trackStop).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
+    // The timer continues from the press: no reset at the lock or the release.
+    expect(screen.getByRole('timer')).toHaveTextContent('0:02');
+  });
+  it.each(['Enviar audio', 'Detener', 'Cancelar grabación'])('the compatibility click of the locking press does not activate %s', async name => {
+    mount(); await lock(); up();
+    // The click a browser derives from the press may land on a control that appeared under the finger.
+    fireEvent.click(screen.getByRole('button', { name }), { detail: 1 }); await settle();
+    expect(lockedRow()).not.toBeNull(); expect(reserve).not.toHaveBeenCalled(); expect(trackStop).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
+    // A later deliberate click is the person's: it works.
+    await afterClickWindow(); fireEvent.click(screen.getByRole('button', { name }), { detail: 1 }); await settle();
+    expect(lockedRow()).toBeNull();
+  });
+  it('a deliberate tap right after the locking release is not swallowed as its compatibility click', async () => {
+    mount(); await lock(); up(); await flush(200);
+    const button = screen.getByRole('button', { name: 'Enviar audio' });
+    fireEvent.pointerDown(button, { ...pointer, pointerId: 7 }); fireEvent.pointerUp(button, { ...pointer, pointerId: 7 }); fireEvent.click(button, { detail: 1 });
+    await settleFulfil();
+    expect(reserve).toHaveBeenCalledTimes(1); expect(lockedRow()).toBeNull();
+  });
+  it('explicit discard after the lock releases the microphone and sends nothing', async () => {
+    mount(); await lock(); up(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar grabación' }), { detail: 1 }); await settle();
+    expect(lockedRow()).toBeNull(); expect(trackStop).toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText('Vista previa del audio')).toBeNull(); expect(announced()).toBe(HOLD_COPY.discarded); expect(mic()).toBeEnabled();
+  });
+  it('explicit send after the lock reserves and fulfils exactly once', async () => {
+    mount(); await lock(); up(); await flush(1500);
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }), { detail: 1 }); await settleFulfil();
+    expect(reserve).toHaveBeenCalledTimes(1); expect(handoffs[0]!.fulfil).toHaveBeenCalledTimes(1); expect(handoffs[0]!.fulfil).toHaveBeenCalledWith(expect.any(Blob), 1500);
+    expect(lockedRow()).toBeNull(); expect(mic()).toBeInTheDocument();
+  });
+  it('stop and review after the lock produces the validated preview', async () => {
+    mount(); await lock(); up(); await flush(1500);
+    fireEvent.click(screen.getByRole('button', { name: 'Detener' }), { detail: 1 }); await settle();
+    expect(screen.getByLabelText('Vista previa del audio')).toBeVisible(); expect(reserve).not.toHaveBeenCalled(); expect(lockedRow()).toBeNull();
+  });
+  it.each(['Enviar audio', 'Detener'])('a short locked recording cannot bypass the hold minimum through %s', async name => {
+    Recorder.output = admittedAudioFixture(HOLD_MINIMUM_MS - 100);
+    mount(); await lock(); up(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name }), { detail: 1 }); await settle();
+    expect(screen.getByRole('alert')).toHaveTextContent(HOLD_COPY.tooShort); expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
+    if (name === 'Enviar audio') { expect(handoffs[0]!.abandon).toHaveBeenCalledTimes(1); expect(handoffs[0]!.fulfil).not.toHaveBeenCalled(); }
+  });
+  it('the duration limit sends a locked recording once after its press was released', async () => {
+    Recorder.output = admittedAudioFixture(2500);
+    mount({ policy: policy({ maxDurationMillis: 3000 }) }); await lock(); up(); compatibilityClick();
+    await flush(2600); await settleFulfil();
+    expect(reserve).toHaveBeenCalledTimes(1); expect(handoffs[0]!.fulfil).toHaveBeenCalledTimes(1); expect(lockedRow()).toBeNull();
+    await flush(500); expect(reserve).toHaveBeenCalledTimes(1); expect(getUserMedia).toHaveBeenCalledTimes(1);
+  });
+  it('the duration limit sends a locked recording once while its press is still down; the later release does nothing', async () => {
+    Recorder.output = admittedAudioFixture(2500);
+    mount({ policy: policy({ maxDurationMillis: 3000 }) }); await lock();
+    await flush(2600); await settleFulfil();
+    expect(reserve).toHaveBeenCalledTimes(1); expect(handoffs[0]!.fulfil).toHaveBeenCalledTimes(1); expect(lockedRow()).toBeNull();
+    up(); compatibilityClick(); await flush(100);
+    expect(reserve).toHaveBeenCalledTimes(1); expect(getUserMedia).toHaveBeenCalledTimes(1); expect(Recorder.instances).toHaveLength(1);
+  });
+  it('a diagonal press committed to cancelling never locks, and one committed to locking never cancels', async () => {
+    mount(); await hold(); await flush(1200);
+    drag(-30, -10); drag(-30, -HOLD_LOCK_DISTANCE_PX - 20);
+    expect(lockedRow()).toBeNull(); expect(strip()!.style.getPropertyValue('--hold-dy')).toBe('0px');
+    drag(-HOLD_CANCEL_DISTANCE_PX, -HOLD_LOCK_DISTANCE_PX - 20);
+    expect(screen.queryByRole('timer')).toBeNull(); expect(lockedRow()).toBeNull(); up(); await afterClickWindow();
+    await hold(); await flush(1200);
+    drag(-5, -30); drag(-HOLD_CANCEL_DISTANCE_PX - 20, -40);
+    expect(screen.getByRole('timer')).toBeVisible(); expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('0px');
+    drag(-HOLD_CANCEL_DISTANCE_PX - 20, -HOLD_LOCK_DISTANCE_PX);
+    expect(lockedRow()).not.toBeNull(); drag(-HOLD_CANCEL_DISTANCE_PX - 40, 0); expect(lockedRow()).not.toBeNull();
+    up(); await flush(100); expect(reserve).not.toHaveBeenCalled(); expect(Recorder.instances).toHaveLength(2);
+  });
+  it('returning inside the dead zone allows choosing the other direction', async () => {
+    mount(); await hold(); await flush(1200);
+    drag(0, -40); drag(2, -2); drag(-40, 0);
+    expect(strip()!.style.getPropertyValue('--hold-dx')).toBe('-40px'); expect(strip()!.style.getPropertyValue('--hold-dy')).toBe('0px');
+    up(); await settleFulfil(); expect(handoffs).toHaveLength(1);
+  });
+});
+
+describe('locked recording ownership (WEB-AUDIO-02)', () => {
+  const lockedRow = () => document.querySelector('.chat-recording-locked');
+  async function lockAndRelease() { await hold(); await flush(200); drag(0, -HOLD_LOCK_DISTANCE_PX); up(); await flush(); expect(lockedRow()).not.toBeNull(); }
+  it('a pending permission cannot be locked; a late grant under the finger is an ordinary active hold', async () => {
+    let grant: ((value: unknown) => void) | undefined;
+    getUserMedia.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+    mount(); await hold(); drag(0, -HOLD_LOCK_DISTANCE_PX - 30);
+    expect(lockedRow()).toBeNull();
+    await act(async () => { grant?.(stream()); }); await flush();
+    expect(lockedRow()).toBeNull(); expect(document.querySelector('.chat-hold-strip')).toHaveAttribute('data-stage', 'active');
+    up(); await settle(); expect(lockedRow()).toBeNull();
+  });
+  it('a recorder that stops on its own after the lock is an interruption, never a preview or a send', async () => {
+    mount(); await lockAndRelease(); await flush(1500);
+    await act(async () => { Recorder.instances[0]!.end(); }); await settle();
+    expect(lockedRow()).toBeNull(); expect(screen.getByRole('alert')).toHaveTextContent(HOLD_COPY.interrupted);
+    expect(screen.queryByLabelText('Vista previa del audio')).toBeNull(); expect(reserve).not.toHaveBeenCalled(); expect(trackStop).toHaveBeenCalled();
+  });
+  it.each([
+    ['a hidden document', () => { vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden'); fireEvent(document, new Event('visibilitychange')); }],
+    ['pagehide', () => { fireEvent(window, new Event('pagehide')); }],
+  ])('%s after the pointer was released cancels the locked recording', async (_name, leave) => {
+    mount(); await lockAndRelease(); await flush(1500);
+    act(() => { leave(); }); await settle();
+    expect(lockedRow()).toBeNull(); expect(screen.queryByRole('timer')).toBeNull(); expect(trackStop).toHaveBeenCalled();
+    expect(reserve).not.toHaveBeenCalled(); expect(screen.queryByLabelText('Vista previa del audio')).toBeNull();
+  });
+  it('unmount after the pointer was released releases the microphone', async () => {
+    const view = mount(); await lockAndRelease(); await flush(1500);
+    view.unmount(); await settle();
+    expect(trackStop).toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['policy withdrawal', { policy: policy({ enabled: false }) }],
+    ['a zero quota', { policy: policy({ remainingMessages: 0 }) }],
+    ['identity replacement or a restricted chat (disabled)', { disabled: true }],
+  ])('%s while locked cancels the recording', async (_name, next) => {
+    const view = mount(); await lockAndRelease(); await flush(1500);
+    view.update(next); await settle();
+    expect(lockedRow()).toBeNull(); expect(trackStop).toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled(); expect(send).not.toHaveBeenCalled();
+  });
+  it('without queue capacity a locked send keeps the recoverable preview', async () => {
+    const view = mount(); await lockAndRelease(); await flush(1500);
+    view.update({ capacity: false }); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }), { detail: 1 }); await settle();
+    expect(reserve).not.toHaveBeenCalled(); expect(screen.getByLabelText('Vista previa del audio')).toBeVisible(); expect(lockedRow()).toBeNull();
+  });
+  it('a locked recording leaves an earlier detached preparation to finish on its own', async () => {
+    let finish: (() => void) | undefined; const native = Blob.prototype.arrayBuffer;
+    Object.defineProperty(Blob.prototype, 'arrayBuffer', { configurable: true, value: function (this: Blob) { const pending = native.call(this); return new Promise(resolve => { finish = () => resolve(pending); }); } });
+    mount(); await hold(); await flush(1600); up(); await flush();
+    expect(reserve).toHaveBeenCalledTimes(1);
+    Object.defineProperty(Blob.prototype, 'arrayBuffer', { configurable: true, value: native });
+    await afterClickWindow(); await lockAndRelease(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar grabación' }), { detail: 1 }); await settle();
+    await act(async () => { finish?.(); }); await flush(20);
+    expect(handoffs[0]!.fulfil).toHaveBeenCalledWith(expect.any(Blob), 1500); expect(handoffs[0]!.abandon).not.toHaveBeenCalled();
+    expect(reserve).toHaveBeenCalledTimes(1);
+  });
+  it.each(['Cancelar grabación', 'Enviar audio', 'Detener'])('after a locked recording ends through %s, a later tap recording is ordinary, not locked', async name => {
+    mount(); await lockAndRelease(); await flush(1500); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name }), { detail: 1 }); await settle();
+    if (name === 'Detener') fireEvent.click(screen.getByRole('button', { name: 'Eliminar grabación' }));
+    expect(lockedRow()).toBeNull();
+    fireEvent.click(mic(), { detail: 0 }); await flush();
+    expect(screen.getByRole('timer')).toHaveTextContent(/^Grabando: 0 s/); expect(lockedRow()).toBeNull();
+  });
+  it('locking never moves focus to the text draft', async () => {
+    mount(); const draft = screen.getByRole('textbox', { name: 'Mensaje' });
+    await lockAndRelease(); await flush(1500);
+    expect(draft).not.toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }), { detail: 0 }); await settleFulfil();
+    expect(draft).not.toHaveFocus();
   });
 });

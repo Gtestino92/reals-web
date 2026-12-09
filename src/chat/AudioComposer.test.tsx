@@ -181,9 +181,10 @@ it('cancels a pending permission request and releases the late stream without re
   vi.useFakeTimers();
   let resolve:((stream:unknown)=>void)|undefined;get.mockImplementation(()=>new Promise(r=>{resolve=r;}));mount();
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));
-  expect(screen.queryByRole('status')).toBeNull();
+  // The composer's hidden announcement region is always present; the permission notice is not, until 500 ms.
+  expect(screen.queryByText(/Esperando permiso/)).toBeNull();
   await act(async()=>{await vi.advanceTimersByTimeAsync(500);});
-  expect(screen.getByRole('status')).toHaveTextContent('Esperando permiso');
+  expect(screen.getByText(/Esperando permiso/)).toHaveAttribute('role','status');
   expect(screen.queryByRole('button',{name:'Cancelar grabación'})).toBeNull();fireEvent.click(screen.getByRole('button',{name:'Cancelar solicitud'}));await act(async()=>resolve?.({getTracks:()=>[{stop}]}));
   expect(stop).toHaveBeenCalled();expect(screen.queryByRole('timer')).toBeNull();expect(send).not.toHaveBeenCalled();
 });
@@ -234,7 +235,7 @@ it('keeps text messaging available during permission and lets Escape abandon it'
   render(<AudioComposer policy={chatFixture().audioPolicy} disabled={false} onSend={send} reserve={reserve} onDirtyChange={dirty}>{mic=><div><input aria-label="Texto"/>{mic}</div>}</AudioComposer>);
   fireEvent.click(screen.getByRole('button',{name:'Grabar audio'}));fireEvent.change(screen.getByRole('textbox'),{target:{value:'Texto pendiente'}});
   expect(screen.getByRole('textbox')).toHaveValue('Texto pendiente');expect(dirty).not.toHaveBeenCalledWith(true);expect(screen.queryByRole('button',{name:'Cancelar grabación'})).toBeNull();
-  fireEvent.keyDown(screen.getByRole('textbox'),{key:'Escape'});expect(screen.queryByRole('status')).toBeNull();expect(screen.getByRole('textbox')).toHaveValue('Texto pendiente');
+  fireEvent.keyDown(screen.getByRole('textbox'),{key:'Escape'});expect(screen.queryByText(/Esperando permiso/)).toBeNull();expect(screen.getByRole('textbox')).toHaveValue('Texto pendiente');
 });
 it('times out an unresolved permission request and releases a late grant without recording',async()=>{
   vi.useFakeTimers();let grant:((stream:unknown)=>void)|undefined;get.mockImplementation(()=>new Promise(r=>{grant=r;}));mount();
