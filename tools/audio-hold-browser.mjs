@@ -3,7 +3,7 @@
 // stream (no microphone) and the production byte preparation. The reservation is a recorder: nothing is
 // uploaded. The microphone permission is granted through CDP (holds record only once access is known; the
 // undecided and blocked states are covered by audio-native-browser.mjs). Real browser events only; not
-// evidence for Safari, iOS or physical devices.
+// evidence for Safari, iOS or physical devices. WEB-AUDIO-02: upward lock, release keeps recording, explicit send.
 // Usage: node tools/audio-hold-browser.mjs [--url=http://127.0.0.1:5174]
 import assert from 'node:assert/strict';
 import { withIdentityChrome } from './identity-chrome.mjs';
@@ -47,7 +47,7 @@ await withIdentityChrome(async ({ call, evaluate }) => {
       await evaluate(`window.ctx?.state==='running'?(log.clicks=0,true):Promise.reject(new Error('synthetic audio source not started'))`);
     };
     const state = () => evaluate(`({...log,timer:!!document.querySelector('[role=timer]'),release:document.body.innerText.includes('Soltá para enviar'),stop:!!document.querySelector('[aria-label="Detener"]'),
-      status:document.querySelector('.chat-hold-notice')?.textContent??'',alert:document.querySelector('[role=alert]')?.textContent??'',mic:!!document.querySelector('[aria-label="Grabar audio"]')})`);
+      status:document.querySelector('.chat-audio-composer > .chat-visually-hidden[role=status]')?.textContent??'',notice:!!document.querySelector('.chat-hold-notice'),alert:document.querySelector('[role=alert]')?.textContent??'',mic:!!document.querySelector('[aria-label="Grabar audio"]')})`);
     const until = async (predicate, ms = 4000) => { for (let waited = 0; waited < ms; waited += 100) { if (predicate(await state())) return; await sleep(100); } };
     const label = `${width}px ${input}`;
 
@@ -76,16 +76,28 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await mount(); ({ x, y } = await center());
     await pointer('pressed', x, y); await until(s => s.timer); await sleep(1200);
     for (const dx of [-20, -50, -100]) { await pointer('moved', x + dx, y); await sleep(80); }
-    s = await state(); assert(!s.timer && s.status.includes('cancelada'), `${label}: slide commits cancellation`);
+    s = await state(); assert(!s.timer && s.status.includes('descartada') && !s.notice, `${label}: slide commits cancellation (announced, no visible notice)`);
     await pointer('moved', x, y); await pointer('released', x, y); await sleep(600);
     s = await state(); assert(s.reserved === 0 && s.fulfilled.length === 0 && s.permission === 1, `${label}: release after cancellation never sends`);
     console.log(`PASS ${label}: slide to cancel → nothing sent`);
 
     await mount(); ({ x, y } = await center());
     await pointer('pressed', x, y); await until(s => s.timer); await sleep(1500);
-    await pointer('moved', x + 60, y - 150); await pointer('released', x + 60, y - 150); await until(s => s.fulfilled.length || s.abandoned);
+    // Down and to the left, outside the control: no direction is chosen (an upward move past 80 px would lock).
+    await pointer('moved', x - 30, y + 60); await pointer('released', x - 30, y + 60); await until(s => s.fulfilled.length || s.abandoned);
     s = await state(); assert(s.reserved === 1 && s.fulfilled.length === 1, `${label}: release outside the control is still the hold's release`);
     console.log(`PASS ${label}: release outside the control → one send`);
+
+    // WEB-AUDIO-02: an upward drag past 80 px locks; the release keeps recording; an explicit send sends once.
+    await mount(); ({ x, y } = await center());
+    await pointer('pressed', x, y); await until(s => s.timer); await sleep(1300);
+    for (const dy of [-30, -60, -90]) { await pointer('moved', x, y + dy); await sleep(60); }
+    await pointer('released', x, y - 90); await sleep(1000);
+    s = await state(); assert(s.timer && s.stop && s.reserved === 0 && s.permission === 1, `${label}: locked recording continues after the release`);
+    const send = await evaluate(`(()=>{const r=document.querySelector('[aria-label="Enviar audio"]').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
+    await pointer('pressed', send.x, send.y); await sleep(50); await pointer('released', send.x, send.y); await until(s => s.fulfilled.length || s.abandoned);
+    s = await state(); assert(s.reserved === 1 && s.fulfilled.length === 1 && s.fulfilled[0] >= 1000, `${label}: locked explicit send → one send`);
+    console.log(`PASS ${label}: upward lock → release keeps recording → explicit send once (${s.fulfilled[0]} ms)`);
 
     if (touch) {
       await mount(); ({ x, y } = await center());
