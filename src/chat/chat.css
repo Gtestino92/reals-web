@@ -216,42 +216,75 @@
  * owns the pointer once held, and the strip below is purely visual (no pointer events). The strip covers the
  * ordinary row, which stays mounted with its draft; its drag group (cancel hint + enlarged control) is anchored on
  * the resting microphone's center and follows the finger through --hold-dx, written directly by the composer.
+ * WEB-AUDIO-02: a lock affordance sits above the control; both follow an upward drag through --hold-dy, and
+ * --hold-lock (0–1) raises its emphasis while the cancel hint fades. Locking replaces the strip with the compact
+ * hands-free recording row. The strip is clipped at its start edge only, so nothing leaves the row sideways.
  */
 .chat-microphone { touch-action:none; -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; border-radius:50%; transition:transform 120ms ease-out, background-color 120ms ease-out; }
 .chat-microphone[data-pressed] { transform:scale(.9); background:color-mix(in srgb, var(--color-primary) 16%, transparent) !important; }
 .chat-audio-composer[data-hold] .chat-microphone { opacity:0; }
-.chat-hold-notice { margin:0 0 4px; font-size:.75rem; }
 .chat-audio-diagnostic { display:block; margin-top:2px; font-size:.7rem; opacity:.8; }
-.chat-hold-strip { --hold-size:64px; --hold-dx:0px; --hold-progress:0; position:absolute; z-index:3; top:var(--hold-top); left:var(--hold-left); width:var(--hold-width); height:var(--hold-height); pointer-events:none; clip-path:inset(-48px -48px -48px 0); }
+.chat-hold-strip { --hold-size:64px; --hold-dx:0px; --hold-dy:0px; --hold-progress:0; --hold-lock:0; position:absolute; z-index:3; top:var(--hold-top); left:var(--hold-left); width:var(--hold-width); height:var(--hold-height); pointer-events:none; clip-path:inset(-240px -48px -48px 0); }
 .chat-hold-track { position:absolute; inset:0; display:flex; align-items:center; gap:8px; padding-inline-end:10px; border-radius:var(--radius-card); background:var(--color-surface); color:var(--color-on-surface); font-size:1rem; font-variant-numeric:tabular-nums; transition:opacity 120ms ease-out; }
 .chat-hold-elapsed { position:relative; z-index:1; display:flex; align-items:center; gap:8px; align-self:stretch; padding-inline:10px 12px; border-radius:var(--radius-card) 0 0 var(--radius-card); background:var(--color-surface); box-shadow:8px 0 8px -4px var(--color-surface); }
 .chat-hold-indicator { position:relative; display:grid; place-items:center; flex:none; width:24px; height:24px; }
 .chat-hold-dot { width:12px; height:12px; border-radius:50%; background:var(--color-error); opacity:calc(1 - var(--hold-progress)); animation:chat-hold-pulse 1.2s ease-in-out infinite; }
 .chat-hold-trash { position:absolute; inset:0; display:grid; place-items:center; color:var(--color-error); opacity:var(--hold-progress); transform:scale(calc(.7 + var(--hold-progress) * .3)); }
 .chat-hold-drag { position:absolute; top:calc(var(--hold-mic-y) - var(--hold-size) / 2); right:calc(100% - var(--hold-mic-x) - var(--hold-size) / 2); display:flex; align-items:center; gap:6px; transform:translateX(var(--hold-dx)); will-change:transform; }
-.chat-hold-slide { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; font-size:.875rem; color:color-mix(in srgb, var(--color-error) calc(var(--hold-progress) * 100%), var(--color-on-surface-variant)); transition:opacity 120ms ease-out; }
+.chat-hold-slide { display:inline-flex; align-items:center; gap:2px; white-space:nowrap; font-size:.875rem; color:color-mix(in srgb, var(--color-error) calc(var(--hold-progress) * 100%), var(--color-on-surface-variant)); opacity:calc(1 - var(--hold-lock) * 2); transition:opacity 120ms ease-out; }
 .chat-hold-strip[data-near-cancel] .chat-hold-slide { font-weight:600; }
 .chat-hold-chevron { display:inline-flex; transform:scaleX(-1); }
 .chat-hold-chevron svg { width:18px; height:18px; }
-.chat-hold-control { position:relative; z-index:2; display:grid; place-items:center; width:var(--hold-size); height:var(--hold-size); border-radius:50%; background:color-mix(in srgb, var(--color-error) calc(var(--hold-progress) * 100%), var(--color-primary)); color:var(--color-on-primary); box-shadow:0 2px 8px color-mix(in srgb, var(--color-on-surface) 24%, transparent); animation:chat-hold-grow 160ms ease-out; }
+.chat-hold-anchor { position:relative; display:grid; flex:none; }
+/* Lock affordance: a compact pill immediately above the control, moving up with it. */
+.chat-hold-lock { position:absolute; left:50%; bottom:calc(100% + 10px); display:flex; flex-direction:column; align-items:center; box-sizing:border-box; width:40px; padding:8px 0 4px; border:1px solid var(--color-outline-variant); border-radius:20px; background:var(--color-surface); color:color-mix(in srgb, var(--color-primary) calc(var(--hold-lock) * 100%), var(--color-on-surface-variant)); box-shadow:0 2px 8px color-mix(in srgb, var(--color-on-surface) 18%, transparent); transform:translateX(-50%); translate:0 var(--hold-dy); animation:chat-hold-lock-in 180ms ease-out; }
+.chat-hold-lock svg { width:22px; height:22px; }
+.chat-hold-lock-chevron { display:inline-flex; height:14px; transform:rotate(-90deg); opacity:calc(1 - var(--hold-lock)); animation:chat-hold-lock-hint 1.4s ease-in-out infinite; }
+.chat-hold-lock-chevron + .chat-hold-lock-chevron { animation-delay:.2s; }
+.chat-hold-lock-chevron svg { width:16px; height:16px; }
+.chat-hold-lock[data-near] { border-color:var(--color-primary); }
+@keyframes chat-hold-lock-in { from { opacity:0; translate:0 8px; } }
+@keyframes chat-hold-lock-hint { 50% { opacity:.25; } }
+.chat-hold-control { position:relative; z-index:2; translate:0 var(--hold-dy); display:grid; place-items:center; width:var(--hold-size); height:var(--hold-size); border-radius:50%; background:color-mix(in srgb, var(--color-error) calc(var(--hold-progress) * 100%), var(--color-primary)); color:var(--color-on-primary); box-shadow:0 2px 8px color-mix(in srgb, var(--color-on-surface) 24%, transparent); animation:chat-hold-grow 160ms ease-out; }
 .chat-hold-control svg { width:30px; height:30px; }
 @keyframes chat-hold-grow { from { transform:scale(.69); } }
 @keyframes chat-hold-pulse { 50% { opacity:.35; } }
 /* Release: the control returns to the resting microphone while the ordinary row reappears. */
 .chat-hold-strip[data-stage="release"] .chat-hold-track, .chat-hold-strip[data-stage="release"] .chat-hold-slide { opacity:0; }
 .chat-hold-strip[data-stage="release"] .chat-hold-drag { transform:translateX(0); transition:transform 200ms ease-out; }
-.chat-hold-strip[data-stage="release"] .chat-hold-control { transform:scale(.69); opacity:0; transition:transform 200ms ease-out, opacity 120ms ease-in 80ms; }
+.chat-hold-strip[data-stage="release"] .chat-hold-control { transform:scale(.69); translate:0 0; opacity:0; transition:transform 200ms ease-out, translate 200ms ease-out, opacity 120ms ease-in 80ms; }
+.chat-hold-strip:not([data-stage="active"]) .chat-hold-lock { opacity:0; transition:opacity 120ms ease-out; }
 /* Discard: the control drops into the trash at the strip's start, which shakes as it closes. */
 .chat-hold-strip[data-stage="discard"] .chat-hold-slide { opacity:0; }
-.chat-hold-strip[data-stage="discard"] .chat-hold-drag { transform:translateX(calc(22px - var(--hold-mic-x))); transition:transform 220ms ease-in; }
+.chat-hold-strip[data-stage="discard"] .chat-hold-drag { z-index:2; transform:translateX(calc(22px - var(--hold-mic-x))); transition:transform 220ms ease-in; }
 .chat-hold-strip[data-stage="discard"] .chat-hold-control { transform:scale(.2); opacity:0; transition:transform 220ms ease-in, opacity 220ms ease-in; }
 .chat-hold-strip[data-stage="discard"] .chat-hold-dot { opacity:0; }
 .chat-hold-strip[data-stage="discard"] .chat-hold-trash { opacity:1; transform:none; animation:chat-hold-trash 220ms ease-out; }
 @keyframes chat-hold-trash { 40% { transform:scale(1.25) rotate(-12deg); } 70% { transform:scale(1.1) rotate(8deg); } }
+/* Narrow viewports: the short cancel hint (the full one stays available to assistive technology). */
+.chat-hold-slide-short { display:none; }
+@media (max-width: 359px) {
+  .chat-hold-slide-full { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .chat-hold-slide-short { display:inline; }
+}
+/* Short viewports (landscape phones): a shorter lock pill. */
+@media (max-height: 480px) {
+  .chat-hold-lock { padding-block:6px 2px; }
+  .chat-hold-lock-chevron + .chat-hold-lock-chevron { display:none; }
+}
+/* Locked (hands-free) recording: the explicit recording controls in one compact row. */
+.chat-recording-locked { --hold-progress:0; animation:chat-hold-locked-in 200ms ease-out; }
+.chat-recording-locked .chat-composer-row { align-items:center; }
+.chat-recording-locked progress { display:block; width:100%; height:4px; margin-top:4px; }
+.chat-locked-status { flex:1; display:flex; align-items:center; gap:8px; min-width:0; padding-inline:8px; font-size:1rem; font-variant-numeric:tabular-nums; }
+.chat-locked-badge { display:grid; place-items:center; color:var(--color-primary); animation:chat-hold-lock-snap 240ms ease-out; }
+.chat-locked-badge svg { width:20px; height:20px; }
+@keyframes chat-hold-locked-in { from { opacity:0; transform:translateY(6px); } }
+@keyframes chat-hold-lock-snap { 0% { transform:translateY(-14px) scale(1.3); opacity:0; } 60% { transform:scale(1.15); opacity:1; } }
 /* The drag itself is direct manipulation and keeps following the finger; only decorative motion is removed. */
 @media (prefers-reduced-motion: reduce) {
-  .chat-microphone, .chat-hold-track, .chat-hold-slide, .chat-hold-drag, .chat-hold-control { transition:none !important; animation:none !important; }
-  .chat-hold-dot, .chat-hold-trash { animation:none !important; }
+  .chat-microphone, .chat-hold-track, .chat-hold-slide, .chat-hold-drag, .chat-hold-control, .chat-hold-lock { transition:none !important; animation:none !important; }
+  .chat-hold-dot, .chat-hold-trash, .chat-hold-lock-chevron, .chat-recording-locked, .chat-locked-badge { animation:none !important; }
 }
 .chat-audio-draft .chat-playback { flex:1; min-width:0; width:auto; max-width:none; }
 .chat-reaction-error { position:absolute; z-index:4; top:8rem; inset-inline:12px; margin:0; max-height:40%; overflow:auto; padding:12px; border:1px solid var(--color-outline); border-radius:var(--radius-card); background:var(--color-error-container); color:var(--color-on-error-container); box-shadow:0 4px 16px #0004; }

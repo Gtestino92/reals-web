@@ -99,7 +99,7 @@ Diagnostics policy: `tools/browser-diagnostics.mjs` records CDP runtime exceptio
 
 WEB-FINAL-02 harnesses (simulated browser evidence, not physical QA):
 - `tools/second-chat-synthetic.mjs` imports the production MP4 parser through `tools/node-typescript-hooks.mjs`, so the synthetic Second Chat harnesses (`mobile-chat-browser.mjs`, including `--focus-taps`) run again.
-- `tools/audio-hold-browser.mjs` checks hold-and-release recording with emulated touch and a mouse (permission granted through CDP).
+- `tools/audio-hold-browser.mjs` checks hold-and-release recording with emulated touch and a mouse (permission granted through CDP), including the WEB-AUDIO-02 upward lock and an explicit send.
 - `tools/audio-native-browser.mjs` (WEB-AUDIO-01-R) uses Chromium's native `getUserMedia` on its fake audio device with permission states set through CDP (undecided → enabling, granted holds, blocked never requested) and saves idle, recording, dragged and discard screenshots (mobile, landscape, dark, desktop) to `artifacts/audio-gesture/`. Chromium's fake permission UI is not Android's permission UI.
 - `tools/update-browser.mjs` builds two real production identities and checks safe reloads.
 
@@ -190,7 +190,7 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Expect: «El audio fue demasiado corto. No se envió.», no bubble, quota unchanged.
 3. *Slide to cancel.*
    - Do: hold, then slide left about 2 cm.
-   - Expect: the circle and its hint follow the finger together and moving back reverses it; past halfway «Seguí deslizando para cancelar» turns red and the dot becomes a trash can; on cancel the circle drops into the trash, «Grabación cancelada. No se envió.», nothing sent and the draft kept. Check light and dark themes, a narrow phone and landscape.
+   - Expect: the circle and its hint follow the finger together and moving back reverses it; past halfway «Seguí deslizando para cancelar» turns red and the dot becomes a trash can; on cancel the circle drops into the trash and the ordinary composer returns with no visible notice (WEB-AUDIO-02), nothing sent and the draft kept. Hold again at once: the circle is centered on the mic, not displaced downward (also right after a «demasiado corto» error and after «Micrófono habilitado»). Check light and dark themes, a narrow phone and landscape.
 4. *Tap still works.*
    - Do: a short tap on the mic.
    - Expect: the ordinary recording with Detener, then the preview; keyboard Enter/Space behaves the same.
@@ -199,7 +199,7 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Expect: no context menu, text selection or page scroll.
 6. *Interruptions.*
    - Do: hold, then switch apps, lock the screen or get a call; separately, disconnect a Bluetooth or USB microphone while holding.
-   - Expect: nothing is sent and no preview remains; releasing afterwards does nothing; the composer is usable on return.
+   - Expect: nothing is sent and no preview remains; «La grabación se interrumpió…» when returning to the page after an interruption it did not cause; releasing afterwards does nothing; the composer is usable on return.
 7. *First permission.*
    - Setup: microphone permission not decided (site settings → Microphone → Ask, or reset permissions).
    - Do: hold the mic; release.
@@ -219,10 +219,17 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
 11. *B1-R exit deadline* **[deadline]**.
     - Do: request an ordinary exit when the chat deadline is already due.
     - Expect: the exit is not shown as accepted, and the chat shows the backend's deadline outcome after the refresh.
+12. *Lock (WEB-AUDIO-02).*
+    - Do: hold the mic; a small pill with a lock and «^» chevrons sits right above the circle. Slide up slowly, come back down, then slide up about 2 cm and release.
+    - Expect: the circle and the pill follow the finger up and back down; the pill's outline turns to the accent color past halfway and «‹ Deslizá para cancelar» fades; past the threshold the row becomes a compact locked recording (red dot, lock, running `m:ss`, trash, ■ Detener, Enviar) and releasing does not stop, send or restart it. Nothing under the finger is activated by the release. A diagonal movement that started toward the left never locks, and one that started upward never cancels.
+    - Then: Enviar sends exactly one audio; on another locked recording, ■ shows the preview; on a third, the trash discards with nothing sent. A locked recording under 1 s is still rejected as too short. Check a narrow phone (320 px: «‹ Cancelar»), landscape, dark theme, and the system's reduce-motion setting.
+13. *Locked recording lifecycle.*
+    - Do: lock a recording and release; then, separately: switch apps or lock the screen; let it reach 30 s; send a text from the other account so the quota or access changes, if practical.
+    - Expect: leaving the page discards it (nothing sent); the 30 s limit sends exactly one audio; the microphone indicator turns off whenever the recording ends.
 
 **5. Second Chat** **[2 accounts]**
 1. *Hold recording.*
-   - Do: repeat 4.1–4.3 in Second Chat.
+   - Do: repeat 4.1–4.3 and 4.12 in Second Chat.
    - Expect: the same results.
 2. *B1-W* **[deadline]**.
    - Setup: a PENDING mutual completion whose `expiresAt` has passed.
