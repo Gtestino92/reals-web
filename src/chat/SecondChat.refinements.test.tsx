@@ -16,7 +16,7 @@ function mount(h: Harness, partnerName: string | null = 'María') {
 const ready = async () => screen.findByRole('textbox', { name: 'Mensaje' });
 
 it('suppresses positive quota during an audio reservation and restores reconciled quota', async () => {
-  vi.stubGlobal('MediaRecorder', { isTypeSupported: () => true });
+  vi.stubGlobal('MediaRecorder', Object.assign(function MediaRecorder() {}, { isTypeSupported: () => true }));
   const previous = Object.getOwnPropertyDescriptor(navigator, 'mediaDevices');
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true, value: { getUserMedia: vi.fn() }

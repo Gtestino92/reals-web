@@ -32,7 +32,7 @@ Start from the tests beside the changed module, then add the integration suites 
 | Profile mutations | `src/onboarding/Onboarding.test.tsx` plus the changed field/photo/crop tests (`ProfileForm`, `PhotoGrid`, `PhotoSlot`, `CropDialog`, `AgeRangeSlider`, `contracts`) |
 | First Chat | `src/chat/ChatSession.test.ts`, `src/chat/ChatSession.delivery.test.ts`, `src/chat/FirstChat.test.tsx`, `src/chat/textSend.test.tsx`, `src/home/hiddenFirstChats.test.ts` |
 | Second Chat | `src/chat/SecondChatSession*.test.ts`, `src/chat/SecondChat*.test.tsx`, `src/chat/secondContracts.test.ts` |
-| Chat audio and media security | `src/chat/AudioComposer.test.tsx`, `src/chat/MessageAudio.test.tsx`, `src/chat/audio.test.ts`, `src/chat/mp4Recording.test.ts`, `src/chat/postBlockMedia.security.test.ts` |
+| Chat audio and media security | `src/chat/AudioComposer.test.tsx`, `src/chat/MessageAudio.test.tsx`, `src/chat/recording.test.ts`, `src/chat/audio.test.ts`, `src/chat/mp4Recording.test.ts`, `src/chat/postBlockMedia.security.test.ts` |
 | Delivery queue | `src/chat/deliveryQueue.test.ts`, `src/chat/ChatSession.delivery.test.ts`, `src/chat/SecondChatSession.delivery.test.ts` |
 | Shared contacts | `src/contacts/`, `src/chat/sharedContacts.test.tsx` |
 | Scheduling, visual review, profiles | `src/scheduling/`, `src/visual/`, `src/profile/` |

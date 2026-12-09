@@ -1,9 +1,8 @@
-import { expect, it, vi, afterEach } from 'vitest';
-import { inspectAudio, recordingMime } from './audio';
+import { expect, it } from 'vitest';
+import { inspectAudio, prepareRecording } from './audio';
 import { admittedAudioFixture } from './audio.test-support';
-afterEach(()=>vi.unstubAllGlobals());
-it('does not infer native recording support from the user agent',()=>{vi.stubGlobal('MediaRecorder',undefined);expect(recordingMime()).toBeNull();});
-it('requests only native MP4 AAC candidates',()=>{const supported=vi.fn((mime:string)=>mime==='audio/mp4');vi.stubGlobal('MediaRecorder',{isTypeSupported:supported});expect(recordingMime()).toBe('audio/mp4');expect(supported.mock.calls.every(([s])=>s.startsWith('audio/mp4'))).toBe(true);});
+import { AudioFailure, type AudioFailureKind } from './audioFailure';
+const kind = (run: () => unknown): AudioFailureKind | null => { try { run(); return null; } catch (error) { return error instanceof AudioFailure ? error.kind : null; } };
 it.each([new Uint8Array(),new Uint8Array([0x1a,0x45,0xdf,0xa3]),new TextEncoder().encode('not mp4'),new Uint8Array(16)])('rejects empty, WebM, renamed, and malformed bytes',b=>{expect(()=>inspectAudio(b.buffer,60000,2097152)).toThrow();});
 it('rejects oversized bytes before inspection',()=>{expect(()=>inspectAudio(new ArrayBuffer(100),60000,99)).toThrow();});
 it('rejects fragmented output even if labeled MP4',()=>{const b=new ArrayBuffer(8),v=new DataView(b);v.setUint32(0,8);new Uint8Array(b).set(new TextEncoder().encode('moof'),4);expect(()=>inspectAudio(b,60000,2097152)).toThrow();});
@@ -11,4 +10,67 @@ it('uses actual container duration and size rather than recording UI elapsed tim
   expect(inspectAudio(admittedAudioFixture(1500),60000,2097152)).toBe(1500);
   expect(()=>inspectAudio(admittedAudioFixture(60001),60000,2097152)).toThrow();
   expect(()=>inspectAudio(admittedAudioFixture(),60000,10)).toThrow();
+});
+it.each([
+  ['empty', new Uint8Array(), 'empty'],
+  ['WebM', new Uint8Array([0x1a,0x45,0xdf,0xa3,0,0,0,0,0,0]), 'format'],
+  ['Ogg', new TextEncoder().encode('OggS\0\u0002\0\0\0\0'), 'format'],
+  ['truncated MP4', new Uint8Array(admittedAudioFixture().slice(0,60)), 'malformed'],
+] as const)('classifies %s output by its bytes, never by a MIME label',(_case,bytes,expected)=>{
+  expect(kind(()=>prepareRecording(bytes.slice().buffer,60000,2097152))).toBe(expected);
+});
+it('classifies limits separately from container failures',()=>{
+  expect(kind(()=>prepareRecording(admittedAudioFixture(),60000,10))).toBe('too-large');
+  expect(kind(()=>prepareRecording(admittedAudioFixture(60001),60000,2097152))).toBe('too-long');
+});
+it('admits standard version-1 media headers and 64-bit chunk offsets with the same limits',()=>{
+  for (const layout of [{mediaHeaderVersion:1},{chunkOffsets:'co64'},{mediaHeaderVersion:1,chunkOffsets:'co64'}] as const) {
+    expect(inspectAudio(admittedAudioFixture(1500,layout),60000,2097152)).toBe(1500);
+    expect(kind(()=>inspectAudio(admittedAudioFixture(60001,layout),60000,2097152))).toBe('too-long');
+  }
+  // A 64-bit duration beyond exact integer range can never be admitted.
+  const huge=admittedAudioFixture(1000,{mediaHeaderVersion:1}), view=new DataView(huge), mdhd=new Uint8Array(huge).findIndex((_,i,b)=>String.fromCharCode(...b.slice(i,i+4))==='mdhd');
+  view.setUint32(mdhd+4+24,0xffffffff);expect(kind(()=>inspectAudio(huge,60000,2097152))).toBe('too-long');
+});
+it('rejects malformed version-1 headers, out-of-range chunk offsets and unknown header versions',()=>{
+  const at=(bytes: ArrayBuffer, type: string)=>new Uint8Array(bytes).findIndex((_,i,b)=>String.fromCharCode(...b.slice(i,i+4))===type)+4;
+  // Version 1 declared on a 24-byte (version-0 sized) header.
+  const shortV1=admittedAudioFixture();new Uint8Array(shortV1)[at(shortV1,'mdhd')]=1;expect(kind(()=>inspectAudio(shortV1,60000,2097152))).toBe('malformed');
+  const unknown=admittedAudioFixture();new Uint8Array(unknown)[at(unknown,'mdhd')]=2;expect(kind(()=>inspectAudio(unknown,60000,2097152))).toBe('malformed');
+  // co64 offset pointing outside the media data.
+  const outside=admittedAudioFixture(1000,{chunkOffsets:'co64'});new DataView(outside).setUint32(at(outside,'co64')+8,1);expect(kind(()=>inspectAudio(outside,60000,2097152))).toBe('malformed');
+  const unsafe=admittedAudioFixture(1000,{chunkOffsets:'co64'});new DataView(unsafe).setUint32(at(unsafe,'co64')+8,0xffffffff);expect(kind(()=>inspectAudio(unsafe,60000,2097152))).toBe('malformed');
+});
+it('admits a valid leading free-space box before ftyp through inspection and preparation',()=>{
+  const bytes=admittedAudioFixture(1500,{leadingFree:16});
+  expect(String.fromCharCode(...new Uint8Array(bytes).slice(4,8))).toBe('free');
+  expect(inspectAudio(bytes,60000,2097152)).toBe(1500);
+  const prepared=prepareRecording(bytes,60000,2097152);
+  expect(prepared.duration).toBe(1500); expect(prepared.bytes).toBe(bytes);
+  // The leading box does not relax limits or the chunk-offset check.
+  expect(kind(()=>prepareRecording(bytes,1000,2097152))).toBe('too-long');
+  const wrong=admittedAudioFixture(1000,{leadingFree:16}), at=new Uint8Array(wrong).findIndex((_,i,b)=>String.fromCharCode(...b.slice(i,i+4))==='stco')+4;
+  new DataView(wrong).setUint32(at+8,new DataView(wrong).getUint32(at+8)-24);expect(kind(()=>inspectAudio(wrong,60000,2097152))).toBe('malformed');
+});
+it('never accepts bytes merely because they contain the string ftyp',()=>{
+  const text=new TextEncoder();
+  for (const bytes of [text.encode('garbage ftypM4A isom payload'), text.encode('\0\0\0\u0010mdatftypM4A isom'), new Uint8Array([...new Uint8Array(admittedAudioFixture()).slice(8)])]) {
+    expect(kind(()=>prepareRecording(bytes.slice().buffer,60000,2097152))).toBe('format');
+    expect(kind(()=>inspectAudio(bytes.slice().buffer,60000,2097152))).toBe('format');
+  }
+  // A significant box before ftyp, and a box stream that breaks after a free-space box.
+  const moovFirst=new Uint8Array(admittedAudioFixture()); moovFirst.set(text.encode('moov'),4);
+  expect(kind(()=>prepareRecording(moovFirst.buffer,60000,2097152))).toBe('format');
+  const broken=new Uint8Array([0,0,0,8,...text.encode('free'),0xff,0xff,0xff,0xff,...text.encode('ftyp')]);
+  expect(kind(()=>prepareRecording(broken.buffer,60000,2097152))).toBe('malformed');
+});
+it.each(['stco','co64'] as const)('rejects a %s table whose declared count exceeds its physical entries, even with a valid first offset',table=>{
+  const layout={chunkOffsets:table}, at=(bytes: ArrayBuffer)=>new Uint8Array(bytes).findIndex((_,i,b)=>String.fromCharCode(...b.slice(i,i+4))===table)+4;
+  const valid=admittedAudioFixture(1000,layout); expect(inspectAudio(valid,60000,2097152)).toBe(1000);
+  for (const count of [2, 0xffffffff]) {
+    const truncated=admittedAudioFixture(1000,layout); new DataView(truncated).setUint32(at(truncated)+4,count);
+    expect(kind(()=>inspectAudio(truncated,60000,2097152))).toBe('malformed');
+  }
+  const none=admittedAudioFixture(1000,layout); new DataView(none).setUint32(at(none)+4,0);
+  expect(kind(()=>inspectAudio(none,60000,2097152))).toBe('empty');
 });
