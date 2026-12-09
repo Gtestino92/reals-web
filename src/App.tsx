@@ -20,6 +20,7 @@ import type { AdminHomeState } from './home/Home';
 import { ActivityNotifications, useActivityNotifications } from './notifications/useActivityNotifications';
 import { StartupBoundary, useStartupDestination } from './SessionLoading';
 import { readySessionIdentity, type ReadySessionIdentity } from './readySessionKey';
+import { UpdateNotice, useUpdateSafeSurface } from './update/UpdateProvider';
 
 const AdminGate = lazy(() => import('./admin/AdminGate'));
 
@@ -186,9 +187,20 @@ function ReadySession({ controller }: { controller: SessionController }) {
     });
   };
 
+  // Update safety: only a settled ACTIVE Home overview in this session may be reloaded. Every other state
+  // (chat, search, management surfaces, admin entry or view, unsaved forms incl. retained ones, pending
+  // Home reads, legal overlay) keeps the claim false; the claim is re-read at decision time.
+  const sessionPage = useRef<HTMLElement>(null);
+  useUpdateSafeSurface(() => {
+    const session = controller.getSnapshot();
+    return session.phase === 'ready' && session.profile?.status === 'ACTIVE' && !session.error && !session.adminWarning &&
+      homeReady && !chatActive && !managementActive && !blocked.current && !adminBlocked.current &&
+      currentHomeEntry.current.phase === 'ready' && navigation.destination === 'home' &&
+      !administrative && !displayingAdmin && !intent && !entryBusy && !adminLoadError;
+  }, sessionPage);
   const regularNavigation = administrative ? { ...navigation, destination: 'home' as const } : navigation;
-  return <ActivityNotifications.Provider value={notifications}><div hidden={displayingAdmin}><main className={chatShell ? 'chat-page' : 'login-page'}><section className={chatShell ? 'chat-shell' : 'login-panel'} aria-label={chatShell ? 'Conversación activa' : undefined} aria-labelledby={chatShell ? undefined : 'session-heading'}>
-    {!chatShell && <header className="login-header session-header"><div className="login-brand"><img className="login-seal" src={seal} alt="" width="54" height="54" /><h1 id="session-heading">Reals</h1><div className="brand-divider" aria-hidden="true"><span /></div></div>{!homeReady && state.adminEligible && <div className="session-admin-entry"><AdminEntry onClick={requestAdmin} pending={entryBusy || intent} disabled={guarded} /></div>}</header>}
+  return <ActivityNotifications.Provider value={notifications}><div hidden={displayingAdmin}><main ref={sessionPage} className={chatShell ? 'chat-page' : 'login-page'}><section className={chatShell ? 'chat-shell' : 'login-panel'} aria-label={chatShell ? 'Conversación activa' : undefined} aria-labelledby={chatShell ? undefined : 'session-heading'}>
+    {!chatShell && <header className="login-header session-header"><div className="login-brand"><img className="login-seal" src={seal} alt="" width="54" height="54" /><h1 id="session-heading">Reals</h1><div className="brand-divider" aria-hidden="true"><span /></div></div>{!homeReady && state.adminEligible && <div className="session-admin-entry"><AdminEntry onClick={requestAdmin} pending={entryBusy || intent} disabled={guarded} /></div>}</header>}{!chatShell && <UpdateNotice />}
     {homeReady ? <Home active={!displayingAdmin} offerInstallation={state.profile?.status === 'ACTIVE' && !administrative && !entryBusy && !intent} onAdmin={state.adminEligible ? requestAdmin : undefined} adminPending={entryBusy || intent} onAdminHomeState={reportAdminHomeState} onAdminNavigationBlockedChange={reportAdminBlocked} controller={controller} navigation={regularNavigation} onNavigationBlockedChange={reportRegularBlocked} onManagementActiveChange={setManagementActive} onChatActiveChange={setChatActive} onCompleteProfile={() => controller.retry()} /> : <Onboarding Home={Home} active={!displayingAdmin} onAdminNavigationBlockedChange={reportAdminBlocked} controller={controller} navigation={regularNavigation} onNavigationBlockedChange={reportRegularBlocked} onAccountAvailableChange={setSetupAccountAvailable} />}
     {entryBusy && <p role="status">Consultando acceso administrativo…</p>}
     {intent && homeReady && homeEntry.phase === 'checking' && access.phase === 'allowed' && !access.busy &&

@@ -2,8 +2,14 @@ import { devLegalFixtures } from './tools/dev-legal-fixtures.ts';
 import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import { pagesBuildRevision, validateBuildEnvironment } from './src/config/environment.ts';
+import { randomBytes } from 'node:crypto';
+import { pagesBuildRevision, resolveEnvironment, validateBuildEnvironment } from './src/config/environment.ts';
+import { pagesBuildIdentity, versionMarker } from './src/config/buildIdentity.ts';
 import { androidTunnelPlugin } from './tools/android-tunnel-monitor.ts';
+
+// One identity per build process: the compiled bundle and the emitted /version.json share it.
+const buildIdentity = pagesBuildIdentity(process.env, randomBytes(8).toString('hex'));
+let markerEnvironment: 'dev' | 'prod' | null = null;
 
 export default defineConfig({
   plugins: [
@@ -14,12 +20,19 @@ export default defineConfig({
         return {
           define: {
             'import.meta.env.VITE_REALS_BUILD_SHA': JSON.stringify(pagesBuildRevision(process.env)),
+            'import.meta.env.VITE_REALS_BUILD_ID': JSON.stringify(buildIdentity),
           },
         };
       },
       configResolved({ env }) {
         // Cloudflare metadata comes from the host process, outside Vite's mode-specific env files.
         validateBuildEnvironment(env, process.env);
+        const { name } = resolveEnvironment(env, true);
+        markerEnvironment = name === 'local' ? null : name;
+      },
+      generateBundle() {
+        // Only a build with trusted Pages metadata publishes a marker; others leave update detection off.
+        if (buildIdentity && markerEnvironment) this.emitFile({ type: 'asset', fileName: 'version.json', source: versionMarker(markerEnvironment, buildIdentity) });
       },
     },
     devLegalFixtures(),

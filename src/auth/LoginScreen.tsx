@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import seal from '../assets/reals-seal.png';
 import googleIcon from '../assets/google-g.png';
+import { UpdateNotice, useUpdateSafeSurface } from '../update/UpdateProvider';
 import './login.css';
 
 type AuthMode = 'signIn' | 'signUp';
@@ -83,12 +84,17 @@ export function LoginScreen({
     if (!authenticating && wasAuthenticating.current) modeOption.current?.focus({ preventScroll: true });
     wasAuthenticating.current = authenticating;
   }, [authenticating]);
+  // Update safety: only a stable, untouched sign-in form may be reloaded. Values are tested for emptiness
+  // only; the document check also refuses visible autofilled fields React has not received yet.
+  const page = useRef<HTMLElement>(null);
+  useUpdateSafeSurface(() => signIn && !email && !password && !keepSignedIn && !busy && error === null &&
+    passwordResetMessage === null && cooldown === 0, page);
   const resetLabel = passwordResetLoading
     ? 'Enviando...'
     : (cooldown > 0 ? `Reenviar en ${cooldown}s` : 'Olvidé mi contraseña');
 
   return (
-    <main className="login-page">
+    <main ref={page} className="login-page">
       <section className="login-panel" aria-label="Reals" onKeyDown={(event) => {
         // Browser Back keeps its normal navigation meaning. Escape switches
         // modes without adding or replacing a history entry.
@@ -98,6 +104,7 @@ export function LoginScreen({
         }
       }}>
         <LoginBrand />
+        <UpdateNotice />
         {authenticating ? <AuthenticationProgress /> : <>
           <fieldset className="login-modes" disabled={busy}>
             <legend className="login-visually-hidden">Acceso a Reals</legend>

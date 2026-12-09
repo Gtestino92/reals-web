@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -39,10 +39,14 @@ it('defines the baseline on every host and the exact report-only policy on DEV',
     '',
     'https://reals-web.pages.dev/*',
     `  Content-Security-Policy-Report-Only: ${policy}`,
+    '',
+    // The deployment marker is read on every update check; it must never come from an HTTP cache.
+    '/version.json',
+    '  Cache-Control: no-store',
   ]);
 });
 
-it('copies the Pages policy byte for byte into dist with the real Vite build', () => {
+it('copies the Pages policy into dist and emits a version marker matching the compiled build identity', () => {
   const temp = mkdtempSync(join(tmpdir(), 'reals-pages-headers-'));
   const dist = join(temp, 'dist');
   try {
@@ -58,6 +62,7 @@ it('copies the Pages policy byte for byte into dist with the real Vite build', (
         NODE_ENV: 'production',
         CF_PAGES: '1',
         CF_PAGES_BRANCH: 'development',
+        CF_PAGES_COMMIT_SHA: 'e4b3334d5636b4d7414cb85f7b13dbd1001f000c',
         VITE_REALS_ENVIRONMENT: 'dev',
         VITE_API_BASE_URL: 'https://reals-backend-dev.up.railway.app',
         VITE_FIREBASE_API_KEY: 'synthetic-key',
@@ -71,6 +76,13 @@ it('copies the Pages policy byte for byte into dist with the real Vite build', (
       },
     });
     expect(readFileSync(join(dist, '_headers'))).toEqual(readFileSync(source));
+    const marker = JSON.parse(readFileSync(join(dist, 'version.json'), 'utf8'));
+    expect(Object.keys(marker).sort()).toEqual(['build', 'environment', 'schema']);
+    expect(marker).toMatchObject({ schema: 1, environment: 'dev' });
+    expect(marker.build).toMatch(/^e4b3334d5636b4d7414cb85f7b13dbd1001f000c-[a-f0-9]{16}$/);
+    // The running bundle carries the same identity the marker publishes.
+    const bundle = readdirSync(join(dist, 'assets')).filter(name => name.endsWith('.js')).map(name => readFileSync(join(dist, 'assets', name), 'utf8')).join('\n');
+    expect(bundle).toContain(marker.build);
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }
