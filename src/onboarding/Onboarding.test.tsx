@@ -592,6 +592,23 @@ it('creates once under StrictMode and duplicate submit, restores DRAFT and activ
   fireEvent.click(screen.getByRole('button',{ name:'Activar perfil' })); await screen.findByRole('button',{ name:'Buscar chat' }); expect(user.reload).toHaveBeenCalledOnce(); expect(user.getIdToken).toHaveBeenCalledWith(true);
   expect(screen.getByRole('heading',{ name:'Inicio' })).toBeInTheDocument();
 });
+it('creates the profile in place without remounting the session shell or repeating its reads', async () => {
+  mount(); const form = await createForm();
+  const shell = screen.getByRole('heading', { name: 'Reals', level: 1 });
+  const before = fetcher.mock.calls.length;
+  fireEvent.submit(form);
+  await screen.findByRole('heading', { name: 'Completá tu perfil' });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Editar datos y preferencias' })).toBeEnabled());
+  expect(screen.getByRole('heading', { name: 'Reals', level: 1 })).toBe(shell);
+  expect(screen.queryByText('Preparando Reals…')).toBeNull();
+  const calls = fetcher.mock.calls.slice(before).map(([path, options]) => `${options?.method ?? 'GET'} ${String(path)}`);
+  // One creation, one verification of each read; no remount bootstrap (countries, profile, photos, Home again).
+  expect(calls.filter(call => call === 'POST /api/me/profile')).toHaveLength(1);
+  expect(calls.filter(call => call === 'GET /api/me/profile')).toHaveLength(1);
+  expect(calls.filter(call => call === 'GET /api/me/profile/photos')).toHaveLength(1);
+  expect(calls.filter(call => call === 'GET /api/reference/countries')).toHaveLength(0);
+  expect(calls.filter(call => call === 'GET /api/me/home')).toHaveLength(1);
+});
 it.each(['DRAFT','INACTIVE','ACTIVE'])('restores %s after reload', async status => { profile = { ...initialProfile,status }; mount(); await screen.findByRole('heading',{ name:status === 'ACTIVE' ? 'Inicio' : 'Completá tu perfil' }); expect(writes('POST')).toHaveLength(0); });
 it('records exactly the required legal action and version', async () => { satisfied = false; mount(); await screen.findByRole('heading',{ name:'Antes de continuar' }); fireEvent.click(await readerAction()); await screen.findByRole('heading',{ name:'Crear perfil' }); expect(JSON.parse(String(writes('POST')[0]?.[1]?.body))).toEqual({ documentType:'PRIVACY_NOTICE',documentVersion:'v1',action:'ACKNOWLEDGED' }); });
 it('recovers a stale legal version without silently accepting the new version', async () => { satisfied = false; mount(); await screen.findByRole('heading',{ name:'Antes de continuar' }); version = 'v2'; fireEvent.click(await readerAction()); await screen.findByText(/Versión v2/); expect(satisfied).toBe(false); expect(screen.queryByRole('button',{ name:'Confirmar lectura' })).toBeNull(); });
@@ -1637,6 +1654,26 @@ it('keeps photo deletion feedback independent after a profile save and preserves
   expect(writes('PATCH')).toHaveLength(1); expect(writes('DELETE')).toHaveLength(1);
 });
 
+it('keeps the photo verification on the critical path of a photo write in Tu perfil', async () => {
+  list = [initialPhoto]; vi.spyOn(window, 'confirm').mockReturnValue(true);
+  await openManagement('Tu perfil');
+  expect(await screen.findByRole('button', { name:'Eliminar foto 1' })).toBeEnabled();
+  const base = fetcher.getMockImplementation()!;
+  let photos!: (value: Response) => void;
+  fetcher.mockImplementation((path, options) => path === '/api/me/profile/photos' && (options?.method ?? 'GET') === 'GET'
+    ? new Promise(resolve => { photos = resolve; }) : base(path, options));
+  fireEvent.click(screen.getByRole('button', { name:'Eliminar foto 1' }));
+  await waitFor(() => expect(photos).toBeDefined());
+  expect(writes('DELETE')).toHaveLength(1);
+  // Profile, queue and legal are confirmed, but a photo write is not saved until its photo list is.
+  expect(screen.queryByText('Cambios guardados.')).toBeNull();
+  expect(screen.getByRole('button', { name:'Volver a Inicio' })).toBeDisabled();
+  await act(async () => photos(json(list)));
+  expect(await screen.findByText('Cambios guardados.')).toBeVisible();
+  expect(screen.queryByRole('button', { name:'Eliminar foto 1' })).toBeNull();
+  expect(screen.getByRole('button', { name:'Volver a Inicio' })).toBeEnabled();
+});
+
 it('allows leaving a cold read, retires its late response and starts fresh on re-entry', async () => {
   profile = { ...initialProfile, status: 'ACTIVE' }; mount();
   const entry = await screen.findByRole('button', { name: 'Tu perfil' });
@@ -1839,7 +1876,10 @@ it('retires photo metadata on departure and when a write needs authoritative rec
   fireEvent.click(within(form).getByRole('button', { name: 'Guardar cambios' }));
   await waitFor(() => expect(reads).toHaveLength(3));
   expect(reads[1]!.signal.aborted).toBe(true);
-  expect(screen.getByRole('button', { name: 'Volver a Inicio' })).toBeDisabled();
+  // A text-only save is verified by profile, queue and legal; photos are re-read off its critical path.
+  expect(await screen.findByText('Cambios guardados.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Volver a Inicio' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Eliminar foto 1' })).toBeNull();
   await act(async () => reads[2]!.resolve(json([])));
   expect(await screen.findByRole('button', { name: 'Agregar en posición 1' })).toBeEnabled();
   await act(async () => reads[1]!.resolve(json([initialPhoto])));
@@ -1992,7 +2032,7 @@ it('retires the whole Tu perfil admission batch on account replacement', async (
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('supersedes a pending Tu perfil resume and verifies a save in order', async () => {
+it('supersedes a pending Tu perfil resume and verifies a save with its independent reads together', async () => {
   await openManagement('Tu perfil');
   const form = await screen.findByRole('form', { name: 'Datos del perfil' });
   const base = fetcher.getMockImplementation()!;
@@ -2002,23 +2042,27 @@ it('supersedes a pending Tu perfil resume and verifies a save in order', async (
 
   fetcher.mockImplementation(base);
   const verification = holdManagementReads();
+  const before = fetcher.mock.calls.length;
   fireEvent.change(within(form).getByLabelText('Ciudad'), { target: { value: 'Rosario' } });
   fireEvent.submit(form);
-  await waitFor(() => expect(verification.has('/api/me/profile')).toBe(true));
+  // Profile, queue and legal start together, all after the PATCH; photos wait for the confirmed profile.
+  await expectManagementReadsStarted(verification);
+  const order = fetcher.mock.calls.slice(before).map(([path, options]) => `${options?.method ?? 'GET'} ${String(path)}`);
+  expect(order[0]).toBe('PATCH /api/me/profile');
+  expect(order.slice(1).sort()).toEqual(managementReadPaths.map(path => 'GET ' + path).sort());
   expect(writes('PATCH')).toHaveLength(1);
-  expect([...verification.keys()]).toEqual(['/api/me/profile']);
   for (const read of refresh.values()) expect(read.signal.aborted).toBe(true);
   expect(screen.getByRole('button', { name: 'Volver a Inicio' })).toBeDisabled();
-
-  await act(async () => verification.get('/api/me/profile')!.finish(json(profile)));
-  await waitFor(() => expect(verification.has('/api/matchmaking/queue')).toBe(true));
-  expect([...verification.keys()]).toEqual(['/api/me/profile', '/api/matchmaking/queue']);
-  await act(async () => verification.get('/api/matchmaking/queue')!.finish(json({ userId: 'u', inQueue: false })));
-  await expectManagementReadsStarted(verification);
+  // Each read is required: the save is not confirmed while any of them is pending.
+  await act(async () => { verification.get('/api/me/profile')!.finish(json(profile)); verification.get('/api/matchmaking/queue')!.finish(json({ userId: 'u', inQueue: false })); });
   expect(screen.queryByText('Cambios guardados.')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Volver a Inicio' })).toBeDisabled();
   await act(async () => finishManagementReads(verification));
   expect(await screen.findByText('Cambios guardados.')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Volver a Inicio' })).toBeEnabled();
+  // The photo list is still re-read, once, after the confirmed profile installs.
+  await waitFor(() => expect(fetcher.mock.calls.slice(before).filter(([path]) => path === '/api/me/profile/photos')).toHaveLength(1));
+  expect(fetcher.mock.calls.slice(before)).toHaveLength(6);
   await act(async () => finishManagementReads(refresh, { ...initialProfile, status: 'ACTIVE', displayName: 'Obsoleta' }));
   expect(screen.getByLabelText('Ciudad')).toHaveValue('Rosario');
   expect(within(form).getByLabelText('Nombre visible')).toHaveValue('Ana');

@@ -19,6 +19,7 @@ import { Home, AdminEntry } from './home/Home';
 import type { AdminHomeState } from './home/Home';
 import { ActivityNotifications, useActivityNotifications } from './notifications/useActivityNotifications';
 import { StartupBoundary, useStartupDestination } from './SessionLoading';
+import { readySessionIdentity, type ReadySessionIdentity } from './readySessionKey';
 
 const AdminGate = lazy(() => import('./admin/AdminGate'));
 
@@ -47,11 +48,14 @@ function SessionApp({ controller }: { controller: SessionController }) {
 function SessionDestination({ controller, state }: { controller: SessionController; state: SessionSnapshot }) {
   const restoring = state.phase === 'checking' || (state.phase === 'loading' && state.operation === null);
   const starting = useStartupDestination(!['checking', 'loading', 'authenticating', 'ready'].includes(state.phase));
+  // Derived during render from the previous mounted identity; the computation is idempotent under StrictMode.
+  const readyIdentity = useRef<ReadySessionIdentity | null>(null);
+  readyIdentity.current = state.phase === 'ready' ? readySessionIdentity(readyIdentity.current, state.account?.id, state.profile?.id, controller.sessionGeneration) : null;
   useLayoutEffect(() => {
     // An explicit login always starts in ordinary Reals, even after a direct /admin URL.
     if (state.phase === 'login' || state.phase === 'authenticating') window.history.replaceState(null, '', '/');
   }, [state.phase]);
-  if (state.phase === 'ready') return <LegalSession key={JSON.stringify([state.account?.id, controller.sessionGeneration])} controller={controller}><ReadySession key={`${state.account?.id}/${state.profile?.id}`} controller={controller} /></LegalSession>;
+  if (state.phase === 'ready') return <LegalSession key={JSON.stringify([state.account?.id, controller.sessionGeneration])} controller={controller}><ReadySession key={readyIdentity.current?.key} controller={controller} /></LegalSession>;
   // Keep the manual login form mounted across a failed provider attempt.
   // Recovery screens take focus on mount, after the boundary becomes visible.
   const loginScreen = ['loading', 'login', 'authenticating'].includes(state.phase);
