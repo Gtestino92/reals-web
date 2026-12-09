@@ -1,10 +1,10 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { AudioPolicy } from './contracts';
-import { prepareRecording } from './audio';
-import { AUDIO_FAILURE_COPY, AudioFailure, errorName, failureKind, type AudioFailureKind } from './audioFailure';
+import { detectContainer, prepareRecording } from './audio';
+import { admissionDetail, AUDIO_FAILURE_COPY, AudioFailure, errorName, failureKind, type AdmissionContext, type AudioFailureKind } from './audioFailure';
 import { microphoneAcquiredHere, noteMicrophoneAcquired, PERMISSION_LABEL, readMicrophonePermission, watchMicrophonePermission, type MicrophonePermission } from './microphonePermission';
-import { microphoneFailure, recorderCandidates, recordingCapability, startRecorder } from './recording';
+import { microphoneFailure, recorderCandidates, recordingCapability, startRecorder, type RecorderCandidate } from './recording';
 import { ChatIcon } from './ChatIcon';
 import { preserveTextDraftFocus } from './ChatControls';
 import { MessageAudio, stopAudioWithin } from './MessageAudio';
@@ -111,7 +111,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   const [enablePanel, setEnablePanel] = useState<'needed' | 'busy' | 'done' | null>(null);
   /** Last known permission state; read without ever prompting. */
   const permission = useRef<MicrophonePermission>('unknown');
-  /** Technical detail for the current acquisition failure only (error name and permission state, no personal data). */
+  /**
+   * Technical detail for the current acquisition or admission failure only: error name and permission state, or the
+   * admission code, recorder MIME labels, detected container and byte count. Never audio, device identifiers or exception text.
+   */
   const [diagnostic, setDiagnostic] = useState<{ message: string; detail: string } | null>(null);
   /** Stopped recorders whose bytes belong to a delivery reservation, not to this composer. */
   const detached = useRef(new Map<MediaRecorder, AudioHandoff>());
@@ -226,6 +229,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const message = AUDIO_FAILURE_COPY[kind];
     setError(message); setDiagnostic({ message, detail: `Detalle técnico: ${name || 'sin nombre'} · permiso ${PERMISSION_LABEL[state]}` });
   };
+  /** A rejected recording: its message plus the bounded admission detail (WEB-AUDIO-03), shown beside it. */
+  const admissionFailed = (message: string, failure: unknown, context: AdmissionContext) => {
+    setError(message); setDiagnostic({ message, detail: admissionDetail(failure, context) });
+  };
   /** A denial is refined by the state the browser reports afterwards, never by its localized message. */
   const deniedState = async (failure: unknown) => {
     if (errorName(failure) !== 'NotAllowedError') return permission.current;
@@ -262,7 +269,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     if (!startable()) return;
     // A denied permission is not requested again: the browser would refuse without asking.
     if (permission.current === 'denied') { setAnnouncement(''); setEnablePanel(null); acquisitionFailed('blocked', 'no se solicitó'); return; }
-    const generation = ++r.generation; changePhase('permission'); setError(''); setAnnouncement(''); setEnablePanel(null);
+    const generation = ++r.generation; changePhase('permission'); setError(''); setDiagnostic(null); setAnnouncement(''); setEnablePanel(null);
     r.holdGeneration = mode === 'hold' ? generation : -1;
     stopAudioWithin(document);
     let stream: MediaStream;
@@ -285,7 +292,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     r.stream = stream;
     let started = 0;
     /** Installed on each candidate before start(); only the recorder that becomes `r.recorder` is ever owned. */
-    const wire = (recorder: MediaRecorder) => {
+    const wire = (recorder: MediaRecorder, candidate: RecorderCandidate) => {
       const owns = () => r.alive && generation === r.generation && r.recorder === recorder;
       const handoff = () => detached.current.get(recorder);
       const chunks: Blob[] = []; let size = 0;
@@ -294,8 +301,8 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       if (mode === 'hold') minimums.current.set(recorder, HOLD_MINIMUM_MS);
       const release = (kind: AudioFailureKind) => {
         const reserved = handoff();
-        if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(detachedFailure(kind)); }
-        else if (owns()) { cancel(); setError(AUDIO_FAILURE_COPY[kind]); }
+        if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) { setError(detachedFailure(kind)); setDiagnostic(null); } }
+        else if (owns()) { cancel(); setError(AUDIO_FAILURE_COPY[kind]); setDiagnostic(null); }
       };
       recorder.ondataavailable = event => {
         if (!owns() && !handoff()) return;
@@ -312,12 +319,16 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
         // its bytes are dropped. The generation moves on, so the later release neither sends nor restarts it.
         if (!reserved && mode === 'hold' && r.phase === 'recording') { retireHoldView(null); cancel(); setError(HOLD_COPY.interrupted); return; }
         if (!reserved) { changePhase('checking'); releaseTracks(); }
+        // Diagnostic labels only: the configuration that started, the recorder's own MIME label, then container and size.
+        let context: AdmissionContext = { requested: candidate.mimeType, actual: recorder.mimeType };
         try {
           // The native MIME label is metadata only; the bytes decide admission.
           const native = new Blob(chunks, { type: recorder.mimeType }), limit = settings.current.policy?.maxFileSizeBytes;
-          if (!native.size) throw new AudioFailure('empty');
-          if (limit !== undefined && native.size > limit) throw new AudioFailure('too-large');
+          context = { ...context, bytes: native.size };
+          if (!native.size) throw new AudioFailure('empty', 'empty');
+          if (limit !== undefined && native.size > limit) throw new AudioFailure('too-large', 'size');
           const bytes = await native.arrayBuffer(), current = settings.current.policy;
+          context = { ...context, container: detectContainer(bytes) };
           if (reserved ? handoff() !== reserved : !owns()) return;
           if (!current?.enabled || current.remainingMessages === 0) {
             if (reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError('Los audios ya no están disponibles en este chat. El audio no se envió.'); }
@@ -344,15 +355,15 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
         } catch (failure) {
           const kind = failureKind(failure, 'malformed');
           // Abandon only a reservation this recording still holds: never one already fulfilled or released.
-          if (reserved) { if (handoff() === reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) setError(detachedFailure(kind)); } }
-          else if (owns()) setError(AUDIO_FAILURE_COPY[kind]);
+          if (reserved) { if (handoff() === reserved) { detached.current.delete(recorder); reserved.abandon(); if (r.alive) admissionFailed(detachedFailure(kind), failure, context); } }
+          else if (owns()) admissionFailed(AUDIO_FAILURE_COPY[kind], failure, context);
         }
         finally { if (!reserved && owns()) { r.recorder = null; changePhase('idle'); } }
       };
     };
     try {
-      // Keep one recording segment. Chrome's timesliced fragments can contain
-      // decode-time gaps at each cut; do not rewrite that timing or transcode.
+      // Keep one recording segment (no timeslice). Fragment boundaries inside it may still carry small decode-time
+      // gaps (Chrome Android); mp4Recording.ts admits only bounded ones and preserves their timing, never transcoding.
       // Duration still stops locally; binary size/duration are checked before upload.
       r.recorder = startRecorder(stream, recorderCandidates(), wire);
     } catch (failure) {

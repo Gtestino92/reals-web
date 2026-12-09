@@ -60,20 +60,20 @@ const live = (stream: MediaStream) => stream.getTracks().some(track => track.rea
 
 /**
  * Start exactly one recorder on an already acquired stream, trying candidates in order.
- * `wire` installs the handlers before `start()`; a failed candidate is detached and stopped
+ * `wire` installs the handlers before `start()` and learns which configuration it serves (diagnostics only); a failed candidate is detached and stopped
  * without releasing the shared stream, which stays owned by the caller. Only constructor or
  * synchronous `start()` option failures fall back; security, state and stream failures stop
  * negotiation. Nothing is retried once a recorder reports the `recording` state, and negotiation
  * aborts (`initialization`) when a failed candidate cannot be shown to be inactive, so two recorders
  * never share the stream. The caller then releases every track; nothing requests permission again.
  */
-export function startRecorder(stream: MediaStream, candidates: readonly RecorderCandidate[], wire: (recorder: MediaRecorder) => void): MediaRecorder {
+export function startRecorder(stream: MediaStream, candidates: readonly RecorderCandidate[], wire: (recorder: MediaRecorder, candidate: RecorderCandidate) => void): MediaRecorder {
   for (const candidate of candidates) {
     if (!live(stream)) throw new AudioFailure('interrupted');
     let recorder: MediaRecorder | null = null;
     try {
       recorder = new MediaRecorder(stream, candidate);
-      wire(recorder);
+      wire(recorder, candidate);
       recorder.start();
       if (recorder.state === 'recording') return recorder;
     } catch (error) {
