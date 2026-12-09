@@ -8,6 +8,7 @@ import { StrictMode } from 'react';
 import { MessageAudio } from './MessageAudio';
 import { replyPreview } from './ReplyQuote';
 import type { ReservationOutcome } from './audioReservation';
+import { AUDIO_FAILURE_COPY } from './audioFailure';
 type Options={mimeType?:string;audioBitsPerSecond?:number};
 class Recorder {
   static isTypeSupported:((type:string)=>boolean)|undefined = () => true;
@@ -407,19 +408,21 @@ const domError = (name: string) => new DOMException('synthetic', name);
 const record = async () => { fireEvent.click(screen.getByRole('button', { name: 'Grabar audio' })); await screen.findByRole('timer'); };
 
 it.each([
-  ['MediaRecorder is missing', () => vi.stubGlobal('MediaRecorder', undefined), 'Este navegador no permite grabar audio'],
-  ['getUserMedia is missing', () => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined }), 'Este navegador no permite grabar audio'],
-  ['the context is insecure', () => vi.stubGlobal('isSecureContext', false), 'conexión segura (HTTPS)'],
-] as const)('explains visibly and accessibly, without requesting the microphone, when %s', (_case, arrange, copy) => {
+  ['MediaRecorder is missing', () => vi.stubGlobal('MediaRecorder', undefined), 'unsupported'],
+  ['getUserMedia is missing', () => Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: undefined }), 'unsupported'],
+  ['the context is insecure', () => vi.stubGlobal('isSecureContext', false), 'insecure'],
+] as const)('explains visibly and accessibly, without requesting the microphone, when %s', (_case, arrange, kind) => {
+  // Exact copy strings: no regular expressions built from text.
+  const copy = AUDIO_FAILURE_COPY[kind];
   arrange(); mount();
   const mic = screen.getByRole('button', { name: 'Grabar audio' });
-  expect(mic).toBeDisabled(); expect(mic).toHaveAccessibleDescription(new RegExp(copy.replace(/[()]/g, '\\$&')));
+  expect(mic).toBeDisabled(); expect(mic).toHaveAccessibleDescription(copy);
   // Visible on touch devices, not only in the disabled button's tooltip.
-  expect(screen.getByText(new RegExp(copy.replace(/[()]/g, '\\$&')), { selector: 'p' })).toBeVisible();
+  expect(screen.getByText(copy, { selector: 'p' })).toBeVisible();
   expect(screen.queryByText(/audios? disponibles/)).toBeNull();
   fireEvent.click(mic); expect(get).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Ocultar aviso de audio' }));
-  expect(screen.queryByText(new RegExp(copy.replace(/[()]/g, '\\$&')), { selector: 'p' })).toBeNull();
+  expect(screen.queryByText(copy, { selector: 'p' })).toBeNull();
 });
 it('keeps the established Chromium MP4/AAC configuration as the first and only attempt when it works', async () => {
   mount(); await record();
