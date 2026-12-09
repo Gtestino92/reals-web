@@ -316,6 +316,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   const mode = phase === 'recording' ? 'recording' : phase === 'checking' ? 'checking' : draft ? 'draft' : 'idle';
   const previousMode = useRef(mode);
   useLayoutEffect(() => {
+    // Ownership kept across a focus fixup lasts only while its control stays disabled: enabled again without
+    // focus (permission denied or cancelled), it is no longer where the person's focus is.
+    const kept = focused.current;
+    if (kept?.isConnected && kept !== document.activeElement && !kept.matches(':disabled')) focused.current = null;
     if (previousMode.current === mode) return;
     previousMode.current = mode;
     // Only a composer control this switch removed, with focus fallen to the document, is handed on; the text
@@ -335,6 +339,9 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const target = event.target, next = event.relatedTarget;
     if (next instanceof Node && root.current?.contains(next)) return;
     if (next) { focused.current = null; return; }
+    // Focus fixup: a control the composer itself disabled (the microphone while permission is pending) loses
+    // focus without the person moving it, and keeps ownership for the mode switch that later removes it.
+    if (target.matches(':disabled')) return;
     // Focus moving to nothing is either an intentional blur (the control is still there) or the removal a
     // mode switch performs (the control is gone): only the latter keeps ownership for the hand-off.
     queueMicrotask(() => { if (target.isConnected && focused.current === target) focused.current = null; });

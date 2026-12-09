@@ -6,7 +6,7 @@ This is the current validation policy for Reals Web. It follows [AGENTS.md](../A
 
 | Stage | What to run | Notes |
 | --- | --- | --- |
-| During implementation | `npm run test:focused -- <test-file paths>` for the smallest relevant set. | The wrapper (`tools/test-focused.mjs`) refuses a call without an existing test path, so an iterative command cannot run the whole suite by accident. `npm run test:watch -- <paths>` is available for interactive work. |
+| During implementation | `npm run test:focused -- <test-file paths>` for the smallest relevant set. | The wrapper (`tools/test-focused.mjs`) refuses a call without an existing test path, so an iterative command cannot run the whole suite by accident. `npm run test:watch -- <paths>` is available for interactive work. Run `npm ci` after every lockfile change: a stale `node_modules` (for example jsdom 30 instead of the locked 31, which runs the HTML focus-fixup rule) can pass or fail differently from CI. |
 | After meaningful TypeScript changes | `npm run typecheck` | Covers application, tests and configuration. |
 | Import structure changes | `npm run check:architecture` | Run when adding modules, moving code between folders, or adding lazy/dynamic imports. Rules and limits: [frontend architecture](frontend-architecture.md#dependency-rules-and-the-architecture-check). Guard tests: `npm run test:focused -- tools/check-cycles.test.mjs`. |
 | Build | `npm run build` only when the change requires it (build configuration, environment validation, legal publication, headers) or when explicitly requested. | `build` repeats typecheck. A local build needs explicit public settings: use the synthetic values from the CI build step, or a valid remote configuration with both local-only flags (`VITE_FIREBASE_APP_CHECK_DEBUG`, `VITE_LOCAL_FIREBASE_EMAIL_AUTO_VERIFICATION`) set to `false`. See [deployment](deployment.md). |
@@ -211,7 +211,7 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Do: play it.
    - Expect: it plays after a silent renewal, or shows a retry that works.
 10. *Mode-switch focus (M9-R).*
-    - Do: with the keyboard, start a recording, stop it, and send from the preview.
+    - Do: with the keyboard, start a recording, stop it, and send from the preview; once more with the microphone permission prompt open, then allow.
     - Expect: focus moves to the next control each time and never jumps into the text draft.
 11. *B1-R exit deadline* **[deadline]**.
     - Do: request an ordinary exit when the chat deadline is already due.

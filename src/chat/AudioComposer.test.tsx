@@ -89,6 +89,30 @@ it('never restores composer focus for a mode switch caused by the document becom
   visibility.mockReturnValue('visible');fireEvent(document,new Event('visibilitychange'));await act(async()=>{});
   expect(document.body).toHaveFocus();expect(send).not.toHaveBeenCalled();visibility.mockRestore();
 });
+/** A pending permission prompt and a rendering update that runs the HTML focus-fixup rule on the disabled microphone. */
+async function focusFixupDuringPermission(){
+  let grant:((stream:unknown)=>void)|undefined,deny:((error:unknown)=>void)|undefined;
+  get.mockImplementation(()=>new Promise((resolve,reject)=>{grant=resolve;deny=reject;}));
+  mount();const mic=screen.getByRole('button',{name:'Grabar audio'});mic.focus();fireEvent.click(mic);
+  expect(mic).toBeDisabled();expect(mic).toHaveFocus();
+  // The next rendering update runs animation frames, then the focus-fixup rule: the disabled control loses focus.
+  await act(()=>new Promise<void>(resolve=>{requestAnimationFrame(()=>resolve());}));
+  expect(document.activeElement,'focus fixup needs the lockfile jsdom (31+): reinstall with npm ci').toBe(document.body);
+  return {mic,grant:()=>act(async()=>{grant?.({getTracks:()=>[{stop}]});}),deny:()=>act(async()=>{deny?.(new DOMException('denied','NotAllowedError'));})};
+}
+it('focus fixup while permission is pending keeps ownership, so the recording hands focus to Detener',async()=>{
+  const prompt=await focusFixupDuringPermission();
+  await prompt.grant();
+  expect(screen.getByRole('timer')).toBeVisible();expect(screen.getByRole('button',{name:'Detener'})).toHaveFocus();
+});
+it('ownership kept across focus fixup ends when the microphone is enabled again without focus',async()=>{
+  const prompt=await focusFixupDuringPermission();
+  await prompt.deny();
+  expect(screen.getByRole('alert')).toHaveTextContent('Permití su uso');expect(prompt.mic).toBeEnabled();expect(document.body).toHaveFocus();
+  // A later recording started without focusing the control (a tap that does not focus buttons) takes no focus.
+  get.mockResolvedValue({getTracks:()=>[{stop}]});fireEvent.click(prompt.mic);await screen.findByRole('timer');
+  expect(document.body).toHaveFocus();
+});
 it('a replaced composer owner never takes focus from its predecessor',async()=>{
   const props={policy:chatFixture().audioPolicy,disabled:false,onSend:send,reserve,onDirtyChange:()=>{}};
   const view=render(<AudioComposer key="one" {...props}/>);
