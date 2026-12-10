@@ -2,8 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import type { PointerEvent, ReactNode } from 'react';
 
 const threshold = 60;
-const nestedControl = (target: EventTarget) => target instanceof Element &&
-  !!target.closest('button,a,audio,input,textarea,select,label,summary,[contenteditable],[role=button],[role=link]');
+const controls = 'button,a,audio,input,textarea,select,label,summary,[contenteditable],[role=button],[role=link]';
+// Message links (MessageText) are part of the bubble: a swipe that starts on one still replies.
+const messageLink = (target: EventTarget | null) => target instanceof Element && !!target.closest('a[data-message-link]');
+const nestedControl = (target: EventTarget) => {
+  const control = target instanceof Element ? target.closest(controls) : null;
+  return !!control && !control.matches('a[data-message-link]');
+};
 export function resistedReplyOffset(distance: number) {
   const raw = Math.max(0, Math.min(distance, threshold * 2.5));
   return raw <= threshold ? raw : threshold + (raw - threshold) * .2;
@@ -16,7 +21,9 @@ export function ReplySwipe({ enabled, label, onReply, children, className = '', 
   const mouseTap = useRef(false);
   const firstMouseClick = useRef(false);
   const root = useRef<HTMLDivElement>(null);
-  const gesture = useRef<{ id: number; x: number; y: number; raw: number; horizontal: boolean } | null>(null);
+  // A swipe that became horizontal must not also activate the link it started on.
+  const swiped = useRef(false);
+  const gesture = useRef<{ id: number; x: number; y: number; raw: number; horizontal: boolean; captured: boolean } | null>(null);
   const [offset, setOffset] = useState(0), [dragging, setDragging] = useState(false);
   const reset = () => {
     const active = gesture.current;
@@ -34,17 +41,21 @@ export function ReplySwipe({ enabled, label, onReply, children, className = '', 
     };
   }, [enabled]);
   const down = (event: PointerEvent<HTMLDivElement>) => {
-    mouseTap.current = false;
+    mouseTap.current = false; swiped.current = false;
     if (!enabled || !event.isPrimary || event.button !== 0) return;
     if (gesture.current) { reset(); return; }
     if (nestedControl(event.target)) return;
     // Shift-drag keeps native text selection. Ordinary right drags, including
     // those starting on text, reply. Left drags stay native.
     if (event.pointerType === 'mouse' && event.shiftKey) return;
-    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, raw: 0, horizontal: false };
+    // A captured pointer's click goes to the capturing owner, not the link, and
+    // a long-press menu needs the link as its target: links capture only once
+    // the gesture is horizontal. Touch keeps its implicit capture meanwhile.
+    const link = messageLink(event.target);
+    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, raw: 0, horizontal: false, captured: !link };
     // Capture before the first move: a fast pointer can already be outside a
     // short bubble when that move is dispatched. Native pan-y can still cancel.
-    event.currentTarget.setPointerCapture(event.pointerId);
+    if (!link) event.currentTarget.setPointerCapture(event.pointerId);
   };
   const move = (event: PointerEvent<HTMLDivElement>) => {
     const active = gesture.current;
@@ -55,6 +66,7 @@ export function ReplySwipe({ enabled, label, onReply, children, className = '', 
       if (Math.abs(dx) < 8) return;
       if (dx <= 0 || dx <= Math.abs(dy) * 1.5) { reset(); return; }
       active.horizontal = true;
+      if (!active.captured) { active.captured = true; event.currentTarget.setPointerCapture(event.pointerId); }
       if (event.pointerType === 'mouse') window.getSelection()?.removeAllRanges();
       setDragging(true);
     }
@@ -72,8 +84,15 @@ export function ReplySwipe({ enabled, label, onReply, children, className = '', 
       const horizontal = active.horizontal || (dx >= 8 && dx > Math.abs(dy) * 1.5);
       const select = enabled && horizontal && dx >= threshold;
       mouseTap.current = mouseDoubleClick && event.pointerType === 'mouse' && !event.shiftKey && !horizontal && Math.abs(dx) < 8 && Math.abs(dy) < 8;
+      swiped.current = horizontal;
       reset();
       if (select) onReply();
+    }} onClickCapture={event => {
+      // Completed or cancelled swipes never navigate. Keyboard activation (detail 0) is never a swipe.
+      if (!swiped.current) return;
+      swiped.current = false;
+      if (event.detail === 0) return;
+      event.preventDefault(); event.stopPropagation();
     }} onClick={mouseDoubleClick ? event => {
       const eligible = enabled && mouseTap.current && !event.shiftKey && !nestedControl(event.target);
       mouseTap.current = false;
