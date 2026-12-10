@@ -1,7 +1,7 @@
 import { confirmSignOut } from '../test/signOut';
 import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AccountSection } from './AccountSection';
 import { controllerFixture } from '../chat/fixtures';
 import { ApiError } from '../auth/api';
@@ -126,12 +126,58 @@ it('never repeats an uncertain deletion or bypasses its lock through Notificatio
   // Notifications cannot bypass a pending-deletion recovery lock.
   fireEvent.click(screen.getByRole('button', { name: 'Notificaciones' })); expect(controller.request).toHaveBeenCalledOnce();
 });
-it('shows the development Cafecito link with the voluntary copy and external-link protections', () => {
-  mount();
+function hosted(name: 'dev' | 'prod') {
+  vi.stubEnv('DEV', false);
+  vi.stubEnv('PROD', true);
+  vi.stubEnv('VITE_REALS_ENVIRONMENT', name);
+  vi.stubEnv('VITE_API_BASE_URL', 'https://api.example-reals.app');
+  vi.stubEnv('VITE_FIREBASE_APP_CHECK_DEBUG', 'false');
+  vi.stubEnv('VITE_LOCAL_FIREBASE_EMAIL_AUTO_VERIFICATION', 'false');
+}
+function expectCafecito() {
   expect(screen.getByRole('region', { name: 'Apoyar Reals' })).toHaveTextContent('aporte voluntario. No te da beneficios dentro de la app.');
   const link = screen.getByRole('link', { name: 'Apoyar en Cafecito' });
   expect(link).toHaveAttribute('href', 'https://cafecito.app/reals-app');
   expect(link).toHaveAttribute('target', '_blank');
   expect(link).toHaveAttribute('rel', 'noopener noreferrer');
   expect(link).toHaveAttribute('referrerpolicy', 'no-referrer');
+}
+describe('Cafecito visibility by Reals environment', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it('shows the link on the local Vite server with the voluntary copy and external-link protections', () => {
+    vi.stubEnv('DEV', true);
+    vi.stubEnv('PROD', false);
+    vi.stubEnv('VITE_REALS_ENVIRONMENT', 'local');
+    mount();
+    expectCafecito();
+  });
+  it('shows the link in a hosted DEV production-mode build (Vite DEV=false)', () => {
+    hosted('dev');
+    mount();
+    expect(import.meta.env.DEV).toBe(false);
+    expectCafecito();
+  });
+  it('hides the link in production', () => {
+    hosted('prod');
+    mount();
+    expect(screen.queryByRole('region', { name: 'Apoyar Reals' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Apoyar en Cafecito' })).toBeNull();
+  });
+  it('hides the link when the environment cannot be resolved', () => {
+    hosted('dev');
+    vi.stubEnv('VITE_API_BASE_URL', '');
+    mount();
+    expect(screen.queryByRole('link', { name: 'Apoyar en Cafecito' })).toBeNull();
+  });
+  it.each([
+    ['legal-only', { legalOnly: true }],
+    ['setup', { setup: true }],
+  ] as const)('keeps the link hidden in %s mode on hosted DEV', (_mode, restriction) => {
+    hosted('dev');
+    render(<ActivityNotifications.Provider value={null}><AccountSection controller={controller} disabled={false} {...restriction}/></ActivityNotifications.Provider>);
+    if ('setup' in restriction) fireEvent.click(screen.getByRole('button', { name: 'Cuenta' }));
+    expect(screen.getByRole('button', { name: 'Eliminar cuenta' })).toBeVisible();
+    expect(screen.queryByRole('link', { name: 'Apoyar en Cafecito' })).toBeNull();
+  });
 });
