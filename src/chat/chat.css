@@ -301,6 +301,19 @@
 .chat-message-row.outgoing > .reply-swipe { max-width:min(560px, 85%); }
 .chat-message-row .chat-message { max-width:100%; box-sizing:border-box; padding:4px 10px; }
 .chat-message-row .chat-message p { margin:0; }
+/* WEB-LINKS-01: links keep the bubble's text color; long URLs wrap with the bubble (overflow-wrap:anywhere). */
+.chat-link { color:inherit; text-decoration:underline; text-decoration-color:var(--color-secondary); text-decoration-thickness:1px; text-underline-offset:2px; }
+.chat-link:hover { text-decoration-thickness:2px; }
+.chat-link-preview { display:block; width:280px; max-width:100%; box-sizing:border-box; margin:6px 0 2px; overflow:hidden; border:1px solid color-mix(in srgb, var(--color-outline) 42%, transparent); border-radius:12px; background:color-mix(in srgb, var(--color-on-surface) 6%, transparent); color:inherit; text-decoration:none; }
+/* The frame is reserved before the thumbnail loads, so loading or failure never moves the timeline. */
+.chat-link-preview-media { position:relative; display:grid; place-items:center; aspect-ratio:16 / 9; background:color-mix(in srgb, var(--color-on-surface) 12%, transparent); }
+.chat-link-preview-media img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+.chat-link-preview-play { position:relative; display:grid; place-items:center; width:48px; height:34px; border-radius:10px; background:#e5191e; color:#fff; box-shadow:0 1px 4px #0006; }
+.chat-link-preview-play svg { width:24px; height:24px; fill:currentColor; }
+.chat-link-preview-label { display:block; padding:4px 10px 6px; font-size:.8rem; font-weight:600; letter-spacing:.01em; }
+.chat-link-preview:hover .chat-link-preview-label { text-decoration:underline; }
+@media (max-height:480px) { .chat-link-preview { width:200px; } }
+@media (forced-colors:active) { .chat-link-preview { border-color:LinkText; } .chat-link-preview-play { background:LinkText; color:Canvas; } }
 .chat-message-row.outgoing time, .chat-delivery { min-inline-size:10ch; font-size:.8rem; font-variant-numeric:tabular-nums; }
 .chat-audio-pending {
   min-height: 44px;

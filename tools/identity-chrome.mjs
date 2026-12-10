@@ -5,6 +5,7 @@ import { mkdtemp, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // `args`: extra Chromium switches for one harness (for example a fake microphone); none by default.
+// `run` receives `call`, `evaluate` and the page `socket` (for harnesses that observe CDP events).
 export async function withIdentityChrome(run, { visible = false, scale = 1, appUrl, args = [] } = {}) {
   const directory = await mkdtemp(join(tmpdir(),'reals-identity-'));
   const chrome = spawn(process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',[
@@ -29,6 +30,6 @@ export async function withIdentityChrome(run, { visible = false, scale = 1, appU
     const call=(method,params={})=>new Promise((resolve,reject)=>{const key=++id;pending.set(key,{resolve,reject});socket.send(JSON.stringify({id:key,method,params}));});
     const evaluate=async expression=>{const result=await call('Runtime.evaluate',{expression,awaitPromise:true,returnByValue:true});if(result.exceptionDetails)throw Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);return result.result.value;};
     await captureDiagnostics(socket, call, 'identity/ux');
-    await run({call,evaluate});
+    await run({call,evaluate,socket});
   } finally { socket?.close();chrome.kill(); }
 }
