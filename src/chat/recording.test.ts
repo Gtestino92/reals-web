@@ -50,10 +50,12 @@ const stream = (ended = false) => ({ getTracks: () => [{ readyState: ended ? 'en
 it('wires each candidate before start() and returns the first recorder that is actually recording', () => {
   Fake.refuse = options => options.audioBitsPerSecond ? 'NotSupportedError' : null;
   vi.stubGlobal('MediaRecorder', Fake);
-  const wired: unknown[] = [];
-  const recorder = startRecorder(stream(), [{ mimeType: codec, audioBitsPerSecond: bitrate }, { mimeType: codec }, {}], r => { wired.push(r); });
+  const wired: unknown[] = [], served: unknown[] = [];
+  const recorder = startRecorder(stream(), [{ mimeType: codec, audioBitsPerSecond: bitrate }, { mimeType: codec }, {}], (r, candidate) => { wired.push(r); served.push(candidate); });
   expect((recorder as unknown as Fake).options).toEqual({ mimeType: codec });
   expect(wired).toEqual([recorder]); expect(recorder.state).toBe('recording');
+  // The wired configuration is the one that started (diagnostics name it).
+  expect(served).toEqual([{ mimeType: codec }]);
 });
 
 it.each([

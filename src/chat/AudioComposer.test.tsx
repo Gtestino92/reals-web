@@ -609,6 +609,24 @@ it.each([
   expect(screen.queryByLabelText('Vista previa del audio')).toBeNull(); expect(send).not.toHaveBeenCalled();
   expect(screen.getByRole('button', { name: 'Grabar audio' })).toBeEnabled();
 });
+it('shows a privacy-preserving admission detail beside a rejected recording and clears it on the next attempt (WEB-AUDIO-03)', async () => {
+  Recorder.reportedMime = 'audio/webm;codecs=opus'; Recorder.output = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0, 0, 0, 0]);
+  mount(); await record(); fireEvent.click(screen.getByRole('button', { name: 'Detener' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert).toHaveTextContent(AUDIO_FAILURE_COPY.format);
+  expect(alert).toHaveTextContent('Detalle técnico: admisión container · pedido audio/mp4;codecs=mp4a.40.2 · grabador audio/webm;codecs=opus · contenedor webm · 8 bytes');
+  Recorder.reportedMime = 'audio/mp4'; Recorder.output = admittedAudioFixture(); await record();
+  expect(screen.queryByText(/Detalle técnico/)).toBeNull();
+});
+it('keeps the admission detail for a direct send whose recording is rejected after detaching', async () => {
+  Recorder.isTypeSupported = () => false; Recorder.reportedMime = ''; Recorder.output = new TextEncoder().encode('OggS\0\u0002\0\0');
+  mount(); await record(); fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' }));
+  await waitFor(() => expect(handoff.abandon).toHaveBeenCalledTimes(1));
+  const alert = screen.getByRole('alert');
+  expect(alert).toHaveTextContent(`El audio no se envió. ${AUDIO_FAILURE_COPY.format}`);
+  expect(alert).toHaveTextContent('Detalle técnico: admisión container · pedido predeterminado · grabador sin tipo · contenedor ogg · 8 bytes');
+  expect(handoff.fulfil).not.toHaveBeenCalled();
+});
 it('enforces the encoded-duration limit and the size limit before reading the bytes', async () => {
   Recorder.output = admittedAudioFixture(3000);
   const view = render(<AudioComposer policy={{ ...chatFixture().audioPolicy, maxDurationMillis: 2000 }} disabled={false} onSend={send} reserve={reserve} onDirtyChange={() => {}}/>);

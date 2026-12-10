@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
-import { inspectAudio, prepareRecording } from './audio';
+import { detectContainer, inspectAudio, prepareRecording } from './audio';
 import { admittedAudioFixture } from './audio.test-support';
-import { AudioFailure, type AudioFailureKind } from './audioFailure';
+import { admissionDetail, AudioFailure, type AudioFailureKind } from './audioFailure';
 const kind = (run: () => unknown): AudioFailureKind | null => { try { run(); return null; } catch (error) { return error instanceof AudioFailure ? error.kind : null; } };
 it.each([new Uint8Array(),new Uint8Array([0x1a,0x45,0xdf,0xa3]),new TextEncoder().encode('not mp4'),new Uint8Array(16)])('rejects empty, WebM, renamed, and malformed bytes',b=>{expect(()=>inspectAudio(b.buffer,60000,2097152)).toThrow();});
 it('rejects oversized bytes before inspection',()=>{expect(()=>inspectAudio(new ArrayBuffer(100),60000,99)).toThrow();});
@@ -73,4 +73,35 @@ it.each(['stco','co64'] as const)('rejects a %s table whose declared count excee
   }
   const none=admittedAudioFixture(1000,layout); new DataView(none).setUint32(at(none)+4,0);
   expect(kind(()=>inspectAudio(none,60000,2097152))).toBe('empty');
+});
+const code = (run: () => unknown) => { try { run(); return null; } catch (error) { return error instanceof AudioFailure ? error.code : null; } };
+it('names a structural code for each admission failure category (WEB-AUDIO-03)',()=>{
+  const webm=new Uint8Array([0x1a,0x45,0xdf,0xa3,0,0,0,0,0,0]).buffer;
+  expect(code(()=>prepareRecording(webm,60000,2097152))).toBe('container');
+  expect(code(()=>prepareRecording(new ArrayBuffer(0),60000,2097152))).toBe('empty');
+  expect(code(()=>prepareRecording(admittedAudioFixture(),60000,10))).toBe('size');
+  expect(code(()=>prepareRecording(admittedAudioFixture(60001),60000,2097152))).toBe('duration');
+  expect(code(()=>prepareRecording(admittedAudioFixture().slice(0,60),60000,2097152))).toBe('structure');
+  const video=admittedAudioFixture(), at=new Uint8Array(video).findIndex((_,i,b)=>String.fromCharCode(...b.slice(i,i+4))==='soun');
+  new Uint8Array(video).set(new TextEncoder().encode('vide'),at); expect(code(()=>prepareRecording(video,60000,2097152))).toBe('track');
+  const codec=admittedAudioFixture(), entry=new Uint8Array(codec).findIndex((_,i,b)=>String.fromCharCode(...b.slice(i,i+4))==='mp4a');
+  new Uint8Array(codec).set(new TextEncoder().encode('Opus'),entry); expect(code(()=>prepareRecording(codec,60000,2097152))).toBe('codec');
+});
+it.each([
+  ['mp4', admittedAudioFixture()],
+  ['webm', new Uint8Array([0x1a,0x45,0xdf,0xa3,1]).buffer],
+  ['ogg', new TextEncoder().encode('OggS\0').slice().buffer],
+  ['adts', new Uint8Array([0xff,0xf1,0x50,0x80]).buffer],
+  ['vacío', new ArrayBuffer(0)],
+  ['desconocido', new TextEncoder().encode('RIFF....WAVE').slice().buffer],
+] as const)('labels a %s recording for diagnostics from its first bytes only',(label,bytes)=>{
+  expect(detectContainer(bytes)).toBe(label);
+});
+it('formats a bounded technical detail that never echoes unexpected text',()=>{
+  const failure=new AudioFailure('format','edit-list');
+  expect(admissionDetail(failure,{requested:'audio/mp4;codecs=mp4a.40.2',actual:'audio/mp4',container:'mp4',bytes:783285}))
+    .toBe('Detalle técnico: admisión edit-list · pedido audio/mp4;codecs=mp4a.40.2 · grabador audio/mp4 · contenedor mp4 · 783285 bytes');
+  // Native default configuration, a missing recorder label, and an unexpected exception carry no message text.
+  expect(admissionDetail(new Error('secret device name'),{actual:''})).toBe('Detalle técnico: admisión sin código · pedido predeterminado · grabador sin tipo');
+  expect(admissionDetail(new AudioFailure('malformed'),{actual:'audio/mp4\u0000\u00e9'.repeat(2)})).toBe('Detalle técnico: admisión malformed · pedido predeterminado · grabador sin tipo');
 });
