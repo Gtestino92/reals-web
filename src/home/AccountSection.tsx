@@ -3,6 +3,7 @@ import { SignOutButton } from '../auth/SignOutButton';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { SessionController } from '../auth/session';
 import { errorCode } from '../auth/errors';
+import { resolveEnvironment } from '../config/environment';
 import { activityTypes, type ActivityType } from '../notifications/activityPolicy';
 import { useActivityNotificationContext } from '../notifications/useActivityNotifications';
 import './notification-settings.css';
@@ -15,6 +16,11 @@ const activityLabels: Record<ActivityType, readonly [title: string, description:
   SECOND_CHAT_SCHEDULED: ['Horario del segundo chat confirmado', 'Cuando se confirma el día y la hora del segundo chat.'],
   SECOND_CHAT_AVAILABLE: ['Entrada al segundo chat disponible', 'Cuando se abre la ventana para entrar al segundo chat.'],
 };
+// The voluntary support link appears outside production, including hosted DEV production-mode builds.
+// A misconfigured environment fails closed and hides it.
+function showsSupport(): boolean {
+  try { return resolveEnvironment(import.meta.env).name !== 'prod'; } catch { return false; }
+}
 export function AccountSection({ controller, disabled, legalOnly = false, deletionDisabled = false, hideDeletion = false, setup = false, onBack, notificationsOpen = false, onNotificationsOpen, onContactsOpen, onNavigationBlockedChange }: { controller: SessionController; disabled: boolean; legalOnly?: boolean; deletionDisabled?: boolean; hideDeletion?: boolean; setup?: boolean; onBack?: () => void; notificationsOpen?: boolean; onNotificationsOpen?: () => void; onContactsOpen?: () => void; onNavigationBlockedChange?: (blocked: boolean) => void }) {
   const web = useActivityNotificationContext();
   const revision = import.meta.env.VITE_REALS_BUILD_SHA;
@@ -89,7 +95,7 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
       {!legalOnly && !setup && <button ref={notificationsButton} className="login-button login-outlined" disabled={blocked} onClick={onNotificationsOpen}>Notificaciones</button>}
 
       {!legalOnly && !setup && controller.hasPasswordProvider === true && <button className="login-button login-outlined" disabled={blocked} onClick={() => { setError(''); setView('password'); }}>Cambiar contraseña de Reals</button>}
-      {!legalOnly && !setup && import.meta.env.DEV && <section className="account-support" aria-labelledby={`${notificationId}-support`}><h3 id={`${notificationId}-support`}>Apoyar Reals</h3><p>Si te gusta Reals y querés ayudar a sostener el proyecto, podés hacer un aporte voluntario. No te da beneficios dentro de la app.</p><a className="login-button login-outlined account-support-link" href="https://cafecito.app/reals-app" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Apoyar en Cafecito</a></section>}
+      {!legalOnly && !setup && showsSupport() && <section className="account-support" aria-labelledby={`${notificationId}-support`}><h3 id={`${notificationId}-support`}>Apoyar Reals</h3><p>Si te gusta Reals y querés ayudar a sostener el proyecto, podés hacer un aporte voluntario. No te da beneficios dentro de la app.</p><a className="login-button login-outlined account-support-link" href="https://cafecito.app/reals-app" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Apoyar en Cafecito</a></section>}
       <SignOutButton disabled={blocked} onOpenChange={setSignOutOpen} onConfirm={controller.signOut} />
       {!legalOnly && <p>Eliminar la cuenta programa una eliminación recuperable durante 30 días y cierra la sesión.</p>}
       {!hideDeletion && <button className="login-button login-outlined" disabled={blocked || deletionDisabled} onClick={() => { if (!owner.current?.locked) setDeleteOpen(true); }}>Eliminar cuenta</button>}
