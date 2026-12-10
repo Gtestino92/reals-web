@@ -104,6 +104,8 @@ WEB-FINAL-02 harnesses (simulated browser evidence, not physical QA):
 - `tools/audio-native-browser.mjs` (WEB-AUDIO-01-R) uses Chromium's native `getUserMedia` on its fake audio device with permission states set through CDP (undecided → enabling, granted holds, blocked never requested) and saves idle, recording, dragged and discard screenshots (mobile, landscape, dark, desktop) to `artifacts/audio-gesture/`. Chromium's fake permission UI is not Android's permission UI.
 - `tools/update-browser.mjs` builds two real production identities and checks safe reloads.
 
+WEB-LINKS-01 harness (simulated browser evidence, not physical QA): `tools/chat-links-browser.mjs` renders the real First Chat over a synthetic in-page API (`tools/chat-links-fixture.html`) and drives emulated touch at 320 and 390 px and 844×390 landscape, and mouse and keyboard at 1440 px, in light and dark. It checks the reserved thumbnail frame before and after a late load, the failed-thumbnail fallback, no-referrer requests for validated thumbnail URLs only, no overflow with a long URL, tap/click/Enter destinations in a new tab without opener access, swipes and cancelled swipes from links and previews, vertical scrolling from a link, the kept draft and focus, an unchanged scroll position on load, and pending → confirmed rows without a new thumbnail request. Chromium resolves every non-loopback host to NOTFOUND and `i.ytimg.com` is answered by Fetch interception, so no third-party request leaves the machine; screenshots go to `artifacts/chat-links/`.
+
 See [tools](../tools/README.md).
 
 Known broken legacy harnesses (per the pre-cleanup navigation review; results must not be counted as passing): `tools/first-chat-navigation.mjs` (incomplete standalone controller mock; fails Home-ready) and `tools/home-account-transitions.mjs` (stale affinity text selector). `tools/navigation-flicker-smoke.mjs` covers terminal Chat return through the actual App.
@@ -140,7 +142,7 @@ With Vite on 5187 and `CONTACT_PLAYWRIGHT_ANCHOR` set, `node tools/first-chat-ex
 
 ## Physical QA scenarios (not yet executed)
 
-Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09, BUG-10 and WEB-AUDIO-02 gesture interaction (including hands-free recording) passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md), [admin security](admin-security.md) and the [pending-work register](pending-work.md)). The checklists below describe remaining or broader scenarios; developer-confirmed checks listed above are no longer pending. Synthetic browser harnesses and jsdom do not establish these results.
+Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09, BUG-10, WEB-AUDIO-02 gesture interaction (including hands-free recording) and WEB-AUDIO-03 recording on Android Chrome and Windows passed** (developer-confirmed; see the [parity matrix](android-parity-matrix.md), [admin security](admin-security.md) and the [pending-work register](pending-work.md)). The checklists below describe remaining or broader scenarios; developer-confirmed checks listed above are no longer pending. Synthetic browser harnesses and jsdom do not establish these results.
 
 ### WEB-FINAL-01/02 physical QA checklist
 
@@ -231,6 +233,7 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
     - Do: on Android Chrome, send recordings of about 5, 15, 25 s and one that reaches the 30 s limit, both ordinary (tap) and locked; repeat on desktop Chrome.
     - Expect: each sends exactly one audio whose duration matches the recording and plays to the end for both accounts (Web and Android app). No «no produjo un audio MP4/AAC compatible» message.
     - If a recording is rejected: note the «Detalle técnico: admisión …» line exactly (code, requested and recorder MIME, container, bytes); it identifies the cause without sharing the recording.
+    - Status: passed on Android Chrome and Windows (developer-confirmed, 2026-12-10). iPhone: iOS checklist item 1.
 
 **5. Second Chat** **[2 accounts]**
 1. *Hold recording.*
@@ -283,12 +286,27 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Do: redeploy the earlier build.
    - Expect: it is detected and installed the same way.
 
+**8. Chat links and YouTube previews (WEB-LINKS-01)** **[2 accounts]**
+1. *Links.*
+   - Do: send «Mirá https://example.com/a?b=1#c, www.example.org y (https://es.wikipedia.org/wiki/Reals_(prueba)).» in First Chat and in Second Chat, then tap each link on the other account.
+   - Expect: only the URLs are underlined (no trailing period, comma or parenthesis); each opens in a new browser tab with the exact destination; the chat stays open behind it with its draft and selected reply; nothing is sent; the virtual keyboard does not reopen on return.
+2. *YouTube.*
+   - Do: send a `https://youtu.be/…` link, a `https://www.youtube.com/watch?v=…` link and a Shorts link (each in its own message) and tap the previews on Android Chrome.
+   - Expect: one compact card per message with the video thumbnail, a play badge and «YouTube»; no title; the textual URL is still shown. Tapping opens the video (Android may offer or open the YouTube app; the OS decides). A message with an invalid video ID shows no card; a video without a thumbnail shows the neutral frame.
+3. *Gestures.*
+   - Do: on an incoming message, swipe right starting on a link and starting on a preview; start a swipe and come back before the threshold; scroll the timeline vertically starting on a link; long-press a link.
+   - Expect: the swipe selects a reply and opens nothing; the cancelled swipe does nothing; scrolling works; the long press shows the browser's link menu (where the platform offers it).
+4. *Layout.*
+   - Do: send a very long URL; view on a narrow phone, in landscape, in dark theme and on desktop; send a link while offline, then retry.
+   - Expect: no horizontal scrolling; the preview never jumps the conversation while loading; the pending, failed and confirmed rows show the same link and card.
+
 #### iOS checklist (physical iPhone; later)
 1. IOS-01A/IOS-01B (WEB-AUDIO-03): record in Safari and in the installed PWA, in both chats, ordinary and locked, short (~5 s) and near the 30 s limit. The audio sends and plays back for the partner on Web and on the Android app, with no audible click or missing start. If one is rejected, record the «Detalle técnico: admisión …» line (IOS-01B evidence).
 2. WEB-AUDIO-01 in Safari and the PWA: hold to send, too-short, slide to cancel, tap, and permission released mid-prompt. No callout or magnifier, no page scroll, and no stuck recording after the app is locked.
 3. Login autofill with iCloud Keychain (WEB-LOGIN-01). The keyboard and safe areas stay correct on the login and chat screens.
 4. WEB-UPDATE-01 in the installed PWA: a new build is picked up from the settled Home after returning to the app, and a background app never reloads while hidden.
 5. IOS-02 and P3.15: a vCard import from Files (standby; do this only with physical access).
+6. WEB-LINKS-01 in Safari and the installed PWA: checklist section 8 (links open in a new tab or the YouTube app per iOS; long-press shows the link preview/menu; swipes from links reply without opening).
 
 ### Login presentation (Chrome Android, Safari iOS)
 
