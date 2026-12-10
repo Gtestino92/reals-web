@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Delivery } from './deliveryQueue';
 import { ReplyQuote } from './ReplyQuote';
 import { ChatIcon } from './ChatIcon';
+import { MessageText } from './MessageText';
 
 const phaseLabel = (delivery: Delivery, verifying: boolean) => {
   if (delivery.phase === 'preparing') return 'Preparando audio…';
@@ -28,7 +29,7 @@ export function OutgoingMessage({ message, continuation, quote, navigate, verify
             <span className="chat-spinner" aria-hidden="true"/>
           )}
         </div>
-      ) : <p>{message.content}</p>}
+      ) : <MessageText content={message.content ?? ''}/>}
       <span className="chat-delivery" role="status">{phaseLabel(message, verifying)}</span>
       {children}
     </article></div>

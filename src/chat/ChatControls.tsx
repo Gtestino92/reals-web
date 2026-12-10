@@ -19,15 +19,18 @@ export function preserveTextDraftFocus(event: MouseEvent<Element>, draft?: HTMLT
   if (event.button === 0 && draft && draft.ownerDocument.activeElement === draft) event.preventDefault();
 }
 
-const nativeField = 'input,textarea,select,[contenteditable]';
+// Links (WEB-LINKS-01) also stay native: they take focus from the draft, so the
+// virtual keyboard closes before the destination opens and does not reopen on return.
+const nativeField = 'input,textarea,select,[contenteditable],a[href]';
 /**
  * Ordinary touch taps on a chat surface keep the chat's own, already focused
  * draft. Browsers dispatch a touch tap's compatibility mousedown only once the
  * gesture is a tap, never for scrolling, swipes, long-press selection or
  * pinch; cancelling it suppresses only the focus transfer. Mouse and pen keep
  * native focus and text selection, native fields (such as the audio seek
- * range) keep their own behavior, and a tap that would clear a visible text
- * selection inside the surface stays native. Nothing is ever focused here.
+ * range) and message links keep their own behavior, and a tap that would
+ * clear a visible text selection inside the surface stays native. Nothing is
+ * ever focused here.
  */
 export function useTapDraftFocus(draft: RefObject<HTMLTextAreaElement | null>) {
   const touch = useRef(false);
