@@ -60,3 +60,32 @@ Remaining hypotheses: Safari process or storage-session termination, SDK storage
 Sources: [Firebase persistence](https://firebase.google.com/docs/auth/web/auth-state-persistence), [MDN pageshow](https://developer.mozilla.org/en-US/docs/Web/API/Window/pageshow_event), [MDN pagehide](https://developer.mozilla.org/en-US/docs/Web/API/Window/pagehide_event), [WebKit web app storage](https://webkit.org/blog/14787/webkit-features-in-safari-17-2/#web-apps).
 
 History: [pre-cleanup version with validation logs](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/auth-session-review.md); [lifecycle UX review (login bounds, lease-listener fix)](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/lifecycle-ux-review.md).
+
+## Web App Check recovery
+
+Hosted Web uses the Enterprise provider. In Firebase 13.5.0, App Check 0.14.0
+reports the first failed HTTP exchange as `appCheck/initial-throttle` and a
+later blocked exchange as `appCheck/throttled`. Both expose structured HTTP
+status and deadline fields. A first 403 or 404 establishes rejection of the
+exchange. The SDK applies one day of backoff for those statuses. The status
+alone cannot distinguish registration, provider assessment or browser factors.
+
+| Path | Owner and installation rule |
+| --- | --- |
+| Token acquisition | The SDK owns memory, IndexedDB, concurrent exchanges and proactive refresh. Every protected operation asks the public SDK for a token. Failure or an empty result stops the fetch. |
+| Recovery screen and password reset | Only the current session generation installs the safe error. A validated absolute deadline disables the manual action through equality. A single timeout releases the control. Success, identity replacement or unmount retires the guidance. |
+| Admin status | Only the current access revision installs the result. A local acquisition failure blocks privileged UI. An unexpired grant can survive status revalidation and its original expiry still applies. Actual Backend denials retire access. |
+| Protected writes | Token acquisition runs alongside identity acquisition under the caller and tab abort signals. App Check failure cannot authorize provisioning, renew identity or trigger a resend. |
+
+Local errors have kind `attestation` and status zero. Diagnostics are limited
+to origin, category, a recognized SDK code, numeric HTTP status and an
+optional integer throttle deadline from now through one day ahead. Unknown
+codes, original messages, tokens and provider payloads are discarded.
+Recovery uses a local date and time. Missing or stale metadata leaves explicit
+retry available. A screen-level wait never blocks other consumers of an SDK
+cached token. The Backend's own App Check 401 and 503 responses continue
+through the HTTP error path.
+
+The DEV WebKit incident involved Firebase project `reals-backend-firebase`.
+The cause and physical Safari behavior remain unconfirmed. The independent
+Google People/OAuth project does not supply application attestation.
