@@ -1,0 +1,35 @@
+name: WebKit audio probe
+on:
+  workflow_dispatch:
+  push:
+    tags: ['webkit-audio-probe-*']
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Install isolated WebKit runtime
+        env:
+          npm_config_fetch_retries: '0'
+        run: |
+          npm install --prefix "$RUNNER_TEMP/probe" --no-save --no-audit --no-fund playwright-core@1.66.0
+          "$RUNNER_TEMP/probe/node_modules/.bin/playwright-core" install webkit
+      - name: Record synthetic tone
+        run: PROBE_PREFIX="$RUNNER_TEMP/probe" node tools/webkit-audio-probe.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: webkit-audio-probe
+          path: artifacts/webkit-audio-probe/
+          retention-days: 3
