@@ -4,7 +4,7 @@ import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { OperationalApp as App } from '../App';
-import { ApiClient, object } from '../auth/api';
+import { ApiClient, ApiError, object } from '../auth/api';
 import { questionCatalog, savedAnswer } from '../profile/questions/fixtures';
 import type { SavedAnswer } from '../profile/questions/contracts';
 import type { AuthService, Identity } from '../auth/firebase';
@@ -653,6 +653,19 @@ it.each([
   expect(profile.status).toBe('DRAFT');
 });
 
+it('keeps activation gated for reconciliation after a local attestation failure', async () => {
+  profile = { ...initialProfile };
+  const token = vi.fn().mockResolvedValue('synthetic');
+  render(<StrictMode><App firebase={{ service: auth, localVerification: false }} api={new ApiClient(fetcher).withAppCheck(token)} /></StrictMode>);
+  const section = await screen.findByRole('region', { name: 'Activación del perfil' });
+  const activate = within(section).getByRole('button', { name: 'Activar perfil' });
+  token.mockRejectedValueOnce(new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE'));
+  fireEvent.click(activate);
+  await within(section).findByRole('alert');
+  expect(activate).toBeDisabled();
+  expect(within(section).getByRole('button', { name: 'Consultar estado' })).toBeEnabled();
+  expect(writes('POST')).toHaveLength(0);
+});
 it.each(['network', 'malformed', 'server failure'] as const)('requires reconciliation after an uncertain activation (%s)', async outcome => {
   profile = { ...initialProfile };
   const base = fetcher.getMockImplementation()!;

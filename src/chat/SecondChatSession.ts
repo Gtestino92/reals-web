@@ -1,3 +1,4 @@
+import { attestationDiagnostic, attestationMessage, type AttestationDiagnostic } from '../auth/attestation';
 import { ParticipantHistory, pairBlocked } from './participantHistory';
 import { ApiError, object, type CounterpartAudioAccess } from '../auth/api';
 import type { SessionController } from '../auth/session';
@@ -37,13 +38,13 @@ interface State { reactions: Reactions;
   pendingAction: ChatAction | 'prepare-safety' | null;
 }
 type ReadStage = 'match' | 'status' | 'chat' | 'messages' | 'action';
-interface ReadDiagnostic { stage: ReadStage; kind: ApiError['kind'] | 'unexpected'; httpStatus: number }
+interface ReadDiagnostic { stage: ReadStage; kind: ApiError['kind'] | 'unexpected'; httpStatus: number; attestation?: AttestationDiagnostic | undefined }
 // Retain only allowlisted metadata: never response bodies, URLs, IDs or exception text.
 class ReadFailure extends Error {
   readonly diagnostic: ReadDiagnostic;
   constructor(stage: ReadStage, error: unknown) {
     super('second-chat-read');
-    this.diagnostic = { stage, kind: error instanceof ApiError ? error.kind : 'unexpected', httpStatus: error instanceof ApiError ? error.status : 0 };
+    this.diagnostic = { stage, attestation: attestationDiagnostic(error), kind: error instanceof ApiError ? error.kind : 'unexpected', httpStatus: error instanceof ApiError ? error.status : 0 };
   }
 }
 const diagnostic = (error: unknown): ReadDiagnostic => error instanceof ReadFailure ? error.diagnostic : new ReadFailure('action',error).diagnostic;
@@ -435,8 +436,8 @@ export class SecondChatSession {
     catch (error) {
       if (this.current(g,signal) && !this.withdrawDeniedHistory(error)) {
         const failure = diagnostic(error);
-        const transientReadFailure = failure.kind === 'network' || failure.httpStatus >= 500 || failure.httpStatus === 429 || failure.httpStatus === 408;
-        this.install({ blocked: true, transientReadFailure, diagnostic: failure, connectionError: 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar.' });
+        const transientReadFailure = failure.kind === 'network' || failure.kind === 'attestation' || failure.httpStatus >= 500 || failure.httpStatus === 429 || failure.httpStatus === 408;
+        this.install({ blocked: true, transientReadFailure, diagnostic: failure, connectionError: failure.attestation ? attestationMessage(failure.attestation) : 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar.' });
       }
     }
     finally { if (g === this.generation) { this.read = null; this.readTask = null; if (!this.retired) this.install({ recovering: false }); } }

@@ -1,3 +1,4 @@
+import { AttestationDiagnostic } from '../auth/attestation';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { MockInstance } from 'vitest';
 import { ApiError } from '../auth/api';
@@ -605,12 +606,13 @@ it('verifies inactivity while an earlier stalled-send check is still pending', a
   expect(writes()).toHaveLength(1);
 });
 
-it('clears a failed poll on silent recovery and supersedes a stalled poll on manual retry', async () => {
+it.each([new ApiError('network'), new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, new AttestationDiagnostic('provider'))])('clears a failed poll on silent recovery and supersedes a stalled poll on manual retry', async failure => {
   await session.refresh();
-  request.mockRejectedValueOnce(new ApiError('network'));
+  request.mockRejectedValueOnce(failure);
   await session.refresh(false,true);
   expect(session.getSnapshot()).toMatchObject({blocked:true,transientReadFailure:true});
   expect(session.getSnapshot().error).toBeTruthy();
+  if (failure.attestation) expect(session.getSnapshot().connectionError).toContain('reCAPTCHA');
   await session.refresh(false,true);
   expect(session.getSnapshot()).toMatchObject({blocked:false,error:''});
   let fail!: () => void;

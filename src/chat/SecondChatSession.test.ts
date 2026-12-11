@@ -1,3 +1,4 @@
+import { AttestationDiagnostic } from '../auth/attestation';
 import { expect, it, vi } from 'vitest';
 import { SecondChatSession, SecondChatEntryIntent } from './SecondChatSession';
 import { secondHarness } from './secondFixtures';
@@ -152,13 +153,14 @@ it.each(['inactivity','absolute'])('observes the %s boundary before the next tex
   expect(writes(h)).toHaveLength(1);
 });
 
-it('clears a failed poll on silent recovery and supersedes a stalled poll on manual retry', async () => {
+it.each([new ApiError('network'), new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, new AttestationDiagnostic('provider'))])('clears a failed poll on silent recovery and supersedes a stalled poll on manual retry', async failure => {
   const {session,request} = harness();
   await session.refresh();
-  request.mockRejectedValueOnce(new ApiError('network'));
+  request.mockRejectedValueOnce(failure);
   await session.refresh(false,true);
   expect(session.getSnapshot()).toMatchObject({blocked:true,transientReadFailure:true});
   expect(session.getSnapshot().error).toBeTruthy();
+  if (failure.attestation) expect(session.getSnapshot().connectionError).toContain('reCAPTCHA');
   await session.refresh(false,true);
   expect(session.getSnapshot()).toMatchObject({blocked:false,error:''});
   let fail!: () => void;
