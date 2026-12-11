@@ -16,7 +16,16 @@ function capabilityIssue() {
   if (!caps[el('source').value]) return 'This recording source is unavailable. Select another source or browser.';
   return '';
 }
-const fresh = () => ({ revision: __REVISION__, capabilities: caps, policy,
+// Export conventional software versions only. Never retain the full user-agent string.
+function versions(ua = '') {
+  const browser = /\b(Edg|FxiOS|Firefox|CriOS|Chrome|Version)\/(\d{1,3}(?:\.\d{1,4}){0,3})\b/g;
+  const matches = [...ua.slice(0, 512).matchAll(browser)];
+  const match = matches.find(m => m[1] === 'Edg') ?? matches[0];
+  const os = /\b(iPhone OS|CPU OS|Android|Windows NT|Mac OS X) (\d{1,3}(?:[._]\d{1,4}){0,3})\b/.exec(ua.slice(0, 512));
+  return { browser: match ? (match[1] === 'Version' ? 'Safari' : match[1]) + ' ' + match[2] : null,
+    os: os ? os[1] + ' ' + os[2].replaceAll('_', '.') : null };
+}
+const fresh = () => ({ phase: 'capabilities', versions: versions(navigator.userAgent), revision: __REVISION__, capabilities: caps, policy,
   traceScope: 'Constructed candidates only. Constructor failures are unobservable.', attempts: [] });
 let report = fresh(), original, normalized, active;
 const urls = new Map();
@@ -25,31 +34,44 @@ function render(message) {
   el('start').disabled = Boolean(active || original || capabilityIssue());
   el('stop').disabled = active?.recorder?.state !== 'recording';
   for (const id of ['source','mode','duration']) el(id).disabled = Boolean(active || original);
-  el('original').disabled = !original;
-  el('normalized').disabled = !normalized;
+  el('report').disabled = Boolean(active);
+  el('original').disabled = Boolean(active) || !original;
+  el('normalized').disabled = Boolean(active) || !normalized;
   el('output').textContent = JSON.stringify(report, null, 2);
 }
 function retire(s) {
-  clearTimeout(s.timer);
-  const r = s.recorder;
-  if (r) {
-    r.ondataavailable = r.onstop = r.onerror = null;
-    if (r.state !== 'inactive') r.stop();
+  const { recorder, stream, tone, context, player, playUrl, finishPlay, timer } = s;
+  Object.assign(s, { recorder:null, stream:null, tone:null, context:null, player:null, playUrl:null, finishPlay:null, timer:null });
+  let clean = true;
+  function release(action) {
+    try { action(); } catch { clean = false; }
   }
-  for (const track of s.stream?.getTracks() ?? []) { track.onended = null; track.stop(); }
-  s.stream = s.recorder = null;
-  if (s.tone) { s.tone.stop(); s.tone.disconnect(); s.tone = null; }
-  if (s.context) { void s.context.close().catch(() => {}); s.context = null; }
-  if (s.player) {
-    s.player.pause(); s.player.ontimeupdate = s.player.onerror = null;
-    s.player.removeAttribute('src'); s.player.load(); URL.revokeObjectURL(s.playUrl);
-    s.finishPlay?.('interrupted'); s.player = null;
+  clearTimeout(timer);
+  if (recorder) {
+    recorder.ondataavailable = recorder.onstop = recorder.onerror = null;
+    release(() => { if (recorder.state !== 'inactive') recorder.stop(); });
   }
+  for (const track of stream?.getTracks() ?? []) {
+    track.onended = null;
+    release(() => track.stop());
+  }
+  if (tone) { release(() => tone.stop()); release(() => tone.disconnect()); }
+  if (context) release(() => { void context.close().catch(() => {}); });
+  if (player) {
+    player.ontimeupdate = player.onerror = null;
+    release(() => player.pause());
+    release(() => player.removeAttribute('src'));
+    release(() => player.load());
+  }
+  if (playUrl) release(() => URL.revokeObjectURL(playUrl));
+  finishPlay?.('interrupted');
+  return clean;
 }
 function finish(s, message) {
   if (active !== s) return;
   active = null;
-  retire(s);
+  if (!retire(s)) report.cleanup = 'Resource retirement failed';
+  report.phase = message === 'Inspection complete' ? 'complete' : 'incomplete';
   report.status = message;
   render(message);
 }
@@ -58,9 +80,9 @@ function stop() {
   if (s?.recorder?.state !== 'recording') return;
   clearTimeout(s.timer);
   s.stopTime = performance.now();
-  s.recorder.stop();
   s.timer = setTimeout(() => finish(s, 'Recorder stop timed out'), 4000);
   render('Finishing recording');
+  try { s.recorder.stop(); } catch { finish(s, 'Recorder stop failed'); }
 }
 async function playback(s) {
   s.playUrl = URL.createObjectURL(normalized);
@@ -81,33 +103,43 @@ async function inspect(s, chunks) {
   original = new Blob(chunks, { type: s.recorder.mimeType });
   data.blobMime = mime(original.type);
   data.bytes = original.size;
-  retire(s);
-  render('Original available. Inspecting recording.');
+  if (!retire(s)) return finish(s, 'Capture retirement failed');
+  data.phase = 'inspecting';
+  render('Inspecting recording');
   s.timer = setTimeout(() => finish(s, 'Inspection timed out'), 15000);
   const bytes = await original.arrayBuffer();
   if (active !== s) return;
   normalized = admit(bytes, data);
   render('Checking decoding');
-  data.originalSha256 = await hash(bytes);
+  const originalSha256 = await hash(bytes);
   if (active !== s) return;
+  data.originalSha256 = originalSha256;
   if (globalThis.AudioContext) {
     s.context = new AudioContext();
-    data.nativeDecode = await decode(s.context, bytes);
+    const nativeDecode = await decode(s.context, bytes);
+    if (active !== s) return;
+    data.nativeDecode = nativeDecode;
   } else data.nativeDecode = { status: 'Web Audio unavailable' };
-  if (active !== s) return;
   if (normalized) {
     const finalBytes = await normalized.arrayBuffer();
-    data.normalizedSha256 = await hash(finalBytes);
     if (active !== s) return;
-    data.normalizedDecode = s.context ? await decode(s.context, finalBytes) : data.nativeDecode;
+    const normalizedSha256 = await hash(finalBytes);
     if (active !== s) return;
-    data.playback = await playback(s);
+    data.normalizedSha256 = normalizedSha256;
+    const normalizedDecode = s.context ? await decode(s.context, finalBytes) : data.nativeDecode;
+    if (active !== s) return;
+    data.normalizedDecode = normalizedDecode;
+    const played = await playback(s);
+    if (active !== s) return;
+    data.playback = played;
   }
   finish(s, 'Inspection complete');
 }
 async function start() {
   if (active || original || capabilityIssue()) return;
   report = fresh();
+  report.recordingId = Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
+  report.phase = 'acquiring';
   const s = active = { report };
   const source = report.source = el('source').value;
   const mode = report.scenario = el('mode').value;
@@ -146,12 +178,18 @@ async function start() {
         report.chunks.count++;
         if (chunks.length <= 12) report.chunks.first.push({ bytes: data.size, mime: mime(data.type) });
       };
-      r.onerror = () => finish(s, 'Recorder interrupted');
-      r.onstop = () => inspect(s, chunks).catch(() => finish(s, 'Inspection failed'));
+      r.onerror = () => { if (s.recorder === r) finish(s, 'Recorder interrupted'); };
+      r.onstop = () => {
+        if (s.recorder === r) void inspect(s, chunks).catch(() => finish(s, 'Inspection failed'));
+      };
     });
-    for (const track of s.stream.getTracks()) track.onended = () => finish(s, 'Source interrupted');
+    const captureStream = s.stream;
+    for (const track of captureStream.getTracks()) {
+      track.onended = () => { if (s.stream === captureStream) finish(s, 'Source interrupted'); };
+    }
     s.started = performance.now();
     s.timer = setTimeout(stop, Math.min(target, 29500));
+    report.phase = 'recording';
     render('Recording');
   } catch (error) {
     finish(s, stage === 'acquisition' && source === 'microphone' ? microphoneFailure(error) : stage);
@@ -164,15 +202,21 @@ function reset() {
   original = normalized = null; report = fresh(); render(capabilityIssue() || 'Ready');
 }
 async function save(kind) {
+  if (active) return;
+  const snapshot = report;
   const blob = kind === 'report' ? new Blob([JSON.stringify(report,null,2)], { type:'application/json' }) :
     kind === 'original' ? original : normalized;
   if (!blob) return;
   const extensions = { mp4:'mp4', webm:'webm', ogg:'ogg', adts:'aac' };
   const ext = kind === 'report' ? 'json' : kind === 'normalized' ? 'mp4' : extensions[report.container] ?? 'bin';
-  const name = 'reals-' + (report.source ?? 'capabilities') + '-' + kind + '.' + ext;
+  const name = 'reals-' + (report.recordingId ?? 'capabilities') + '-' + kind + '.' + ext;
   try {
-    const file = new File([blob], name, { type: blob.type });
-    if (navigator.canShare?.({ files:[file] })) { await navigator.share({ files:[file] }); return; }
+    if (el('method').value === 'share') {
+      const file = new File([blob], name, { type: blob.type });
+      if (!navigator.canShare?.({ files:[file] })) throw Error();
+      await navigator.share({ files:[file] });
+      return;
+    }
     const link = document.createElement('a');
     if (!('download' in link)) throw Error();
     for (const url of urls.keys()) releaseUrl(url);
@@ -180,8 +224,9 @@ async function save(kind) {
     const url = link.href;
     urls.set(url, setTimeout(() => releaseUrl(url), 60000));
     document.body.append(link); link.click(); link.remove();
-  } catch { render('Export canceled or unavailable. Retry in a browser with file sharing or downloads. The report can also be copied below.'); }
+  } catch { if (report === snapshot) render('Export canceled or unavailable. Select Download and press the artifact button to try a download. You can also copy the visible report.'); }
 }
+el('method').value = navigator.canShare ? 'share' : 'download';
 el('source').onchange = () => render(capabilityIssue() || 'Ready');
 el('start').onclick = start; el('stop').onclick = stop; el('reset').onclick = reset;
 for (const kind of ['original','normalized','report']) el(kind).onclick = () => save(kind);

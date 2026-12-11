@@ -8,5 +8,5 @@ label{display:grid;margin:.6rem 0}select,button{font:inherit;min-height:44px;pad
 <label>Recorder configuration<select id="mode"><option value="production">Production negotiation</option><option value="default">Browser defaults</option></select></label>
 <label>Duration<select id="duration"><option>5</option><option>15</option><option>25</option><option>29.5</option></select> seconds</label>
 <button id="start">Start recording</button><button id="stop" disabled>Stop recording</button><button id="reset">Discard / reset</button>
-<p role="status" id="status"></p><section><h2>Export</h2><button id="report">JSON report</button><button id="original" disabled>Original recording</button><button id="normalized" disabled>Normalized recording</button></section>
+<p role="status" id="status"></p><section><h2>Export</h2><label>Export method<select id="method"><option value="share">Share file</option><option value="download">Download</option></select></label><button id="report">JSON report</button><button id="original" disabled>Original recording</button><button id="normalized" disabled>Normalized recording</button></section>
 <pre id="output"></pre></main><script type="module" src="./main.mjs"></script></body></html>

@@ -17,6 +17,7 @@ try {
         document.querySelector('#source').value = '${source}';
         document.querySelector('#mode').value = '${mode}'`);
       await call('Runtime.evaluate', { expression: "document.querySelector('#start').click()", userGesture: true });
+      assert.ok(await evaluate("document.querySelector('#report').disabled && document.querySelector('#original').disabled"));
       let result;
       for (let i = 0; i < 50; i++) {
         await new Promise(resolve => setTimeout(resolve, 500));
@@ -24,6 +25,8 @@ try {
         if (result.status) break;
       }
       assert.equal(result.status, 'Inspection complete');
+      assert.equal(result.phase, 'complete');
+      assert.ok(await evaluate("!document.querySelector('#report').disabled"));
       assert.ok(result.bytes > 0);
       assert.ok(result.nativeDecode.seconds > 0);
       assert.ok(await evaluate("!document.querySelector('#original').disabled"));

@@ -61,6 +61,8 @@ it.each([true,false])('preserves original and exports safe report, accepted=%s',
   if(accepted){await el('normalized').onclick();expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test')}
   await el('report').onclick();
   const json=await share.mock.calls.at(-1)[0].files[0].text();
+  expect(output().phase).toBe('complete');
+  for (const [payload] of share.mock.calls) expect(payload.files[0].name).toContain(output().recordingId);
   expect(JSON.parse(json)).toEqual(output());expect(json.length).toBeLessThan(4096);
   expect(json).not.toMatch(/base64|payload|deviceId/);
 });
@@ -97,8 +99,78 @@ it('retires a download URL on discard',async()=>{
   navigator.canShare=()=>false;
   const click=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
   try {
-    await boot();await el('report').onclick();
+    await boot();el('method').value='download';await el('report').onclick();
     expect(click).toHaveBeenCalledOnce();el('reset').click();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test');
   } finally {click.mockRestore()}
+});
+
+it.each(['timeout', 'interruption'])('finalizes inspection on %s and ignores late decoding', async cause => {
+  let resolveDecode;
+  AudioContext.prototype.decodeAudioData = () => new Promise(resolve => { resolveDecode = resolve; });
+  vi.useFakeTimers();
+  await boot();
+  await el('start').onclick();
+  expect(output().phase).toBe('recording');
+  expect(el('report').disabled).toBe(true);
+  const lateEvents = [recorder.onerror, recorder.onstop, track.onended];
+  el('stop').click();
+  for (const event of lateEvents) event();
+  await vi.waitFor(() => expect(resolveDecode).toBeTypeOf('function'));
+  expect(output().phase).toBe('inspecting');
+  for (const kind of ['report', 'original', 'normalized']) {
+    expect(el(kind).disabled).toBe(true);
+    await el(kind).onclick();
+  }
+  expect(share).not.toHaveBeenCalled();
+  if (cause === 'timeout') await vi.advanceTimersByTimeAsync(15000);
+  else window.dispatchEvent(new Event('pagehide'));
+  const final = output();
+  expect(final.phase).toBe('incomplete');
+  expect(final.status).toBe(cause === 'timeout' ? 'Inspection timed out' : 'Interrupted by page lifecycle');
+  resolveDecode({duration:1, sampleRate:48000, numberOfChannels:1});
+  await vi.advanceTimersByTimeAsync(0);
+  expect(el('original').disabled).toBe(false);
+  expect(el('report').disabled).toBe(false);
+  await el('report').onclick();
+  expect(JSON.parse(await share.mock.calls[0][0].files[0].text())).toEqual(final);
+});
+it('retains a captured original after an inspection exception', async () => {
+  vi.stubGlobal('AudioContext', class { constructor() { throw Error('private'); } });
+  await boot(); await el('start').onclick(); el('stop').click();
+  await vi.waitFor(() => expect(output().status).toBe('Inspection failed'));
+  expect(output().phase).toBe('incomplete');
+  expect(el('original').disabled).toBe(false);
+  expect(el('report').disabled).toBe(false);
+});
+it('retires synthetic resources despite a throwing recorder stop and permits another attempt', async () => {
+  vi.useFakeTimers();
+  const tone = {stop:vi.fn(), disconnect:vi.fn(), start:vi.fn(), connect:()=>({connect(){}})};
+  AudioContext.prototype.createOscillator = () => tone;
+  await boot(); el('source').value='synthetic'; await el('start').onclick();
+  const previous = output().recordingId;
+  recorder.stop = () => { throw Error('private'); };
+  el('stop').click();
+  expect(output().status).toBe('Recorder stop failed');
+  expect(el('report').disabled).toBe(false);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(recorder.onstop).toBeNull();
+  expect(track.stop).toHaveBeenCalledOnce();
+  expect(closed).toHaveBeenCalledOnce();
+  expect(tone.stop).toHaveBeenCalledOnce();
+  expect(tone.disconnect).toHaveBeenCalledOnce();
+  el('reset').click();
+  await el('start').onclick();
+  expect(output().recordingId).not.toBe(previous);
+  expect(output().phase).toBe('recording');
+});
+it('downloads only after an explicit choice following share cancellation', async () => {
+  share.mockRejectedValue(new DOMException('private','AbortError'));
+  const click = vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{});
+  try {
+    await boot(); await el('report').onclick();
+    expect(click).not.toHaveBeenCalled();
+    el('method').value='download'; await el('report').onclick();
+    expect(click).toHaveBeenCalledOnce();
+  } finally { click.mockRestore(); }
 });
