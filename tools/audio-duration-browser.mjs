@@ -9,62 +9,13 @@
 // Desktop Chromium is not Android Chrome or Safari: if it does not produce their fragment layouts, that is reported
 // and the synthetic fixtures in src/chat/mp4Fragments.test-support.ts remain the deterministic coverage.
 // Usage: node tools/audio-duration-browser.mjs [--url=http://127.0.0.1:5174] [--quick]
+import { nativeLayout, finalLayout } from './audio-layout.mjs';
 import assert from 'node:assert/strict';
 import { withIdentityChrome } from './identity-chrome.mjs';
 
 const base = process.argv.find(arg => arg.startsWith('--url='))?.slice(6) ?? 'http://127.0.0.1:5174';
 const quick = process.argv.includes('--quick');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-// ---- Independent ISO-BMFF reader (bounded; throws on malformed input). ----
-const u32 = (b, p) => { if (p < 0 || p + 4 > b.length) throw Error('read outside the file'); return b.readUInt32BE(p); };
-const u64 = (b, p) => u32(b, p) * 4294967296 + u32(b, p + 4);
-function children(b, start, end) {
-  const list = [];
-  for (let pos = start; pos < end;) {
-    const size = u32(b, pos), type = b.toString('latin1', pos + 4, pos + 8);
-    if (size < 8 || pos + size > end) throw Error(`malformed ${type}`);
-    list.push({ type, start: pos + 8, end: pos + size }); pos += size;
-  }
-  return list;
-}
-const only = (list, type) => { const found = list.filter(x => x.type === type); if (found.length !== 1) throw Error(`expected one ${type}`); return found[0]; };
-const path = (b, types, start = 0, end = b.length) => types.reduce((box, type) => only(children(b, box.start, box.end), type), { start, end });
-
-/** Native fragmented recording: samples with their tfdt-based decode times, fragment gaps and edit list. */
-function nativeLayout(b) {
-  if (b.length >= 4 && b.readUInt32BE(0) === 0x1a45dfa3) return { container: 'webm' };
-  const top = children(b, 0, b.length), trex = path(b, ['moov', 'mvex', 'trex']), trak = path(b, ['moov', 'trak']);
-  const samples = [], fragments = [];
-  for (const moof of top.filter(x => x.type === 'moof')) {
-    const traf = path(b, ['traf'], moof.start, moof.end), parts = children(b, traf.start, traf.end), tfhd = only(parts, 'tfhd'), tfdt = only(parts, 'tfdt');
-    const flags = u32(b, tfhd.start) & 0xffffff; let p = tfhd.start + 8, base = moof.start - 8, duration = u32(b, trex.start + 12), size = u32(b, trex.start + 16);
-    if (flags & 1) { base = u64(b, p); p += 8; } if (flags & 2) p += 4; if (flags & 8) { duration = u32(b, p); p += 4; } if (flags & 16) { size = u32(b, p); p += 4; }
-    let time = b[tfdt.start] === 1 ? u64(b, tfdt.start + 4) : u32(b, tfdt.start + 4); const decode = time; let offset = null, count = 0;
-    for (const run of parts.filter(x => x.type === 'trun')) {
-      const rf = u32(b, run.start) & 0xffffff, n = u32(b, run.start + 4); let q = run.start + 8;
-      if (rf & 1) { offset = base + b.readInt32BE(q); q += 4; } if (rf & 4) q += 4;
-      for (let i = 0; i < n; i++) {
-        const d = rf & 0x100 ? u32(b, q) : duration; if (rf & 0x100) q += 4; const s = rf & 0x200 ? u32(b, q) : size; if (rf & 0x200) q += 4;
-        if (rf & 0x400) q += 4; if (rf & 0x800) q += 4;
-        samples.push({ time, duration: d, payload: b.subarray(offset, offset + s) }); time += d; offset += s; count++;
-      }
-    }
-    fragments.push({ decode, end: time, count });
-  }
-  const gaps = fragments.slice(1).map((f, i) => f.decode - fragments[i].end);
-  return { container: 'mp4', fragments: fragments.length, counts: fragments.map(f => f.count), gaps, edts: children(b, trak.start, trak.end).some(x => x.type === 'edts'), first: fragments[0]?.decode ?? 0, samples };
-}
-/** Finalized file: samples located through stsz/stco, decode times from stts, header durations, edit list. */
-function finalLayout(b) {
-  const top = children(b, 0, b.length); if (top.some(x => x.type === 'moof')) throw Error('admitted file is still fragmented');
-  const stbl = ['moov', 'trak', 'mdia', 'minf', 'stbl'], stts = path(b, [...stbl, 'stts']), stsz = path(b, [...stbl, 'stsz']), stco = path(b, [...stbl, 'stco']), mdhd = path(b, ['moov', 'trak', 'mdia', 'mdhd']);
-  const deltas = []; for (let i = 0; i < u32(b, stts.start + 4); i++) for (let n = u32(b, stts.start + 8 + i * 8); n > 0; n--) deltas.push(u32(b, stts.start + 12 + i * 8));
-  const samples = []; let offset = u32(b, stco.start + 8), time = 0;
-  for (let i = 0; i < u32(b, stsz.start + 8); i++) { const s = u32(b, stsz.start + 12 + i * 4); samples.push({ time, payload: b.subarray(offset, offset + s) }); time += deltas[i]; offset += s; }
-  const trak = path(b, ['moov', 'trak']), edts = children(b, trak.start, trak.end).some(x => x.type === 'edts');
-  return { samples, deltas, scale: u32(b, mdhd.start + 12), duration: u32(b, mdhd.start + 16), edts };
-}
 
 /** One Chromium session bound to its CDP connection. */
 function session({ call, evaluate }) {
@@ -149,7 +100,7 @@ await withIdentityChrome(async cdp => {
     const ev = await s.evidence(), native = Buffer.from(ev.native, 'base64'), file = Buffer.from(ev.file, 'base64');
     const source = nativeLayout(native); assert(source.container === 'mp4', `${scenario.name}: native MP4 (${source.container})`);
     const out = finalLayout(file);
-    assert(ev.type === 'audio/mp4' && out.samples.length === source.samples.length, `${scenario.name}: every sample kept (${source.samples.length} → ${out.samples.length})`);
+    assert(ev.type === 'audio/mp4' && out.samples.length === source.samples.length, `${scenario.name}: every sample kept (${source.samples.length} Ã¢â€ â€™ ${out.samples.length})`);
     assert(out.samples.every((x, i) => x.payload.equals(source.samples[i].payload)), `${scenario.name}: encoded payloads unchanged and in order`);
     assert(out.samples.every((x, i) => x.time === source.samples[i].time - source.first), `${scenario.name}: every decode time preserved`);
     const end = source.samples.at(-1).time + source.samples.at(-1).duration - source.first;
