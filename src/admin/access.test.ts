@@ -78,7 +78,7 @@ it('a valid grant survives revalidation even when Google auth age exceeds five m
   expect(h.access.getSnapshot().phase).toBe('allowed'); expect(h.google).not.toHaveBeenCalled();
   vi.advanceTimersByTime(30000); expect(h.access.token()).toBeUndefined();
 });
-it.each([new ApiError('network'), new ApiError('backend', 503, 'ADMIN_AUTHENTICATION_UNAVAILABLE'), new ApiError('backend', 429, 'RATE_LIMIT_EXCEEDED', {}, 5)])('transient revalidation blocks UI but retains the unexpired grant for a deliberate status retry', async error => {
+it.each([new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE'), new ApiError('network'), new ApiError('backend', 503, 'ADMIN_AUTHENTICATION_UNAVAILABLE'), new ApiError('backend', 429, 'RATE_LIMIT_EXCEEDED', {}, 5)])('transient revalidation blocks UI but retains the unexpired grant for a deliberate status retry', async error => {
   vi.useFakeTimers(); const h = await allowed(); h.request.mockRejectedValueOnce(error); await h.access.check();
   expect(h.access.getSnapshot().phase).toBe('error'); expect(h.access.token()).toBe(grant);
   h.request.mockResolvedValueOnce({ configured: true, grantValid: true });

@@ -12,6 +12,7 @@ export interface LoginScreenProps {
   sessionLoading?: boolean;
   googleLoading?: boolean;
   passwordResetLoading?: boolean;
+  attestationWaiting?: boolean;
   error?: string | null;
   errorOwner?: LoginErrorOwner | null;
   passwordResetMessage?: string | null;
@@ -58,6 +59,7 @@ export function LoginScreen({
   sessionLoading = false,
   googleLoading = false,
   passwordResetLoading = false,
+  attestationWaiting = false,
   error = null,
   errorOwner = null,
   passwordResetMessage = null,
@@ -151,9 +153,9 @@ export function LoginScreen({
             </button>
             {signIn && (
               <button className="login-button login-outlined" type="button"
-                disabled={busy || cooldown > 0}
+                disabled={busy || attestationWaiting || cooldown > 0}
                 onClick={() => {
-                  if (!busy && cooldown <= 0) onPasswordReset(email);
+                  if (!busy && !attestationWaiting && cooldown <= 0) onPasswordReset(email);
                 }}>
                 {resetLabel}
               </button>

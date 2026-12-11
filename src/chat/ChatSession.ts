@@ -1,3 +1,4 @@
+import { attestationMessage } from '../auth/attestation';
 import { ParticipantHistory, pairBlocked } from './participantHistory';
 import { ApiError, object, type CounterpartAudioAccess } from '../auth/api';
 import type { SessionController } from '../auth/session';
@@ -345,8 +346,8 @@ export class ChatSession {
     catch (error) {
       if (this.current(serial) && !signal.aborted && !this.terminalError(error)) {
         this.hideContactRange();
-        const transientReadFailure = error instanceof ApiError && (error.kind === 'network' || error.status >= 500 || error.status === 429 || error.status === 408);
-        this.install({ blocked: true, transientReadFailure, connectionError: 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar.' });
+        const transientReadFailure = error instanceof ApiError && (error.kind === 'network' || error.kind === 'attestation' || error.status >= 500 || error.status === 429 || error.status === 408);
+        this.install({ blocked: true, transientReadFailure, connectionError: error instanceof ApiError && error.attestation ? attestationMessage(error.attestation) : 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar.' });
       }
     }
     finally { clearTimeout(deadline); if (this.current(serial)) { this.read = null; this.install({ recovering: false, busy: false }); } }
