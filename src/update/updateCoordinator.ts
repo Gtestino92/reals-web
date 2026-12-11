@@ -59,6 +59,12 @@ export function documentVeto(doc: Document): boolean {
       if (!TEXT_INPUTS.has(field.type)) continue;
       if (field.value !== '' || autofilled(field) !== false) return true;
     } else if (field instanceof HTMLTextAreaElement) {
+      // App Check owns this display:none field outside React. Never inspect its response.
+      if (field.id === 'g-recaptcha-response' && field.name === 'g-recaptcha-response') {
+        const root = doc.getElementById('root');
+        if (root && !root.contains(field) && doc.defaultView?.getComputedStyle(field).display === 'none') continue;
+        return true;
+      }
       if (field.value !== '') return true;
     } else if (field instanceof HTMLSelectElement) {
       if ([...field.options].some(option => option.selected !== option.defaultSelected)) return true;

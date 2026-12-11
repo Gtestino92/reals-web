@@ -6,7 +6,7 @@ import type { AuthService, Identity } from '../auth/firebase';
 import { emptyHome } from '../home/fixtures';
 import { withEmptyLegalCatalog } from '../test/emptyLegalCatalog';
 import { bootstrapSample, snapshotSample } from '../test/startupSamples';
-import { reloadSafe, UpdateCoordinator } from './updateCoordinator';
+import { reloadSafe, UpdateCoordinator, UPDATE_ATTEMPT_KEY, UPDATE_SAFETY_TICK_MS } from './updateCoordinator';
 import { UpdateNotice, UpdateProvider } from './UpdateProvider';
 
 // The coordinator is inert here (no running identity): these tests exercise only the surface claims
@@ -77,6 +77,34 @@ describe('login', () => {
 });
 
 describe('authenticated Home', () => {
+  it('reloads settled Home once after two safe ticks with the external App Check response field', async () => {
+    const reload = vi.fn();
+    coordinator = new UpdateCoordinator({ running: { build: 'a'.repeat(40) + '-0000000000000001', environment: 'dev' },
+      read: async () => ({ kind: 'build', build: 'b'.repeat(40) + '-0000000000000002' }), reload });
+    current = identity;
+    const { container } = mount();
+    container.id = 'root';
+    const field = document.createElement('textarea');
+    field.id = field.name = 'g-recaptcha-response';
+    field.style.display = 'none';
+    field.defaultValue = 'fixture';
+    document.body.append(field);
+    try {
+      await screen.findByText('Hola, Ana');
+      await waitFor(() => expect(safe()).toBe(true));
+      vi.useFakeTimers();
+      await act(async () => { coordinator.check(true); });
+      expect(coordinator.getSnapshot()).toBe('pending');
+      await act(() => vi.advanceTimersByTimeAsync(UPDATE_SAFETY_TICK_MS));
+      expect(reload).not.toHaveBeenCalled();
+      await act(() => vi.advanceTimersByTimeAsync(UPDATE_SAFETY_TICK_MS));
+      expect(reload).toHaveBeenCalledTimes(1);
+      await act(() => vi.advanceTimersByTimeAsync(UPDATE_SAFETY_TICK_MS * 2));
+      expect(reload).toHaveBeenCalledTimes(1);
+    } finally {
+      coordinator.stop(); vi.useRealTimers(); field.remove(); sessionStorage.removeItem(UPDATE_ATTEMPT_KEY);
+    }
+  });
   it('a settled overview is safe; an account surface is not, and returning restores it', async () => {
     current = identity; mount(); await screen.findByText('Hola, Ana');
     await waitFor(() => expect(safe()).toBe(true));
