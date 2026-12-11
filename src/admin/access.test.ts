@@ -1,3 +1,4 @@
+import { AttestationDiagnostic } from '../auth/attestation';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AdminAccess } from './access';
 import { ApiError } from '../auth/api';
@@ -89,6 +90,25 @@ it.each([new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE'), n
   await h.access.check();
   expect(h.access.getSnapshot().phase).toBe('allowed'); expect(h.access.token()).toBe(grant);
   expect(h.request.mock.calls.filter(c => c[0].endsWith('/verify'))).toHaveLength(1); h.access.clear();
+});
+it('checks status explicitly with a retained grant before the exchange deadline', async () => {
+  vi.useFakeTimers();
+  const h = await allowed();
+  const failure = new AttestationDiagnostic('throttled', 'appCheck/throttled', 403, Date.now() + 86_400_000);
+  h.request.mockRejectedValueOnce(new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, failure));
+  await h.access.check();
+  expect(h.access.getSnapshot().phase).toBe('error');
+  expect(h.access.token()).toBe(grant);
+  const calls = h.request.mock.calls.length;
+  await h.access.check();
+  expect(h.request).toHaveBeenCalledTimes(calls);
+  vi.advanceTimersByTime(1001);
+  expect(h.request).toHaveBeenCalledTimes(calls);
+  h.request.mockResolvedValueOnce({ configured: true, grantValid: true });
+  await Promise.all([h.access.check(), h.access.check()]);
+  expect(h.request).toHaveBeenCalledTimes(calls + 1);
+  expect(h.access.getSnapshot()).toMatchObject({ phase: 'allowed', message: '' });
+  h.access.clear();
 });
 it('cancels and rejects late verify responses after ownership/route/identity retirement', async () => {
   const h = setup(); await h.access.check(); let finish!: (v: unknown) => void;

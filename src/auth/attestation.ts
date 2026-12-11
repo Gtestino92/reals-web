@@ -40,6 +40,12 @@ export function attestationDiagnostic(error: unknown) {
   return error && typeof error === 'object' && 'attestation' in error && error.attestation instanceof AttestationDiagnostic ? error.attestation : undefined;
 }
 
+// Bound manual interactions while leaving exchange throttling to the SDK.
+export function manualCheckAfter(error: unknown) {
+  const deadline = attestationDiagnostic(error)?.allowRequestsAfter;
+  return deadline === undefined ? undefined : Math.min(deadline, Date.now() + 1000);
+}
+
 export function attestationMessage(diagnostic: AttestationDiagnostic) {
   const messages = {
     rejected: 'Firebase rechazó la solicitud de verificación. Si el problema persiste, contactá al operador.',
@@ -51,5 +57,5 @@ export function attestationMessage(diagnostic: AttestationDiagnostic) {
     unknown: 'No pudimos verificar la aplicación con Firebase. Si el problema persiste, contactá al operador.',
   };
   const deadline = diagnostic.allowRequestsAfter;
-  return messages[diagnostic.category] + (deadline === undefined ? '' : ' Podés reintentar después del ' + new Date(deadline).toLocaleString('es-AR') + '.');
+  return messages[diagnostic.category] + (deadline === undefined ? '' : ' Firebase puede limitar las nuevas verificaciones hasta el ' + new Date(deadline).toLocaleString('es-AR') + '. Podés volver a comprobar si ya hay una verificación disponible.');
 }

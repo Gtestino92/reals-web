@@ -73,7 +73,7 @@ alone cannot distinguish registration, provider assessment or browser factors.
 | Path | Owner and installation rule |
 | --- | --- |
 | Token acquisition | The SDK owns memory, IndexedDB, concurrent exchanges and proactive refresh. Every protected operation asks the public SDK for a token. Failure or an empty result stops the fetch. |
-| Recovery screen and password reset | Only the current session generation installs the safe error. A validated absolute deadline disables the manual action through equality. A single timeout releases the control. Success, identity replacement or unmount retires the guidance. |
+| Recovery screen and password reset | Only the current session generation installs the safe error. After a throttle, manual checks pause for at most one second through equality. The SDK deadline advises when a new exchange may succeed. An explicit check can use a cached token earlier, including for administrative status confirmation. Expiry of the interaction timer sends no request. Success, identity replacement or unmount retires the guidance. |
 | Admin status | Only the current access revision installs the result. A local acquisition failure blocks privileged UI. An unexpired grant can survive status revalidation and its original expiry still applies. Actual Backend denials retire access. |
 | Protected writes | Token acquisition runs alongside identity acquisition under the caller and tab abort signals. App Check failure cannot authorize provisioning, renew identity or trigger a resend. |
 

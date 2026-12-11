@@ -7,7 +7,7 @@ import './admin.css';
 export default function AdminGate({ controller, onReturn, onNavigationBlockedChange, modalOnly = false, prepared = false, onVerified, returnFocus }: { controller: SessionController; onReturn?: () => void; onNavigationBlockedChange?: ((blocked: boolean) => void) | undefined; modalOnly?: boolean; prepared?: boolean; onVerified?: (() => boolean | void) | undefined; returnFocus?: HTMLElement | null }) {
   const access = controller.admin;
   const state = useSyncExternalStore(access.subscribe, access.getSnapshot);
-  const waiting = useAttestationWait(state.allowRequestsAfter);
+  const waiting = useAttestationWait(state.manualCheckAfter);
   const [code, setCode] = useState('');
   const [feedback, setFeedback] = useState<'idle' | 'pending' | 'invalid' | 'success' | 'complete'>('idle');
   const session = useSyncExternalStore(controller.subscribe, controller.getSnapshot);

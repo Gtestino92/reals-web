@@ -471,18 +471,19 @@ it.each(['signIn', 'signUp', 'google'] as const)('offers slow-start sign-out onl
     expect(auth.signOut).toHaveBeenCalledOnce();
   } finally { vi.useRealTimers(); }
 });
-it('enables explicit bootstrap retry strictly after the SDK deadline without replay', async () => {
+it('accepts a cached token during exchange throttle after a bounded manual check', async () => {
   vi.useFakeTimers();
   try {
     const deadline = Date.now() + 30_000;
-    const tokens = vi.fn().mockRejectedValueOnce(new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, new AttestationDiagnostic('throttled', 'appCheck/throttled', 403, deadline))).mockResolvedValue('synthetic');
+    const failure = new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, new AttestationDiagnostic('throttled', 'appCheck/throttled', 403, deadline));
+    const tokens = vi.fn().mockRejectedValueOnce(failure).mockRejectedValueOnce(failure).mockResolvedValue('synthetic');
     ready();
     render(<App firebase={{ service: auth, localVerification: false }} api={new ApiClient(withEmptyLegalCatalog(fetcher)).withAppCheck(tokens)} />);
     await act(async () => observer(user));
     const retry = screen.getByRole('button', { name: 'Reintentar' });
     expect(retry).toBeDisabled();
     expect(screen.getByRole('alert')).toHaveTextContent('Firebase pausó');
-    await act(async () => vi.advanceTimersByTime(30_000));
+    await act(async () => vi.advanceTimersByTime(1000));
     fireEvent.click(retry);
     expect(retry).toBeDisabled();
     expect(tokens).toHaveBeenCalledOnce();
@@ -490,6 +491,10 @@ it('enables explicit bootstrap retry strictly after the SDK deadline without rep
     expect(retry).toBeEnabled();
     expect(fetcher).not.toHaveBeenCalled();
     await act(async () => fireEvent.click(retry));
+    expect(fetcher).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTime(1001));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Reintentar' })));
+    expect(screen.queryByText(/Firebase pausó/)).toBeNull();
     expect(screen.getByText('Sin perfil: falta completar el registro.')).toBeVisible();
     expect(auth.signOut).not.toHaveBeenCalled();
   } finally { vi.useRealTimers(); }
@@ -497,7 +502,7 @@ it('enables explicit bootstrap retry strictly after the SDK deadline without rep
 it('keeps reset manual during and after an App Check rejection', async () => {
   vi.useFakeTimers();
   try {
-    const diagnostic = new AttestationDiagnostic('rejected', 'appCheck/initial-throttle', 403, Date.now() + 1000);
+    const diagnostic = new AttestationDiagnostic('rejected', 'appCheck/initial-throttle', 403, Date.now() + 86_400_000);
     const tokens = vi.fn().mockRejectedValueOnce(new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, diagnostic)).mockResolvedValue('synthetic');
     render(<App firebase={{ service: auth, localVerification: false }} api={new ApiClient(fetcher).withAppCheck(tokens)} />);
     login(); credentials();
@@ -510,7 +515,21 @@ it('keeps reset manual during and after an App Check rejection', async () => {
     expect(reset).toBeEnabled();
     expect(fetcher).not.toHaveBeenCalled();
     fetcher.mockResolvedValueOnce(json(null, 202));
-    await act(async () => fireEvent.click(reset));
+    await act(async () => { fireEvent.click(reset); fireEvent.click(reset); });
     expect(fetcher).toHaveBeenCalledOnce();
   } finally { vi.useRealTimers(); }
+});
+it('discards a late attestation recovery failure after the identity signs out', async () => {
+  let reject!: (reason: unknown) => void;
+  const tokens = vi.fn().mockRejectedValueOnce(new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE'))
+    .mockImplementationOnce(() => new Promise<string>((_, fail) => { reject = fail; }));
+  render(<App firebase={{ service: auth, localVerification: false }} api={new ApiClient(fetcher).withAppCheck(tokens)} />);
+  await act(async () => observer(user));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Reintentar' })));
+  await act(async () => observer(null));
+  await act(async () => reject(new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined,
+    new AttestationDiagnostic('throttled', 'appCheck/throttled', 403, Date.now() + 86_400_000))));
+  expect(screen.getByLabelText('Email')).toBeEnabled();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
 });

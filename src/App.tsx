@@ -48,7 +48,7 @@ function SessionApp({ controller }: { controller: SessionController }) {
   </StartupBoundary>;
 }
 function SessionDestination({ controller, state }: { controller: SessionController; state: SessionSnapshot }) {
-  const waiting = useAttestationWait(state.error?.allowRequestsAfter);
+  const waiting = useAttestationWait(state.error?.manualCheckAfter);
   const restoring = state.phase === 'checking' || (state.phase === 'loading' && state.operation === null);
   const starting = useStartupDestination(!['checking', 'loading', 'authenticating', 'ready'].includes(state.phase));
   // Derived during render from the previous mounted identity; the computation is idempotent under StrictMode.
