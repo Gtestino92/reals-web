@@ -1,3 +1,4 @@
+import { AttestationDiagnostic } from '../auth/attestation';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../auth/api';
@@ -205,13 +206,16 @@ it('keeps the composer, draft, focus and reply mounted through temporary restric
   expect(h.request.mock.calls.some(c => c[2] === 'POST' && /decision|timeout|resolution/.test(c[0]))).toBe(false);
 });
 
-it('keeps the draft through a transient network failure and recovers in place', async () => {
+it.each([
+  [new ApiError('network'), 'Revisá tu conexión'],
+  [new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, new AttestationDiagnostic('provider')), 'reCAPTCHA'],
+] as const)('keeps the draft through a transient failure and recovers in place', async (failure, guidance) => {
   const h = secondHarness(), base = h.request.getMockImplementation()!, { session } = mount(h);
   const input = await ready();
   fireEvent.change(input, { target: { value: 'Sigo escribiendo' } });
-  h.request.mockImplementation(async (...args) => { if (args[0].endsWith('/status')) throw new ApiError('network', 0, 'NETWORK'); return base(...args); });
+  h.request.mockImplementation(async (...args) => { if (args[0].endsWith('/status')) throw failure; return base(...args); });
   await act(async () => { await session.refresh(); });
-  expect(screen.getByRole('alert')).toHaveTextContent('Revisá tu conexión y usá Reintentar.');
+  expect(screen.getByRole('alert')).toHaveTextContent(guidance);
   expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(input); expect(input).toHaveValue('Sigo escribiendo');
   expect(screen.getByRole('button', { name: 'Enviar mensaje' })).toBeDisabled();
   h.request.mockImplementation(base);

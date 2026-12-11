@@ -1,3 +1,5 @@
+import { attestationDiagnostic, attestationMessage } from './attestation';
+
 export function errorCode(error: unknown): string {
   return typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : '';
 }
@@ -65,6 +67,8 @@ function approximateWait(error: object): string {
   return ` Esperá aproximadamente ${amount} ${unit}${amount === 1 ? '' : 's'} antes de reintentar.`;
 }
 export function safeMessage(error: unknown, context: 'general' | 'password-reset' = 'general'): string {
+  const diagnostic = attestationDiagnostic(error);
+  if (diagnostic) return attestationMessage(diagnostic);
   if (isRateLimitResponse(error) && typeof error === 'object' && error !== null) {
     const code = errorCode(error);
     if (code === 'ACCOUNT_PROVISIONING_LIMIT_EXCEEDED') return 'Los nuevos registros desde esta conexión están temporalmente limitados. Intentá nuevamente más tarde.' + approximateWait(error);
@@ -74,5 +78,6 @@ export function safeMessage(error: unknown, context: 'general' | 'password-reset
     if (error.kind === 'invalid') return 'La respuesta del backend no es válida. Verificá la versión del servidor y reintentá.';
     if (error.kind === 'network') return 'No pudimos conectar con el backend. Revisá que esté iniciado y reintentá.';
   }
-  return messages[errorCode(error)] ?? 'No pudimos completar la operación. Revisá tu conexión y volvé a intentar.';
+  const code = errorCode(error);
+  return Object.prototype.hasOwnProperty.call(messages, code) ? messages[code]! : 'No pudimos completar la operación. Revisá tu conexión y volvé a intentar.';
 }

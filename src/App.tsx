@@ -1,3 +1,4 @@
+import { useAttestationWait } from './auth/useAttestationWait';
 import { LegalSession } from './legal/LegalSession';
 import { useHomeNavigation } from './home/useHomeNavigation';
 import { AccountSuspension } from './auth/AccountSuspension';
@@ -47,6 +48,7 @@ function SessionApp({ controller }: { controller: SessionController }) {
   </StartupBoundary>;
 }
 function SessionDestination({ controller, state }: { controller: SessionController; state: SessionSnapshot }) {
+  const waiting = useAttestationWait(state.error?.manualCheckAfter);
   const restoring = state.phase === 'checking' || (state.phase === 'loading' && state.operation === null);
   const starting = useStartupDestination(!['checking', 'loading', 'authenticating', 'ready'].includes(state.phase));
   // Derived during render from the previous mounted identity; the computation is idempotent under StrictMode.
@@ -69,7 +71,7 @@ function SessionDestination({ controller, state }: { controller: SessionControll
     loading={state.operation === 'signIn' || state.operation === 'signUp'}
     googleLoading={state.operation === 'google'} passwordResetLoading={state.operation === 'reset'}
     error={state.error?.message ?? state.adminWarning ?? null} errorOwner={state.error?.owner ?? (state.adminWarning ? 'shared' : null)}
-    passwordResetMessage={state.resetMessage} passwordResetAvailableAtMillis={state.resetAt}
+    attestationWaiting={waiting} passwordResetMessage={state.resetMessage} passwordResetAvailableAtMillis={state.resetAt}
     onSignIn={(email, password, keepSignedIn) => controller.authenticate('signIn', email, password, keepSignedIn)}
     onSignUp={(email, password, keepSignedIn) => controller.authenticate('signUp', email, password, keepSignedIn)}
     onGoogleSignIn={() => controller.authenticate('google')} onPasswordReset={controller.reset} />;
@@ -85,7 +87,7 @@ function SessionDestination({ controller, state }: { controller: SessionControll
     {state.adminWarning && <p role="alert">{state.adminWarning}</p>}
     {state.verificationMessage && <p role="status">{state.verificationMessage}</p>}
     {state.error && !['deletionRecovery', 'temporarySuspension', 'permanentAppeal'].includes(state.phase) && <p className="login-error" role="alert">{state.error.message}</p>}
-    {(state.phase === 'recoverable' || state.phase === 'restricted') && <button className="login-button login-primary" onClick={controller.retry}>Reintentar</button>}
+    {(state.phase === 'recoverable' || state.phase === 'restricted') && <button className="login-button login-primary" disabled={waiting} onClick={controller.retry}>Reintentar</button>}
     {!['deletionRecovery', 'temporarySuspension', 'permanentAppeal'].includes(state.phase) && <div className="session-actions"><SignOutButton disabled={state.phase === 'signingOut'} onConfirm={controller.signOut} /></div>}
   </section></main>;
 }

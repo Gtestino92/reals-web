@@ -64,8 +64,8 @@ it.each([base, { ...env, VITE_FIREBASE_APP_CHECK_SITE_KEY: '' }, { ...env, VITE_
   await expect(appCheckTokens(app(), config)()).rejects.toMatchObject({ code: 'APP_CHECK_NOT_CONFIGURED' });
   expect(sdk.getToken).not.toHaveBeenCalled();
 });
-it.each([null, { token: '' }])('maps unavailable attestation to a safe error', async result => {
-  sdk.getToken.mockResolvedValue(result); await expect(appCheckTokens(app(), env)()).rejects.toMatchObject({ code: 'APP_CHECK_VERIFICATION_UNAVAILABLE' });
+it.each([null, { token: '' }, { token: '   ' }, { token: 'bad\nheader' }, { token: 7 }])('maps unavailable attestation to a safe error', async result => {
+  sdk.getToken.mockResolvedValue(result); await expect(appCheckTokens(app(), env)()).rejects.toMatchObject({ kind: 'attestation', status: 0, attestation: { category: 'empty' } });
 });
 it.each([
   ['localhost', undefined], ['localhost', 'false'],
@@ -173,4 +173,40 @@ it('aborts immediately while the SDK token promise is still pending', async () =
   const pending = api.request('/admin-auth/status', abort.signal);
   const rejected = expect(pending).rejects.toThrow(); abort.abort(); await rejected;
   finish('obsolete-token'); await Promise.resolve(); expect(fetcher).not.toHaveBeenCalled();
+});
+it.each([
+  ['appCheck/initial-throttle', 403, 'rejected'],
+  ['appCheck/initial-throttle', 404, 'rejected'],
+  ['appCheck/initial-throttle', 503, 'exchange'],
+  ['appCheck/throttled', 403, 'throttled'],
+  ['appCheck/fetch-network-error', undefined, 'exchange'],
+  ['appCheck/exchange-timeout', undefined, 'exchange'],
+  ['appCheck/recaptcha-error', undefined, 'provider'],
+  ['appCheck/use-before-activation', undefined, 'configuration'],
+  ['unrecognized-private-value', undefined, 'unknown'],
+] as const)('keeps only structured local diagnostics for %s (%s)', async (code, httpStatus, category) => {
+  const provider = appCheckTokens(app(), env);
+  const deadline = Date.now() + 60_000;
+  sdk.getToken.mockRejectedValueOnce({ code, message: 'private-message', customData: { httpStatus, allowRequestsAfter: deadline, payload: 'private-value' } });
+  const failure = await provider().catch((error: unknown) => error);
+  expect(failure).toMatchObject({ kind: 'attestation', status: 0, attestation: { category, sdkCode: category === 'unknown' ? undefined : code, httpStatus,
+    allowRequestsAfter: ['appCheck/throttled', 'appCheck/initial-throttle'].includes(code) ? deadline : undefined } });
+  expect(JSON.stringify(failure)).not.toContain('private');
+  sdk.getToken.mockResolvedValue({ token: 'synthetic-cached' });
+  await expect(Promise.all([provider('ordinary'), provider('administrative')])).resolves.toEqual(['synthetic-cached', 'synthetic-cached']);
+  expect(sdk.getToken.mock.calls.every(args => args.length === 1)).toBe(true);
+});
+it.each([undefined, NaN, Infinity, -1, '60000', Date.now() - 1000, Date.now() + 172800000])('discards invalid retry metadata %s', async allowRequestsAfter => {
+  sdk.getToken.mockRejectedValueOnce({ code: 'appCheck/throttled', customData: { allowRequestsAfter, httpStatus: '403' } });
+  await expect(appCheckTokens(app(), env)()).rejects.toMatchObject({ attestation: { category: 'throttled', httpStatus: undefined, allowRequestsAfter: undefined } });
+});
+it.each(['MISSING_APP_CHECK_TOKEN', 'INVALID_APP_CHECK_TOKEN', 'APP_CHECK_VERIFICATION_UNAVAILABLE'])('preserves backend %s and sends an attested write once', async code => {
+  const status = code === 'APP_CHECK_VERIFICATION_UNAVAILABLE' ? 503 : 401;
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ code }, { status }));
+  const api = new ApiClient(fetcher).withAppCheck(async () => 'synthetic');
+  const user = { uid: 'synthetic', emailVerified: true, reload: async () => {}, getIdToken: vi.fn().mockResolvedValue('synthetic') };
+  await expect(api.request('/me/profile', new AbortController().signal, user, 'POST', {})).rejects.toMatchObject({ code, status, attestation: undefined });
+  expect(user.getIdToken).toHaveBeenCalledExactlyOnceWith(false);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe('error');
 });

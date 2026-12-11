@@ -29,3 +29,6 @@ it.each([
 ] as const)('preserves Spanish accents in the %s backend message', (kind, expected) => {
   expect(safeMessage(new ApiError(kind))).toBe(expected);
 });
+it.each(['constructor', '__proto__', 'toString'])('maps unrecognized backend code %s to safe text', code => {
+  expect(safeMessage(new ApiError('backend', 503, code))).toBe(safeMessage(null));
+});

@@ -1,3 +1,4 @@
+import { AttestationDiagnostic } from './attestation';
 import type { AppCheckTokenProvider } from './appCheck';
 import { resolveEnvironment } from '../config/environment';
 import type { TabOwnershipManager } from '../tabs/TabOwnershipManager';
@@ -10,7 +11,7 @@ export function historyAudioAccess(headers: Headers): CounterpartAudioAccess {
   return value === 'ALLOWED' || value === 'RESTRICTED' ? value : 'UNKNOWN';
 }
 export class ApiError extends Error {
-  constructor(public readonly kind: 'network' | 'invalid' | 'authorization' | 'backend', public readonly status = 0, public readonly code = '', public readonly detail: { error?: string; message?: string; expiresAt?: string } = {}, public readonly retryAfterSeconds?: number) {
+  constructor(public readonly kind: 'network' | 'invalid' | 'authorization' | 'attestation' | 'backend', public readonly status = 0, public readonly code = '', public readonly detail: { error?: string; message?: string; expiresAt?: string } = {}, public readonly retryAfterSeconds?: number, public readonly attestation?: AttestationDiagnostic) {
     super(kind);
   }
 }
@@ -81,7 +82,7 @@ export class ApiClient {
       if (appCheck) {
         const attestation = await appCheck;
         if (attestation !== null && attestation.trim()) headers['X-Firebase-AppCheck'] = attestation;
-        else if (attestation !== null || administrative || this.environment.name !== 'local') throw new ApiError('backend', 503, 'APP_CHECK_VERIFICATION_UNAVAILABLE');
+        else if (attestation !== null || administrative || this.environment.name !== 'local') throw new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, new AttestationDiagnostic('empty'));
       }
       if (adminGrant && administrative) headers['X-Reals-Admin-Grant'] = adminGrant;
       signal.throwIfAborted();
@@ -93,7 +94,7 @@ export class ApiClient {
           method, signal, headers, credentials: 'omit',
           ...(body === undefined ? {} : { body: multipart ? body : JSON.stringify(body) }),
           ...(user || administrative || privateRead ? { cache: ordinaryRead ? 'default' : 'no-store' } : {}),
-          ...(administrative || sharedContacts ? { redirect: 'error' } : {}),
+          ...(administrative || sharedContacts || headers['X-Firebase-AppCheck'] ? { redirect: 'error' } : {}),
         });
       }
       catch { signal.throwIfAborted(); throw new ApiError('network'); }

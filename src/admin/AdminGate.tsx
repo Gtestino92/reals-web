@@ -1,3 +1,4 @@
+import { useAttestationWait } from '../auth/useAttestationWait';
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SessionController } from '../auth/session';
 import Admin from './Admin';
@@ -6,6 +7,7 @@ import './admin.css';
 export default function AdminGate({ controller, onReturn, onNavigationBlockedChange, modalOnly = false, prepared = false, onVerified, returnFocus }: { controller: SessionController; onReturn?: () => void; onNavigationBlockedChange?: ((blocked: boolean) => void) | undefined; modalOnly?: boolean; prepared?: boolean; onVerified?: (() => boolean | void) | undefined; returnFocus?: HTMLElement | null }) {
   const access = controller.admin;
   const state = useSyncExternalStore(access.subscribe, access.getSnapshot);
+  const waiting = useAttestationWait(state.manualCheckAfter);
   const [code, setCode] = useState('');
   const [feedback, setFeedback] = useState<'idle' | 'pending' | 'invalid' | 'success' | 'complete'>('idle');
   const session = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
@@ -111,7 +113,7 @@ export default function AdminGate({ controller, onReturn, onNavigationBlockedCha
     <div className="admin-otp-feedback" role="status">{feedback === 'success' ? <span className="admin-otp-verified"><span aria-hidden="true">✓ </span><span>Acceso verificado</span></span> : (presenting || state.busy) && state.phase !== 'checking' ? 'Verificando…' : null}</div>
     {remaining > 0 && <p>Podés reintentar en {remaining} segundos.</p>}
     {state.phase === 'google' && <button disabled={state.busy || presenting} onClick={() => { reset(); access.reauthenticate(); }}>Verificar nuevamente con Google</button>}
-    {state.phase === 'error' && <button disabled={state.busy || remaining > 0} onClick={() => void access.check()}>Consultar estado</button>}
+    {state.phase === 'error' && <button disabled={waiting || state.busy || remaining > 0} onClick={() => void access.check()}>Consultar estado</button>}
     <button onClick={back}>Cancelar</button>
   </dialog>;
 }

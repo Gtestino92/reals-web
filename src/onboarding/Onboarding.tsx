@@ -300,7 +300,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       else if (management === 'details') setPhotoReadError('');
       const activated = result.profile?.status === 'ACTIVE';
       if (!failure && ((profileMode === 'create' && !result.profile) || (activation && !activated))) failure = new ApiError('invalid');
-      const uncertain = failure instanceof ApiError && (failure.kind === 'network' || failure.kind === 'invalid' || ((activation || !!management) && (failure.status >= 500 || failure.status === 408)));
+      const uncertain = failure instanceof ApiError && (failure.kind === 'network' || failure.kind === 'invalid' || ((activation || !!management) && (failure.kind === 'attestation' || failure.status >= 500 || failure.status === 408)));
       // A background 404 can arrive while a disconnected POST is still finishing.
       // Only a foreground check or a confirmed profile releases the creation gate.
       if (result.profile || !background) resource.creationNeedsCheck = false;

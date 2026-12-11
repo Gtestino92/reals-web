@@ -1,10 +1,11 @@
+import { manualCheckAfter } from '../auth/attestation';
 import { validExpiry } from '../auth/suspension';
 import { ApiError, object } from '../auth/api';
 import { errorCode, safeMessage } from '../auth/errors';
 import type { GoogleContext } from '../auth/firebase';
 
-export interface AccessState { phase: 'checking' | 'totp' | 'google' | 'switch' | 'allowed' | 'error'; busy: boolean; message: string; retryAt: number }
-const initial: AccessState = { phase: 'checking', busy: false, message: '', retryAt: 0 };
+export interface AccessState { phase: 'checking' | 'totp' | 'google' | 'switch' | 'allowed' | 'error'; busy: boolean; message: string; retryAt: number; manualCheckAfter?: number | undefined }
+const initial: AccessState = { phase: 'checking', busy: false, message: '', retryAt: 0, manualCheckAfter: undefined };
 const messages: Record<string, string> = {
   ADMIN_ACCESS_DENIED: 'Acceso administrativo denegado. Confirmá Google y la configuración de identidad y aplicación con el operador.',
   ADMIN_MFA_NOT_CONFIGURED: 'El operador debe configurar el segundo factor administrativo en el servidor.',
@@ -20,6 +21,12 @@ const messages: Record<string, string> = {
   INVALID_APP_CHECK_TOKEN: 'App Check rechazó esta aplicación. Revisá proveedor, dominio y allowlists con el operador.',
   APP_CHECK_VERIFICATION_UNAVAILABLE: 'No se pudo verificar App Check. Revisá la conexión y volvé a consultar el estado.',
 };
+function accessMessage(error: unknown) {
+  const code = errorCode(error);
+  if (error instanceof ApiError && error.attestation) return safeMessage(error);
+  return Object.prototype.hasOwnProperty.call(messages, code) ? messages[code]! : safeMessage(error);
+}
+
 export class AdminAccess {
   private state = initial;
   private grant: { token: string; expires: number } | null = null;
@@ -45,14 +52,14 @@ export class AdminAccess {
     this.clear();
     const code = error instanceof ApiError ? error.code : '';
     const challenge = ['ADMIN_MFA_REQUIRED', 'ADMIN_GRANT_EXPIRED', 'ADMIN_GRANT_REVOKED', 'ADMIN_MFA_INVALID_CODE', 'ADMIN_MFA_RATE_LIMITED'].includes(code);
-    this.install({ phase: challenge ? 'totp' : 'error', message: messages[code] ?? safeMessage(error), retryAt: error instanceof ApiError && error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : this.state.retryAt });
+    this.install({ phase: challenge ? 'totp' : 'error', manualCheckAfter: manualCheckAfter(error), message: accessMessage(error), retryAt: error instanceof ApiError && error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : this.state.retryAt });
   };
   check = async () => {
-    if (this.state.busy || (this.state.phase === 'error' && Date.now() < this.state.retryAt)) return;
+    if (Date.now() <= (this.state.manualCheckAfter ?? -1) || this.state.busy || (this.state.phase === 'error' && Date.now() < this.state.retryAt)) return;
     const authorized = !!this.token() && this.state.phase === 'allowed';
     const revision = this.revision, signal = this.abort.signal;
     // Revalidation is a GET, not a new authentication or a visual ownership change.
-    this.install({ phase: authorized ? 'allowed' : 'checking', busy: true, message: '' });
+    this.install({ manualCheckAfter: undefined, phase: authorized ? 'allowed' : 'checking', busy: true, message: '' });
     try {
       const context = await this.context();
       if (revision !== this.revision) return;
@@ -73,10 +80,10 @@ export class AdminAccess {
       if (revision !== this.revision) return;
       const token = this.token();
       if (revision !== this.revision) return;
-      const transient = (error instanceof ApiError && (error.kind === 'network' || error.status === 429 || error.status >= 500)) || errorCode(error) === 'auth/network-request-failed';
+      const transient = (error instanceof ApiError && (error.kind === 'network' || error.kind === 'attestation' || error.status === 429 || error.status >= 500)) || errorCode(error) === 'auth/network-request-failed';
       if (token && transient) {
         // Block privileged UI, retaining only the unexpired session-owned credential for explicit recovery.
-        this.install({ phase: 'error', busy: false, message: messages[errorCode(error)] ?? safeMessage(error), retryAt: error instanceof ApiError && error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : this.state.retryAt });
+        this.install({ phase: 'error', busy: false, manualCheckAfter: manualCheckAfter(error), message: accessMessage(error), retryAt: error instanceof ApiError && error.retryAfterSeconds !== undefined ? Date.now() + error.retryAfterSeconds * 1000 : this.state.retryAt });
       } else this.fail(error);
     }
   };

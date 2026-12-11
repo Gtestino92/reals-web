@@ -1,3 +1,4 @@
+import { manualCheckAfter } from './attestation';
 import { bootstrap } from './bootstrap';
 import { AdminAccess } from '../admin/access';
 import { parseAppeal, validStatement, validExpiry } from './suspension';
@@ -25,7 +26,7 @@ export interface SessionSnapshot {
   recoveryTerminal?: boolean;
   account: BackendUser | null;
   profile: Profile | null;
-  error: { message: string; owner: LoginErrorOwner } | null;
+  error: { manualCheckAfter?: number | undefined; message: string; owner: LoginErrorOwner } | null;
   operation: 'signIn' | 'signUp' | 'google' | 'reset' | null;
   resetMessage: string | null;
   resetAt: number | null;
@@ -395,11 +396,13 @@ export class SessionController {
         if (this.current(generation)) { this.user = null; this.install({ phase: 'login', error: { message: safeMessage(error), owner: 'shared' } }); }
       } else {
         const restricted = ['ACCOUNT_PENDING_DELETION', 'ACCOUNT_DELETED', 'ACCOUNT_TEMPORARILY_BANNED', 'ACCOUNT_PERMANENTLY_BANNED'].includes(errorCode(error));
-        this.install({ phase: preserved && !restricted ? this.snapshot.phase : restricted ? 'restricted' : 'recoverable', error: { message: safeMessage(error), owner: 'shared' } });
+        this.install({ phase: preserved && !restricted ? this.snapshot.phase : restricted ? 'restricted' : 'recoverable', error: { manualCheckAfter: manualCheckAfter(error), message: safeMessage(error), owner: 'shared' } });
       }
     } finally { if (this.current(generation)) { this.locked = false; this.install({ suspensionBusy: false, operation: null }); } }
   }
   retry = () => {
+    const deadline = this.snapshot.error?.manualCheckAfter;
+    if (this.snapshot.phase === 'recoverable' && deadline !== undefined && Date.now() <= deadline) return;
     if (!this.available() || this.locked) return;
     if (this.snapshot.phase === 'permanentAppeal' && this.snapshot.appeal?.status !== 'APPROVED') { void this.refreshAppeal(); return; }
     if (this.snapshot.phase === 'deletionRecovery') { void this.recoverDeletion('refresh'); return; }
@@ -433,7 +436,7 @@ export class SessionController {
     });
   };
   reset = (email: string) => {
-    if (!this.available() || this.locked || (this.snapshot.resetAt ?? 0) > Date.now()) return;
+    if (!this.available() || this.locked || (this.snapshot.resetAt ?? 0) > Date.now() || (this.snapshot.error?.manualCheckAfter ?? -1) >= Date.now()) return;
     const clean = email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(clean)) {
       this.install({ error: { message: 'El email no tiene un formato válido.', owner: 'signIn' }, resetMessage: null }); return;
@@ -445,7 +448,7 @@ export class SessionController {
     void this.api.request('/auth/password-reset', this.controller.signal, undefined, 'POST', { email: clean }, 202).then(() => {
       if (this.current(generation)) this.install({ resetMessage: 'Si el email está registrado, te enviamos instrucciones para recuperar el acceso.', resetAt: Date.now() + 60000 });
     }).catch(error => {
-      if (this.current(generation)) this.install({ error: { message: safeMessage(error, 'password-reset'), owner: 'signIn' } });
+      if (this.current(generation)) this.install({ error: { manualCheckAfter: manualCheckAfter(error), message: safeMessage(error, 'password-reset'), owner: 'signIn' } });
     }).finally(() => { if (this.current(generation)) { this.locked = false; this.install({ operation: null }); } });
   };
   signOut = () => {
