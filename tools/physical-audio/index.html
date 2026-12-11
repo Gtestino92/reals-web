@@ -1,0 +1,12 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; media-src blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Reals audio diagnostic</title><style>
+*{box-sizing:border-box}body{margin:auto;padding:1rem;max-width:42rem;font:1rem/1.45 system-ui;color:#18252a;background:#f7faf9}
+label{display:grid;margin:.6rem 0}select,button{font:inherit;min-height:44px;padding:.4rem;margin:.15rem}button{cursor:pointer}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:1rem;background:white}
+</style></head><body><main><h1>Reals audio diagnostic</h1><p>Use silence or a test tone. Avoid personal conversations. Recordings stay in this tab until you export or discard them.</p>
+<label>Source<select id="source"><option value="microphone">Physical microphone</option><option value="synthetic">Synthetic tone</option></select></label>
+<label>Recorder configuration<select id="mode"><option value="production">Production negotiation</option><option value="default">Browser defaults</option></select></label>
+<label>Duration<select id="duration"><option>5</option><option>15</option><option>25</option><option>29.5</option></select> seconds</label>
+<button id="start">Start recording</button><button id="stop" disabled>Stop recording</button><button id="reset">Discard / reset</button>
+<p role="status" id="status"></p><section><h2>Export</h2><button id="report">JSON report</button><button id="original" disabled>Original recording</button><button id="normalized" disabled>Normalized recording</button></section>
+<pre id="output"></pre></main><script type="module" src="./main.mjs"></script></body></html>
