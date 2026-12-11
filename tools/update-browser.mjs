@@ -102,6 +102,15 @@ try {
     // 2. Blocked, then safe: a deploy lands while the login holds typed input.
     Object.assign(host, { entry: 'A', marker: 'A', markerRequests: 0 });
     await open(); await setEmail('fixture@example.test');
+    assert.equal(await evaluate(`(() => {
+      const field = document.createElement('textarea');
+      field.id = field.name = 'g-recaptcha-response';
+      field.style.display = 'none';
+      field.defaultValue = 'fixture';
+      document.body.append(field);
+      return !document.getElementById('root').contains(field) && !field.getClientRects().length &&
+        getComputedStyle(field).display === 'none';
+    })()`), true, 'the external App Check fixture reproduces the hosted DOM');
     Object.assign(host, { entry: 'B', marker: 'B' });
     await until(async () => /Hay una nueva versión de Reals\. Se actualizará cuando termines lo que estás haciendo\./.test(await text()), 25_000, 'the pending notice appears');
     await sleep(7_000);

@@ -109,6 +109,11 @@ describe('safe-state evaluation', () => {
     ['an ARIA modal', '<div role="dialog" aria-modal="true"></div>'],
     ['a typed text field', '<input value="x">'],
     ['a textarea draft', '<textarea>x</textarea>'],
+    ['an unrelated CSS-hidden draft', '<div id="root"></div><textarea style="display:none">x</textarea>'],
+    ['a hidden name-only match', '<div id="root"></div><textarea name="g-recaptcha-response" style="display:none">x</textarea>'],
+    ['a hidden id-only match', '<div id="root"></div><textarea id="g-recaptcha-response" style="display:none">x</textarea>'],
+    ['a visible external match', '<div id="root"></div><textarea id="g-recaptcha-response" name="g-recaptcha-response">x</textarea>'],
+    ['an application-owned match', '<div id="root"><textarea id="g-recaptcha-response" name="g-recaptcha-response" style="display:none">x</textarea></div>'],
     ['a changed checkbox', '<input type="checkbox" checked-later>'],
   ])('vetoes %s', (_name, html) => {
     document.body.innerHTML = html;
