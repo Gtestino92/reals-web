@@ -190,3 +190,9 @@ Nothing is proposed for unconditional removal. These are candidates only after t
   and `docs/shared-contacts/`. These are curated, reviewed captures referenced from [testing](../docs/testing.md).
   `first-chat-exit-browser.mjs` writes directly into `docs/evidence/first-chat-exit/`; the others are copied
   from `artifacts/` deliberately. Commit regenerated evidence only when it is intended to replace the reviewed version.
+
+## Standalone physical audio diagnostic
+
+From the repository root, run `npm ci`, `npm run probe:audio:build`, then `npm run probe:audio:serve`. Open http://127.0.0.1:4186 on Windows. The preview binds only to loopback. The independent Vite root under `tools/physical-audio/` writes only to ignored `artifacts/physical-audio-probe/dist/`. Its relative assets permit hosting under a subdirectory. See the [physical-device runbook](../docs/testing.md#physical-device-audio-probe).
+
+For the optional local Chromium check, run `node tools/physical-audio/smoke.mjs` after building, with port 4186 free. It starts and closes its own loopback preview and uses a fake microphone and synthetic stream.
