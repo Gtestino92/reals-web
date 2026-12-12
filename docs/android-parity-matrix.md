@@ -780,3 +780,9 @@ Optional possession verification of one phone number from Cuenta (PHONE-01-W). A
 
 - Production release gate: the feature is refused for `prod` builds until the backend production blockers are resolved ([pending work](pending-work.md#release-gates-and-hardening)).
 - Android implementation deferred (Android-owned).
+
+### Verified-phone matchmaking preference
+
+| Area | Android reference | Web behavior and evidence | Remaining difference |
+| --- | --- | --- | --- |
+| Search preference | Android at `68a0ab1`, `ui/profile/MatchPreferencesSection.kt` and `domain/usecase/UpdateMatchFiltersUseCase.kt` edit compatibility filters. `ui/matchmaking/HomeAccountSection.kt` owns Account navigation. Verified-phone weighting control is MISSING on Android. | Web-first switch in Home → Preferencias, above the filter editor. Immediate owner-scoped update, retained opt-out, recovery and silent visibility read. [Implementation](../src/home/SearchPreference.tsx) and [synthetic QA](testing.md#verified-phone-search-preference). | Native parity, hosted integration and physical-device accessibility pending. |

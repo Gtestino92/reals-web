@@ -301,3 +301,17 @@ it('authenticates phone verification with the primary token and carries the phon
   expect(read).toMatchObject({ method: 'GET', cache: 'no-store' });
   expect(appCheck).toHaveBeenCalledWith('ordinary');
 });
+
+it('sends an authenticated single-boolean matchmaking preference and requires HTTP 200', async () => {
+  const state = { verifiedPhonePreferenceAvailable: true, preferVerifiedPhone: false };
+  const { api, user, signal, fetcher } = harness(response(state), response(state, 201));
+  const client = api.withAppCheck(async () => 'synthetic-check');
+  const path = '/me/matchmaking-preferences';
+  await expect(client.request(path, signal, user, 'PUT', { preferVerifiedPhone: false })).resolves.toEqual(state);
+  expect(fetcher.mock.calls[0]).toEqual(['/api/me/matchmaking-preferences', expect.objectContaining({
+    method: 'PUT', body: '{"preferVerifiedPhone":false}', headers: {
+      Authorization: 'Bearer fake-token', 'X-Firebase-AppCheck': 'synthetic-check', 'Content-Type': 'application/json',
+    },
+  })]);
+  await expect(client.request(path, signal, user)).rejects.toMatchObject({ kind: 'invalid', status: 201 });
+});

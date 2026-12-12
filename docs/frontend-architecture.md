@@ -321,3 +321,15 @@ Advisory countdowns use `expiresAt − serverTime` and never decide outcomes. Sh
 ## Onboarding media
 
 The browser cropper checks JPEG/PNG dimensions before decoding (15 MB / 32 MP / 16,000 px bounds), uses oriented `createImageBitmap`, provides drag and keyboard range controls, exports JPEG 1080×1350 at quality 0.9, and releases bitmap, object URL and canvas storage. Square thumbnails keep the Android presentation. Upload progress is an indeterminate busy state, because fetch does not expose upload-byte progress. Runtime parsers reject malformed DTOs, cross-account profiles, duplicate photo IDs/positions, unsafe media/document URLs and mismatched legal versions; legal catalog/status mismatches trigger one fresh read pair, never implicit acceptance.
+
+### Verified-phone search preference
+
+Home → Preferencias mounts SearchPreference above the profile compatibility form, only while the management surface is active. Both the availability flag and saved value belong to the authenticated owner. Backend applies ranking. The component has no queue, polling or browser-storage dependencies.
+
+| Operation | Installation and cleanup |
+| --- | --- |
+| Entry, manual retry, visible document | GET through SessionController. Install both booleans together. A 404 hides the section. Malformed success or denied access clears the control. Transient background failure preserves confirmed data and offers a read. |
+| Switch | A synchronous write claim supersedes an outstanding GET. Keep the confirmed switch disabled during PUT. Install the response. For a lost acknowledgement, read once and block changes if reconciliation fails. |
+| Exit or owner replacement | Abort the owned request, remove the visibility listener and discard late completions. Account ID and session generation key the component. Re-entry reads again. |
+
+An unavailable saved opt-in stays visible with an explanation and supports opt-out. The inactive false state hides the setting. The full API is described in the [shared contract](../../reals-backend/docs/commons/api.md).
