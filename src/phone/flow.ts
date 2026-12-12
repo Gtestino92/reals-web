@@ -74,8 +74,14 @@ const unavailable = 'La verificación telefónica no está disponible por ahora.
 const network = 'No pudimos conectar con Reals. Revisá tu conexión e intentá de nuevo.';
 const firebaseNetwork = 'No pudimos conectar con el servicio de verificación. Revisá tu conexión e intentá de nuevo.';
 export function sendMessage(error: unknown): string {
-  switch (errorCode(error)) {
-    case 'auth/quota-exceeded': return 'La verificación por SMS no está disponible temporalmente. Intentá de nuevo más tarde.';
+  const code = errorCode(error);
+  // Identity Toolkit may return a quota description instead of a symbolic error.
+  // Firebase Auth converts unknown server error strings into dynamic auth codes.
+  const normalizedCode = code.startsWith('auth/quota-exceeded-for-quota-metric-')
+    ? 'auth/quota-exceeded'
+    : code;
+  switch (normalizedCode) {
+    case 'auth/quota-exceeded': return 'La verificación por SMS no está disponible temporalmente. Se alcanzó el límite de envíos del servicio. Intentá más tarde.';
     case 'auth/too-many-requests': return 'Hubo demasiados intentos. Esperá un rato antes de pedir otro código.';
     case 'auth/operation-not-allowed': case 'auth/billing-not-enabled': case 'auth/admin-restricted-operation':
       return 'La verificación por SMS no está disponible en este momento. Intentá de nuevo más tarde.';
