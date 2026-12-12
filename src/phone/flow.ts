@@ -140,9 +140,13 @@ export class PhoneVerificationFlow {
 
   /** Starts ownership (mount or return to Account). Returns the detach cleanup. */
   attach = () => {
+    // A new session generation (identity replacement, access revocation) owns nothing from the previous one:
+    // its status, notices and errors are dropped and the first read is a visible load, not a silent one.
+    const changed = this.controller.sessionGeneration !== this.generation;
     this.attached = true;
     this.generation = this.controller.sessionGeneration;
     this.writes = new AbortController();
+    if (changed) { this.installed = this.issued; this.install({ ...initial }); }
     void this.refresh(this.snapshot.status !== null);
     return this.detach;
   };

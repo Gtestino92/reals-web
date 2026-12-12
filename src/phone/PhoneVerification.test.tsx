@@ -806,3 +806,31 @@ it('does not start phone reauthentication or removal while an account deletion i
   expect(screen.getByText('Esperá a que termine la otra operación de tu cuenta e intentá de nuevo.')).toBeInTheDocument();
   expect(count('DELETE /me/phone-verification')).toBe(0);
 });
+it('drops the previous identity status while the new identity status is pending', async () => {
+  await mount(verified);
+  expect(screen.getByText(/terminado en 81/)).toBeInTheDocument();
+  const next = deferred<unknown>();
+  route('GET /me/phone-verification', pending(next));
+  generation = 2;
+  act(() => controller.installProfile(controller.snapshot.profile));
+  await settle();
+  expect(screen.queryByText(/terminado en 81/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /Cambiar número|Desvincular número|Verificar número/ })).toBeNull();
+  expect(screen.getByText('Consultando la verificación telefónica…')).toBeInTheDocument();
+  next.resolve(unverified);
+  await settle();
+  expect(screen.getByText('Número sin verificar')).toBeInTheDocument();
+  expect(button('Verificar número')).toBeEnabled();
+});
+it('keeps the same identity status visible during silent revalidation after leaving and returning to Account', async () => {
+  const { rerenderActive } = await mount(verified);
+  rerenderActive(false);
+  const next = deferred<unknown>();
+  route('GET /me/phone-verification', pending(next));
+  rerenderActive(true);
+  await settle();
+  expect(screen.getByText(/terminado en 81/)).toBeInTheDocument();
+  expect(screen.queryByText('Consultando la verificación telefónica…')).toBeNull();
+  next.resolve(verified);
+  await settle();
+});
