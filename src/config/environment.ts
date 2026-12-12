@@ -6,6 +6,8 @@ export type RealsEnvironment = { readonly legalDocumentOrigin: string | null } &
 
 const firebaseKeys = ['VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_APP_ID'] as const;
 const localOnlyFlags = ['VITE_FIREBASE_APP_CHECK_DEBUG', 'VITE_LOCAL_FIREBASE_EMAIL_AUTO_VERIFICATION'] as const;
+// Production activation of these features needs an explicit, reviewed change.
+const nonProductionFlags = ['VITE_PHONE_VERIFICATION_ENABLED'] as const;
 
 export function isLocalVite(env: EnvironmentVariables): boolean {
   return env.DEV === true && env.PROD === false
@@ -47,13 +49,19 @@ export function resolveEnvironment(env: EnvironmentVariables, building = false):
   if (name !== 'dev' && name !== 'prod') {
     throw new Error('Set VITE_REALS_ENVIRONMENT to local, dev or prod. Builds require an explicit dev or prod selection.');
   }
-  const enabledFlags = localOnlyFlags.filter(key => env[key] !== undefined && env[key] !== 'false');
+  const enabledFlags = [...localOnlyFlags, ...(name === 'prod' ? nonProductionFlags : [])].filter(key => env[key] !== undefined && env[key] !== 'false');
   if (enabledFlags.length) throw new Error(`Unset or set to false for ${name}: ${enabledFlags.join(', ')}.`);
   return { name, apiOrigin: remoteOrigin(env, 'VITE_API_BASE_URL'), legalDocumentOrigin: legalDocumentOrigin(env, name) };
 }
 
 function configured(value: unknown): value is string {
   return typeof value === 'string' && !!value.trim() && !value.toUpperCase().includes('YOUR_');
+}
+
+/** Phone verification is DEV-only: opt-in, off by default and refused for prod builds. */
+export function phoneVerificationEnabled(env: EnvironmentVariables): boolean {
+  if (env.VITE_PHONE_VERIFICATION_ENABLED !== 'true') return false;
+  try { return resolveEnvironment(env).name !== 'prod'; } catch { return false; }
 }
 
 export function missingFirebaseSettings(env: EnvironmentVariables) {

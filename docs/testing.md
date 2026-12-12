@@ -376,6 +376,21 @@ Focused jsdom tests cover these paths; paint timing, mobile keyboards and real n
 - iOS Safari: shared-contact sources (P3.15 deferred), installation guidance and chat keyboard behavior.
 - Physical mobile toolbar/IME/safe area, full browser zoom (executed 200% cases scale root text only) and native tab favicon rendering.
 
+### Phone verification DEV QA (PHONE-01-W)
+
+Prerequisites: backend DEV with `PHONE_VERIFICATION_ENABLED=true`, a Web DEV build with `VITE_PHONE_VERIFICATION_ENABLED=true`, Firebase console test numbers (never written in tickets or code) and disposable accounts. Mocked tests do not verify any of the following.
+
+1. Cuenta shows «Número sin verificar»; verify a test number: start, invisible reCAPTCHA, code, «Verificaste tu número.», status shows Argentina and the last two digits.
+2. Primary session unaffected: Home, chats and requests keep working; DevTools Application storage has no `reals-phone-verification` entries; reload keeps the primary session and no phone sign-in.
+3. Wrong code, then the correct one; resend after the cooldown; «Cambiar número» correction; cancel during sending and code entry.
+4. Replace within five minutes of sign-in (no prompt), and again after more than five minutes: password prompt (email account) and Google popup (Google account), including a cancelled popup and a wrong password.
+5. Second account verifying the same number: generic «Este número no se puede usar con esta cuenta.».
+6. Remove (with and without recent sign-in); disable the backend flag: an existing association stays visible and removable, an unverified account hides the entry.
+7. Switch tabs and lock the phone during code entry: the code field and attempt stay, and no SMS is sent automatically. Leave Cuenta mid-flow: the operation ends.
+8. Network loss during completion: «Reintentar» resubmits; the outcome is confirmed from status.
+9. Hosted CSP reports for reCAPTCHA (Report-Only) and Firebase authorized-domain behavior on `reals-web.pages.dev`.
+10. Mobile Chrome, iPhone Safari and installed PWA: OTP autofill, numeric keyboards, light/dark themes, keyboard-only and screen reader.
+
 ### Administration (release gate)
 
 Real Firebase/Google, App Check, backend TOTP, grant expiry/revocation, CDN/media and optional edge checks: see [admin security](admin-security.md#production-release-gates).

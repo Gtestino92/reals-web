@@ -157,6 +157,24 @@ On `*.pages.dev`, the reader requests the extensionless `/document` route for ca
 The public catalog omits the canonical SHA-256. The reader can check the destination, response and supported formatting. It cannot compare the downloaded bytes to the backend's canonical digest. Use the publication verifier for that comparison during release.
 
 
+## Phone verification (DEV only)
+
+| Setting | Effect |
+| --- | --- |
+| `VITE_PHONE_VERIFICATION_ENABLED=true` | Compiles the phone factory into the Firebase adapter for `local` and `dev`. Cuenta then shows Verificación telefónica when the backend status reports `available: true` or an existing association. Anything else, including unset, disables it. |
+| Same variable in a `prod` build | Refused at build and runtime environment validation (`Unset or set to false for prod`). Production activation needs a reviewed change after the backend production blockers ([phone verification](../../reals-backend/docs/phone-verification.md) section 8). |
+
+Backend availability is the second gate. While the backend flag is off, the status read returns `available: false` and the entry stays hidden, unless an association exists, in which case only its status and removal remain. The code ships in every bundle but is inert unless the flag compiles the factory. No secondary app, reCAPTCHA or request exists otherwise.
+
+Provider-side requirements, observed from code and the backend handoff and not changed by this repository:
+
+- Firebase Phone provider enabled, Argentina-only SMS region policy, daily SMS quota and fictional test numbers in the Firebase console (backend DEV activation). Never commit test numbers or codes.
+- The Web origin (`reals-web.pages.dev`, and `localhost` for local testing) must be an authorized domain in Firebase Authentication, as reCAPTCHA phone verification requires. Hosted DEV confirmation is pending.
+- The secondary app has no App Check instance. If App Check enforcement is ever enabled for Identity Toolkit, phone sign-in from this client would fail until a reviewed design attests the secondary app. Backend lists that enforcement as a production blocker.
+- Disabling the backend flag does not disable the project-wide Firebase Phone provider (backend-owned).
+
+CSP: the installed SDK (`firebase` 13, `@firebase/auth` 1.13.9) loads `https://www.google.com/recaptcha/api.js` (or `enterprise.js`) and calls `identitytoolkit.googleapis.com` and `securetoken.googleapis.com`. The existing Report-Only policy already allows these script, frame and connect origins, so no CSP change was made. reCAPTCHA's inline styles may appear as `style-src` reports, as they do for App Check (unverified in hosted DEV).
+
 ## Shared-contact providers
 
 | Source | Public Web setting | Additional requirement |

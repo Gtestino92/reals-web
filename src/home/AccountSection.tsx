@@ -6,6 +6,7 @@ import { errorCode } from '../auth/errors';
 import { resolveEnvironment } from '../config/environment';
 import { activityTypes, type ActivityType } from '../notifications/activityPolicy';
 import { useActivityNotificationContext } from '../notifications/useActivityNotifications';
+import { PhoneVerification } from '../phone/PhoneVerification';
 import './notification-settings.css';
 import './password-dialog.css';
 
@@ -21,7 +22,7 @@ const activityLabels: Record<ActivityType, readonly [title: string, description:
 function showsSupport(): boolean {
   try { return resolveEnvironment(import.meta.env).name !== 'prod'; } catch { return false; }
 }
-export function AccountSection({ controller, disabled, legalOnly = false, deletionDisabled = false, hideDeletion = false, setup = false, onBack, notificationsOpen = false, onNotificationsOpen, onContactsOpen, onNavigationBlockedChange }: { controller: SessionController; disabled: boolean; legalOnly?: boolean; deletionDisabled?: boolean; hideDeletion?: boolean; setup?: boolean; onBack?: () => void; notificationsOpen?: boolean; onNotificationsOpen?: () => void; onContactsOpen?: () => void; onNavigationBlockedChange?: (blocked: boolean) => void }) {
+export function AccountSection({ controller, disabled, legalOnly = false, deletionDisabled = false, hideDeletion = false, setup = false, onBack, notificationsOpen = false, onNotificationsOpen, onContactsOpen, onNavigationBlockedChange, phoneActive = false }: { controller: SessionController; disabled: boolean; legalOnly?: boolean; deletionDisabled?: boolean; hideDeletion?: boolean; setup?: boolean; onBack?: () => void; notificationsOpen?: boolean; onNotificationsOpen?: () => void; onContactsOpen?: () => void; onNavigationBlockedChange?: (blocked: boolean) => void; phoneActive?: boolean }) {
   const web = useActivityNotificationContext();
   const revision = import.meta.env.VITE_REALS_BUILD_SHA;
   const buildVersion = typeof revision === 'string' && /^[a-f0-9]{7}$/.test(revision)
@@ -32,6 +33,9 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
   const [expanded, setExpanded] = useState(false), [view, setView] = useState<'password' | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const [deleteUncertain, setDeleteUncertain] = useState(false);
+  // Phone verification owns its own feedback; only its backend writes lock navigation.
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const phoneFactory = controller.phoneVerification;
   const owner = useRef<{ abort: AbortController; locked: boolean } | null>(null);
   const notificationId = useId();
   useEffect(() => { const r = { abort: new AbortController(), locked: false }; owner.current = r; return () => { r.abort.abort(); if (owner.current === r) owner.current = null; }; }, [controller]);
@@ -48,7 +52,7 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
     }
     finally { if (owner.current === r && !r.abort.signal.aborted) { r.locked = false; setBusy(false); } }
   };
-  useLayoutEffect(() => { onNavigationBlockedChange?.(busy || (legalOnly && deleteUncertain) || view === 'password' || signOutOpen || deleteOpen); }, [busy, legalOnly, deleteUncertain, view, signOutOpen, deleteOpen, onNavigationBlockedChange]);
+  useLayoutEffect(() => { onNavigationBlockedChange?.(busy || phoneBusy || (legalOnly && deleteUncertain) || view === 'password' || signOutOpen || deleteOpen); }, [busy, phoneBusy, legalOnly, deleteUncertain, view, signOutOpen, deleteOpen, onNavigationBlockedChange]);
   useEffect(() => {
     if (view !== 'password') return;
     // Home restores the owned entry; idle modal Back dismisses only the dialog.
@@ -88,13 +92,14 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
     </button>
   </section>;
   return <section className={setup ? 'home-card home-account' : 'home-account'} aria-label="Cuenta" aria-busy={busy}>
-    {legalOnly ? null : setup ? <header className="home-heading"><h3>Cuenta</h3><button type="button" className="login-button login-outlined" aria-label="Cuenta" aria-expanded={expanded} aria-controls="account-options" disabled={blocked} onClick={() => setExpanded(v => !v)}>{expanded ? 'Ocultar' : 'Abrir'}</button></header> : <header className="home-heading"><h2>Cuenta</h2><button className="login-button login-outlined" disabled={busy || view === 'password'} onClick={onBack}>Volver a Inicio</button></header>}
+    {legalOnly ? null : setup ? <header className="home-heading"><h3>Cuenta</h3><button type="button" className="login-button login-outlined" aria-label="Cuenta" aria-expanded={expanded} aria-controls="account-options" disabled={blocked} onClick={() => setExpanded(v => !v)}>{expanded ? 'Ocultar' : 'Abrir'}</button></header> : <header className="home-heading"><h2>Cuenta</h2><button className="login-button login-outlined" disabled={busy || phoneBusy || view === 'password'} onClick={onBack}>Volver a Inicio</button></header>}
     {(!setup || expanded) && <div id={legalOnly ? undefined : "account-options"} className={legalOnly ? 'legal-account-actions' : setup ? undefined : 'home-card'}>
       {!legalOnly && <button className="login-button login-outlined" disabled={blocked} onClick={() => controller.legalEvents.dispatchEvent(new Event('inspect'))}>Documentos vigentes</button>}
       {!legalOnly && !setup && onContactsOpen && controller.snapshot.profile?.status === 'ACTIVE' && <button data-contacts-entry className="login-button login-outlined" disabled={blocked} onClick={onContactsOpen}>Contactos</button>}
       {!legalOnly && !setup && <button ref={notificationsButton} className="login-button login-outlined" disabled={blocked} onClick={onNotificationsOpen}>Notificaciones</button>}
 
       {!legalOnly && !setup && controller.hasPasswordProvider === true && <button className="login-button login-outlined" disabled={blocked} onClick={() => { setError(''); setView('password'); }}>Cambiar contraseña de Reals</button>}
+      {!legalOnly && !setup && phoneFactory && <PhoneVerification key={controller.snapshot.account?.id} controller={controller} factory={phoneFactory} active={phoneActive} onBusyChange={setPhoneBusy}/>}
       {!legalOnly && !setup && showsSupport() && <section className="account-support" aria-labelledby={`${notificationId}-support`}><h3 id={`${notificationId}-support`}>Apoyar Reals</h3><p>Si te gusta Reals y querés ayudar a sostener el proyecto, podés hacer un aporte voluntario. No te da beneficios dentro de la app.</p><a className="login-button login-outlined account-support-link" href="https://cafecito.app/reals-app" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Apoyar en Cafecito</a></section>}
       <SignOutButton disabled={blocked} onOpenChange={setSignOutOpen} onConfirm={controller.signOut} />
       {!legalOnly && <p>Eliminar la cuenta programa una eliminación recuperable durante 30 días y cierra la sesión.</p>}

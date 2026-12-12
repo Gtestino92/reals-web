@@ -283,3 +283,21 @@ it.each([
   await expect(bootstrap(h.api, h.user, h.signal, false)).rejects.toMatchObject({ kind:'invalid' });
   expect(h.fetcher.mock.calls.map(([path]) => path)).toEqual(['/api/me/bootstrap']);
 });
+
+it('authenticates phone verification with the primary token and carries the phone proof only in the body', async () => {
+  const status = { available: true, verified: false, provider: null, verifiedAt: null, countryCode: null, lastDigits: null, supportedCountries: ['AR'], recentAuthenticationRequired: false, recentAuthenticationMaxAgeSeconds: 300, attemptTtlSeconds: 600 };
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(response(status)).mockResolvedValueOnce(response(status));
+  const appCheck = vi.fn(async () => 'fake-attestation');
+  const api = new ApiClient(fetcher, undefined, appCheck, { name: 'dev', apiOrigin: 'https://api.reals-fixture.app', legalDocumentOrigin: null });
+  const user = identity(), signal = new AbortController().signal;
+  const path = '/me/phone-verification/attempts/00000000-0000-4000-8000-000000000001/completion';
+  await api.request(path, signal, user, 'POST', { idToken: 'fake-secondary-proof' });
+  await api.request('/me/phone-verification', signal, user);
+  const [[url, init], [, read]] = fetcher.mock.calls as [[string, RequestInit], [string, RequestInit]];
+  expect(url).toBe(`https://api.reals-fixture.app/api${path}`);
+  expect(init.headers).toEqual({ Authorization: 'Bearer fake-token', 'X-Firebase-AppCheck': 'fake-attestation', 'Content-Type': 'application/json' });
+  expect(init.body).toBe('{"idToken":"fake-secondary-proof"}');
+  expect(init).toMatchObject({ method: 'POST', credentials: 'omit', cache: 'no-store', redirect: 'error' });
+  expect(read).toMatchObject({ method: 'GET', cache: 'no-store' });
+  expect(appCheck).toHaveBeenCalledWith('ordinary');
+});
