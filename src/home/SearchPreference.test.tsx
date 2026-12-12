@@ -34,7 +34,7 @@ it('waits for GET, submits one exact PUT and reconciles both response fields', a
   const { mount, request } = fixture(), initial = deferred(), write = deferred();
   request.mockReturnValueOnce(initial.promise).mockReturnValueOnce(write.promise).mockResolvedValueOnce(state(false, false));
   mount();
-  expect(screen.getByText('Cargando preferencia…')).toBeVisible();
+  expect(screen.queryByText('Cargando preferencia…')).toBeNull();
   expect(screen.queryByRole('switch')).toBeNull();
   await act(() => initial.resolve(state(false)));
   const control = await toggle();

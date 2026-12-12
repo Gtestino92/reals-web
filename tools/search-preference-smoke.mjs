@@ -29,14 +29,21 @@ await withIdentityChrome(async ({ call, evaluate }) => {
       const { ApiClient } = await import('/src/auth/api.ts');
       const { SessionController } = await import('/src/auth/session.ts');
       const controller = new SessionController({ observe: () => () => {} }, new ApiClient(), false);
-      const profile = { status:'ACTIVE', id:'p', userId:'u', displayName:'Ana', countryCode:'AR' };
+      const { defaults } = await import('/src/onboarding/contracts.ts');
+      const profile = { ...defaults,birthDate:'1995-01-01',city:'Córdoba',authenticityVerificationStatus:'STALE', status:'ACTIVE', id:'p', userId:'u', displayName:'Ana', countryCode:'AR' };
       controller.snapshot = { ...controller.snapshot, phase:'ready', account:{status:'ACTIVE',id:'u'}, profile };
       const home = emptyHome();
       window.calls = [];
       let preferVerifiedPhone = false;
       controller.request = async (path, signal, method = 'GET', body) => {
         calls.push([path,method,body]);
+        if (window.delayReads && method === 'GET' && ['/me/profile', '/me/matchmaking-preferences'].includes(path)) {
+          await new Promise(resolve => { window.held[path] = resolve; });
+        }
         switch(path) {
+          case '/matchmaking/queue': return {userId:'u',inQueue:false};
+          case '/me/legal-status': return {requirementsSatisfied:true,documents:[]};
+          case '/legal/documents/current': return {documents:[]};
           case '/me/home/snapshot': return {home,profile,statusBefore:{version:1,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()},nextRefreshAt:null,reconciled:true};
           case '/me/home': return home;
           case '/me/profile': return profile;
@@ -52,9 +59,21 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await wait('!!' + entry);
     await wait("[...document.querySelectorAll('button')].some(b => b.textContent === 'Buscar chat' && !b.disabled)");
     assert.equal(await evaluate("calls.some(([p])=>p.endsWith('/matchmaking-preferences'))"), false);
+    await evaluate('window.held = {}; window.delayReads = true');
     await evaluate(entry + '.click()');
+    await wait('Object.keys(held).length === 2');
     const input = "document.querySelector('.search-preference input')";
-    await wait('!!' + input);
+    const skeleton = "!!document.querySelector('.management-placeholder')?.getClientRects().length";
+    const initialRect = await evaluate("JSON.stringify(document.querySelector('.management-placeholder').getBoundingClientRect())");
+    const [first, second] = theme === 'dark' ? ['/me/profile','/me/matchmaking-preferences'] : ['/me/matchmaking-preferences','/me/profile'];
+    await evaluate('held[' + JSON.stringify(first) + ']()');
+    await evaluate('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+    assert.ok(await evaluate(skeleton));
+    assert.equal(await evaluate("JSON.stringify(document.querySelector('.management-placeholder').getBoundingClientRect())"), initialRect);
+    assert.equal(await evaluate("document.body.innerText.includes('Cargando preferencia…') || !!document.querySelector('.search-preference')?.getClientRects().length"), false);
+    await evaluate('held[' + JSON.stringify(second) + ']()');
+    await wait(input + '?.getClientRects().length');
+    await wait("[...document.forms].some(form => form.getClientRects().length && form.getAttribute('aria-label') === 'Preferencias de búsqueda')");
     await call('Input.dispatchKeyEvent', {type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
     await call('Input.dispatchKeyEvent', {type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
     const metrics = await evaluate(`(() => {
@@ -82,8 +101,12 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     assert.equal(await evaluate("calls.filter(([,method])=>method==='PUT').length"), 1);
     await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Volver a Inicio' && b.getClientRects().length).click()");
     await wait('!!' + entry);
+    await evaluate('window.held = {}; window.delayReads = true');
     await evaluate(entry + '.click()');
-    await wait(input + '?.checked');
+    await wait('Object.keys(held).length === 2');
+    assert.equal(await evaluate(skeleton), false);
+    assert.ok(await evaluate(input + '?.checked && ' + input + '.getClientRects().length'));
+    await evaluate('Object.values(held).forEach(resolve => resolve())');
     assert.deepEqual(await evaluate("calls.filter(([p])=>p.endsWith('/matchmaking-preferences')).map(([,m])=>m)"), ['GET', 'PUT', 'GET']);
     console.log(width, theme, metrics);
   }

@@ -73,6 +73,10 @@ This section is identical in `reals-web`, `reals-backend` and `reals-app`. Repos
 - Before stateful or async changes, identify invariants and all mutation and response-installation paths in a compact review matrix. Update coupled fields atomically. Review stale closures, overlapping requests, out-of-order responses, retries and idempotency, missing or malformed fields, background/resume and sign-out races. Cancel effects, listeners and timers and reject obsolete responses; cleanup must respect resource ownership, not invent business transitions.
 - Handle failures explicitly, including non-success HTTP responses. Provide safe actionable errors; distinguish terminal session invalidity from transient failures. Do not silently swallow failures or blindly retry mutations.
 
+### Screen-level initial loading
+
+Every screen coordinates its own initial loading presentation. Inspect its loading owner and lifecycle before adding dependencies. Start independent initial reads concurrently behind the existing screen boundary. Release it when each dependency settles into usable data, confirmed absence or actionable failure. Optional-feature failures must leave other content usable. Avoid nested initial indicators, artificial delays and application-wide loading management. Retain confirmed same-identity content through refresh, return and visibility revalidation. Keep mutation feedback local and never replay the screen skeleton for a mutation or background refresh. Justify localized progress for user-initiated operations, media, pagination, lazy expansion or independent secondary content by its lifecycle and UX.
+
 ### Browser lifecycle
 
 - Treat ordinary browser-tab return/focus and healthy background revalidation as a separate path from initial loading and explicit navigation. Preserve the same-identity DOM, selected media, scroll, focus and unsaved drafts; do not clear snapshots, remount screens or restart image loading just because visibility changed.
