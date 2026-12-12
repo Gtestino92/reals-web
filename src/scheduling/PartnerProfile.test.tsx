@@ -48,7 +48,7 @@ it('installs and revokes the badge with the existing visual-profile refresh', as
   const image = await screen.findByRole('img');
   f.request.mockResolvedValueOnce(visualProfile({ phoneVerified: true }));
   await resume();
-  const badge = screen.getByRole('button', { name: 'Teléfono verificado' });
+  const badge = screen.getByRole('button', { name: 'Teléfono verificado' }); expect(badge.parentElement?.lastChild).toBe(badge);
   fireEvent.click(badge);
   await resume();
   expect(badge).not.toBeInTheDocument();

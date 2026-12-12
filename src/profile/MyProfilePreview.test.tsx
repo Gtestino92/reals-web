@@ -150,7 +150,7 @@ it('shows the owner explanation and withdraws it after a same-profile refresh', 
   const { controller, request } = setup();
   request.mockResolvedValueOnce({ ...profile, phoneVerified: true });
   render(<MyProfilePreview controller={controller} onBack={()=>{}}/>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Teléfono verificado' }));
+  const badge = await screen.findByRole('button', { name: 'Teléfono verificado' }); expect(badge.parentElement?.lastChild).toBe(badge); fireEvent.click(badge);
   expect(screen.getByRole('tooltip')).toHaveTextContent('Verificaste el número');
   fireEvent(document, new Event('visibilitychange'));
   await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
