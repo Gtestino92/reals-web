@@ -66,3 +66,8 @@
 .first-chat button.phone-badge {
   margin-inline-start: 8px;
 }
+
+.phone-badge,
+.first-chat button.phone-badge {
+  margin-inline-start: 8px;
+}
