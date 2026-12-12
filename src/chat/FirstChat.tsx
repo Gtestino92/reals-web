@@ -1,3 +1,4 @@
+import { PhoneVerificationBadge } from '../phone/PhoneVerificationBadge';
 import { OutgoingMessage } from './OutgoingMessage';
 import { useChatDraftHeight, useChatViewport } from './useChatViewport';
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
@@ -130,6 +131,8 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     g.progressionAction === 'COMPLETE' &&
     p.ordinary;
   usePresentedActivity(root, !preparing && !starting && chat?.status === 'ACTIVE' ? activityId('FIRST_CHAT', matchId, chatId) : null);
+  const badgePartner = chat?.id === chatId && chat.matchId === matchId && session.me === controller.snapshot.account?.id &&
+    !state.blocked && state.audioAccess !== 'RESTRICTED' ? chat.partner : null;
   const partner = chat?.partner.displayName.trim();
   const disabled = state.busy || state.blocked, ordinary = p.ordinary && !disabled;
   // Lifecycle actions other than safety wait for ordinary delivery to settle; the composer never does.
@@ -160,7 +163,7 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
   return <section ref={root} className="first-chat" aria-label="Primer chat">
     <div className="chat-chrome">
     <header className="chat-heading chat-heading-actions">
-    <div className="chat-identity"><p className="chat-phase">PRIMER CHAT</p><h2 ref={heading} tabIndex={-1}>{chat?.partner.displayName ?? 'Cargando conversación…'}</h2>
+    <div className="chat-identity"><p className="chat-phase">PRIMER CHAT</p><div className="phone-badge-name"><h2 ref={heading} tabIndex={-1}>{chat?.partner.displayName ?? 'Cargando conversación…'}</h2>{badgePartner && <PhoneVerificationBadge key={badgePartner.userId} phoneVerified={badgePartner.phoneVerified} composer={text}/>}</div>
     {chat?.sharedContactRange && !state.blocked && state.audioAccess !== 'RESTRICTED' && !p.decisionOnly && remaining > 0 && <SharedContactIndicator key={JSON.stringify([me, chatId])} owner={me} chat={chatId} range={chat.sharedContactRange}/>}</div>
     {!p.decisionOnly && !p.pending && <button className={`chat-approve ${p.decide && !state.blocked && !audioDirty ? "chat-stable-control" : ""}`} aria-busy={!!state.decisionPending} disabled={decisionDisabled} onClick={() => { if(!decisionDisabled)void session.action('approve'); }}><span aria-live="polite">{state.decisionPending ? state.decisionPending==='approve'?'Aprobando…':'Rechazando…' : 'Aprobar chat'}</span></button>}
     <ChatMenu decisionOnly={p.decisionOnly || !!p.pending} actions={[

@@ -1,3 +1,4 @@
+import { PhoneVerificationBadge } from '../phone/PhoneVerificationBadge';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SessionController } from '../auth/session';
 import { ApiError } from '../auth/api';
@@ -12,15 +13,16 @@ export function previewProfile(profile: FullProfile, images: Photo[], catalog: Q
   const age = now.getFullYear() - birth.getUTCFullYear() - (now.getMonth() < birth.getUTCMonth() || (now.getMonth() === birth.getUTCMonth() && now.getDate() < birth.getUTCDate()) ? 1 : 0);
   if (!Number.isInteger(age) || age < 18) throw new ApiError('invalid');
   return {
-    displayName: profile.displayName, age, city: profile.city, countryCode: profile.countryCode, bio: profile.bio,
+    phoneVerified: profile.phoneVerified === true, displayName: profile.displayName, age, city: profile.city, countryCode: profile.countryCode, bio: profile.bio,
     photos: images.filter(p => p.moderationStatus === 'APPROVED').sort((a,b) => a.position - b.position).map(({ id, url, position }) => ({ id, url, position })),
     profileQuestions: questionRows(catalog, answers).flatMap(row => row.selectable && row.selectedPosition !== null && row.answer ? [{ questionId: row.question.id, prompt: row.question.prompt, answer: row.answer.answer, position: row.selectedPosition }] : []).sort((a,b) => a.position - b.position).slice(0,3),
     affinityIndicators: [],
   };
 }
-interface Snapshot { identity: string; profile: PublicProfile; status: string; epoch: number }
+interface Snapshot { generation: number; identity: string; profile: PublicProfile; status: string; epoch: number }
 export function MyProfilePreview({ controller, onBack }: { controller: SessionController; onBack: () => void }) {
   const session = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
+  const generation = controller.sessionGeneration;
   const identity = session.phase === 'ready' && session.account && session.profile && ['ACTIVE','DRAFT'].includes(session.profile.status) ? `${session.account.id}/${session.profile.id}` : '';
   const [snapshot,setSnapshot] = useState<Snapshot | null>(null), [error,setError] = useState(''), [epoch,setEpoch] = useState(0), [selected,setSelected] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
@@ -34,7 +36,7 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
     const load = async () => {
       request?.abort();
       const abort = new AbortController(); request = abort;
-      const current = () => !disposed && request === abort && !abort.signal.aborted && controller.snapshot.phase === 'ready' && `${controller.snapshot.account?.id}/${controller.snapshot.profile?.id}` === identity;
+      const current = () => generation === controller.sessionGeneration && !disposed && request === abort && !abort.signal.aborted && controller.snapshot.phase === 'ready' && `${controller.snapshot.account?.id}/${controller.snapshot.profile?.id}` === identity;
       try {
         const [profile, images, catalog, answers] = await Promise.all([
           controller.request('/me/profile', abort.signal).then(raw => fullProfile(raw, session.account!.id)),
@@ -44,7 +46,7 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
         ]);
         if (`${profile.userId}/${profile.id}` !== identity || !['ACTIVE','DRAFT'].includes(profile.status)) throw new ApiError('invalid');
         const publicProfile = previewProfile(profile, images, catalog, answers);
-        if (current()) { setSnapshot({ identity, profile: publicProfile, status: profile.status, epoch }); setError(''); }
+        if (current()) { setSnapshot({ generation, identity, profile: publicProfile, status: profile.status, epoch }); setError(''); }
       } catch (failure) {
         if (current()) {
           if (failure instanceof ApiError && (failure.kind === 'invalid' || [401, 403, 404].includes(failure.status))) setSnapshot(null);
@@ -57,8 +59,8 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
     const resume = () => { if (document.visibilityState === 'visible') void load(); };
     document.addEventListener('visibilitychange', resume);
     return () => { disposed = true; request?.abort(); document.removeEventListener('visibilitychange', resume); };
-  }, [controller, identity, epoch]);
-  const visible = snapshot?.identity === identity && identity ? snapshot : null;
+  }, [controller, generation, identity, epoch]);
+  const visible = snapshot?.identity === identity && snapshot.generation === generation && identity ? snapshot : null;
   return <section className="visual-review owner-preview" aria-busy={!!identity && !visible && !error}>
     <header className="home-heading"><h2 ref={heading} tabIndex={-1}>Vista previa de mi perfil</h2><button className="login-button login-outlined" onClick={onBack}>Volver</button></header>
     {!identity && <p role="status">La vista previa no está disponible para esta sesión.</p>}
@@ -66,7 +68,7 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
     {!!identity && !visible && !error && <ProfilePlaceholder label="Cargando perfil…"/>}
     {visible && <>
       {visible.status !== 'ACTIVE' && <p className="home-description">Tu perfil está en borrador. Esta vista previa no lo activa.</p>}
-      <h3>{visible.profile.displayName}, {visible.profile.age}</h3>
+      <h3>{visible.profile.displayName}<PhoneVerificationBadge key={identity} owner phoneVerified={visible.profile.phoneVerified}/>, {visible.profile.age}</h3>
       <PublicProfileView profile={visible.profile} selected={selected} onSelect={setSelected} retryEpoch={visible.epoch} onRetry={() => setEpoch(e => e+1)}/>
     </>}
   </section>;

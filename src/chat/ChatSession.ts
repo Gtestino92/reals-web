@@ -100,12 +100,12 @@ export class ChatSession {
   private absoluteDeadline = Infinity;
   private clockUncertainty = 0;
   private checkingInactivity = false;
-  private verifiedInactivity: Pick<Chat, 'serverTime' | 'inactivityExpiresAt'> | null = null;
+  private verifiedInactivity: Pick<Chat, 'serverTime' | 'inactivityExpiresAt' | 'partner'> | null = null;
 
   private reconcileInactivity(chat: Chat) {
     const verified = this.verifiedInactivity;
     if (verified && Date.parse(verified.serverTime) > Date.parse(chat.serverTime))
-      return { ...chat, inactivityExpiresAt: verified.inactivityExpiresAt };
+      return { ...chat, partner: verified.partner, serverTime: verified.serverTime, inactivityExpiresAt: verified.inactivityExpiresAt };
     return chat;
   }
   constructor(private controller: SessionController, readonly matchId: string, readonly chatId: string, readonly me: string, private onTerminal: (message: string, closed: FirstChatClosure) => void) { this.history = new ParticipantHistory(me); }
@@ -171,8 +171,8 @@ export class ChatSession {
         const displayed = this.state.chat;
         if (displayed && Date.parse(chat.serverTime) >= Date.parse(displayed.serverTime) &&
             chat.myDecision === displayed.myDecision && chat.partnerDecision === displayed.partnerDecision) {
-          this.verifiedInactivity = { serverTime: chat.serverTime, inactivityExpiresAt: chat.inactivityExpiresAt };
-          this.install({ chat: { ...displayed, inactivityExpiresAt: chat.inactivityExpiresAt } });
+          this.verifiedInactivity = { serverTime: chat.serverTime, partner: chat.partner, inactivityExpiresAt: chat.inactivityExpiresAt };
+          this.install({ chat: { ...displayed, partner: chat.partner, serverTime: chat.serverTime, inactivityExpiresAt: chat.inactivityExpiresAt } });
         }
       } else throw new ApiError('invalid');
     } catch (error) {

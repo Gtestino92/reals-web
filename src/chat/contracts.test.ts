@@ -72,3 +72,9 @@ it('allows angle brackets specifically in chat text', () => {
   expect(plainText('<hola>')).toBe(false);
   for (const invalid of [' ', 'a\tb', 'a'.repeat(1001)]) expect(chatMessageText(invalid)).toBe(false);
 });
+
+it.each([true, false, undefined, 'true', 1])('reads only an explicit partner verification boolean (%s)', phoneVerified => {
+  const raw = chatFixture();
+  Object.assign(raw.partner, { phoneVerified, authenticityVerified: true });
+  expect(parseChat(raw, 'm', 'c', 'them').partner.phoneVerified).toBe(phoneVerified === true);
+});

@@ -11,7 +11,7 @@ export interface Fields {
   displayName: string; birthDate: string; gender: string; lookingForGenders: string[]; intention: string;
   city: string; countryCode: string; bio: string; preferredMinAge: number; preferredMaxAge: number; maxDistanceKm: number;
 }
-export interface FullProfile extends Omit<Profile, 'countryCode'>, Fields { authenticityVerificationStatus: string }
+export interface FullProfile extends Omit<Profile, 'countryCode'>, Fields { phoneVerified?: boolean; authenticityVerificationStatus: string }
 export interface Country { code: string; displayName: string }
 export interface Photo { id: string; url: string; position: number; validationStatus: string; moderationStatus: string; isPersonPhoto: boolean; isFullBody: boolean }
 export interface LegalDocument { type: string; version: string; requiredAction: string; satisfied: boolean; url: string }
@@ -31,7 +31,7 @@ export function fullProfile(raw: unknown, userId: string): FullProfile {
   if (typeof displayName !== 'string' || typeof birthDate !== 'string' || typeof gender !== 'string' || !genders.some(x => x === gender) || !Array.isArray(lookingForGenders) || !lookingForGenders.every((x): x is string => typeof x === 'string' && genders.some(g => g === x)) || !lookingForGenders.length || typeof intention !== 'string' || !intentions.some(x => x === intention) || typeof city !== 'string' || typeof countryCode !== 'string' || (bio !== null && typeof bio !== 'string') || !Number.isInteger(preferredMinAge) || typeof preferredMinAge !== 'number' || preferredMinAge < 18 || !Number.isInteger(preferredMaxAge) || typeof preferredMaxAge !== 'number' || preferredMaxAge > 99 || preferredMinAge > preferredMaxAge || typeof maxDistanceKm !== 'number' || !Number.isInteger(maxDistanceKm) || maxDistanceKm < 1 || maxDistanceKm > 1000 || typeof authenticityVerificationStatus !== 'string') return invalid();
   const date = new Date(`${birthDate}T00:00:00Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(birthDate) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0,10) !== birthDate || !['NOT_STARTED','PENDING','VERIFIED','REJECTED','NEEDS_REVIEW','STALE'].includes(authenticityVerificationStatus)) return invalid();
-  return { ...base, displayName, birthDate, gender, lookingForGenders, intention, city, countryCode, bio: bio ?? '', preferredMinAge, preferredMaxAge, maxDistanceKm, authenticityVerificationStatus };
+  return { ...base, phoneVerified: raw.phoneVerified === true, displayName, birthDate, gender, lookingForGenders, intention, city, countryCode, bio: bio ?? '', preferredMinAge, preferredMaxAge, maxDistanceKm, authenticityVerificationStatus };
 }
 export function photos(raw: unknown): Photo[] {
   if (!Array.isArray(raw) || raw.length > 9) return invalid();

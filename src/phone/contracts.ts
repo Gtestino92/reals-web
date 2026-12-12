@@ -2,6 +2,8 @@ import { ApiError, object } from '../auth/api';
 
 /** `PhoneVerificationStatus` (backend `docs/commons/api.md#phone-number-verification`). */
 export interface PhoneStatus {
+  publicBadgeEnabled: boolean;
+  activeMatchBonusMax: number;
   available: boolean;
   verified: boolean;
   provider: 'FIREBASE' | null;
@@ -43,14 +45,18 @@ export function parseStatus(raw: unknown): PhoneStatus {
     || !Array.isArray(raw.supportedCountries) || !raw.supportedCountries.every(code => typeof code === 'string' && region.test(code))
     || !positiveInteger(raw.recentAuthenticationMaxAgeSeconds) || !positiveInteger(raw.attemptTtlSeconds)) throw new ApiError('invalid');
   const supportedCountries = raw.supportedCountries.filter((code): code is string => typeof code === 'string');
+  const benefits = {
+    publicBadgeEnabled: raw.publicBadgeEnabled === true,
+    activeMatchBonusMax: positiveInteger(raw.activeMatchBonusMax) ? raw.activeMatchBonusMax : 0,
+  };
   if (!raw.verified) {
     if (raw.provider != null || raw.verifiedAt != null || raw.countryCode != null || raw.lastDigits != null) throw new ApiError('invalid');
-    return { available: raw.available, verified: false, provider: null, verifiedAt: null, countryCode: null, lastDigits: null, supportedCountries,
+    return { ...benefits, available: raw.available, verified: false, provider: null, verifiedAt: null, countryCode: null, lastDigits: null, supportedCountries,
       recentAuthenticationRequired: raw.recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds: raw.recentAuthenticationMaxAgeSeconds, attemptTtlSeconds: raw.attemptTtlSeconds };
   }
   if (raw.provider !== 'FIREBASE' || typeof raw.verifiedAt !== 'string' || instant(raw.verifiedAt) === null
     || typeof raw.countryCode !== 'string' || !region.test(raw.countryCode) || typeof raw.lastDigits !== 'string' || !/^\d{2}$/.test(raw.lastDigits)) throw new ApiError('invalid');
-  return { available: raw.available, verified: true, provider: 'FIREBASE', verifiedAt: raw.verifiedAt, countryCode: raw.countryCode, lastDigits: raw.lastDigits, supportedCountries,
+  return { ...benefits, available: raw.available, verified: true, provider: 'FIREBASE', verifiedAt: raw.verifiedAt, countryCode: raw.countryCode, lastDigits: raw.lastDigits, supportedCountries,
     recentAuthenticationRequired: raw.recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds: raw.recentAuthenticationMaxAgeSeconds, attemptTtlSeconds: raw.attemptTtlSeconds };
 }
 
