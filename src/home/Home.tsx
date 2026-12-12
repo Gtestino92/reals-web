@@ -208,7 +208,7 @@ export function Home({ active = true, controller, onCompleteProfile, onChatActiv
   const focusSurface = profileActive ? 'profile' : surface;
   const previousFocusSurface = useRef(focusSurface);
   useLayoutEffect(() => {
-    const returningToAccount = previousFocusSurface.current === 'notifications' && focusSurface === 'account';
+    const returningToAccount = (previousFocusSurface.current === 'notifications' || previousFocusSurface.current === 'phone-verification') && focusSurface === 'account';
     if (previousFocusSurface.current === 'contacts' && focusSurface === 'account') {
       root.current?.querySelector<HTMLButtonElement>('[data-contacts-entry]')?.focus();
       previousFocusSurface.current = focusSurface; return;
@@ -225,7 +225,7 @@ export function Home({ active = true, controller, onCompleteProfile, onChatActiv
     {surface === 'visual-review' && !visualReturn && navigation.matchId && !actedVisuals.current.has(navigation.matchId) && active && <VisualReview key={navigation.matchId} controller={controller} matchId={navigation.matchId} navigation={navigation} onBlocked={reportVisualLock} onFinished={reason=>void finishVisual(navigation.matchId!,reason)} onBack={() => navigation.backTo(navigation.trailIncludesActivity ? 'activity' : 'home')} />}
 
     {surface === 'contacts' && active && controller.snapshot.profile?.status === 'ACTIVE' && <Suspense fallback={<section className="home-account contacts"><ContactHeader onBack={() => navigation.backTo('account')}/><ContactSkeleton/></section>}><Contacts registerContactDialog={navigation.registerContactDialog} key={controller.snapshot.account?.id} controller={controller} onBack={() => navigation.backTo('account')}/></Suspense>}
-    <div hidden={surface !== 'account' && surface !== 'notifications'}><AccountSection controller={controller} disabled={false} onBack={() => navigation.backTo(surface === 'notifications' ? 'account' : 'home')} notificationsOpen={surface === 'notifications'} onNotificationsOpen={() => navigation.open('notifications')} onContactsOpen={() => navigation.open('contacts')} onNavigationBlockedChange={value => { accountLocked.current = value; reportNavigationLock(); }} phoneActive={active && surface === 'account'} /></div>
+    <div hidden={surface !== 'account' && surface !== 'notifications' && surface !== 'phone-verification'}><AccountSection controller={controller} disabled={false} onBack={() => navigation.backTo(surface === 'notifications' || surface === 'phone-verification' ? 'account' : 'home')} notificationsOpen={surface === 'notifications'} onNotificationsOpen={() => navigation.open('notifications')} onContactsOpen={() => navigation.open('contacts')} onNavigationBlockedChange={value => { accountLocked.current = value; reportNavigationLock(); }} phonePage={surface === 'phone-verification'} onPhonePage={() => navigation.open('phone-verification')} phoneActive={active && (surface === 'account' || surface === 'phone-verification')} /></div>
     {retainedManagement.current && <div hidden={!managementActive}><Onboarding Home={Home} active={active && managementActive} onAdminNavigationBlockedChange={onAdminNavigationBlockedChange} controller={controller} management={retainedManagement.current} navigation={navigation} onBack={returnHome} onPreferencesSaved={preferencesSaved} onHomeInvalidated={() => { homeInvalidated.current = true; }} onNavigationBlockedChange={value => { locked.current = value; reportNavigationLock(); }} /></div>}
 
     <AffinityQuestionnaire model={affinities} navigation={navigation}/>

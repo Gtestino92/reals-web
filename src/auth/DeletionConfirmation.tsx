@@ -13,7 +13,7 @@ export function DeletionConfirmation({ final = false, onCancel, onConfirm }: { f
   }, [onCancel]);
   return <dialog ref={dialog} className="reals-sign-out-dialog" aria-labelledby={title} aria-describedby={description} onCancel={e => { e.preventDefault(); onCancel(); }}>
     <h2 id={title}>{final ? 'Eliminar definitivamente la cuenta' : 'Eliminar cuenta'}</h2>
-    <p id={description}>{final ? 'Esta acción no se puede deshacer y perderás la posibilidad de recuperar esta cuenta. Después podrás crear una cuenta nueva y elegir nuevamente el método de inicio de sesión.' : 'Tu cuenta quedará pendiente de eliminación y podrás recuperarla durante 30 días.'}</p>
+    <p id={description}>{final ? 'Esta acción no se puede deshacer y perderás la posibilidad de recuperar esta cuenta. Después podrás crear una cuenta nueva y elegir nuevamente el método de inicio de sesión.' : 'Se cerrará tu sesión y tu cuenta quedará pendiente de eliminación. Podrás recuperarla durante los próximos 30 días.'}</p>
     <div className="sign-out-actions"><button ref={cancel} className="login-button login-outlined" onClick={onCancel}>Cancelar</button><button className="login-button deletion-destructive" onClick={() => { if (claimed.current) return; claimed.current = true; onConfirm(); }}>{final ? 'Eliminar definitivamente' : 'Programar eliminación'}</button></div>
   </dialog>;
 }

@@ -27,7 +27,7 @@ export type ReauthMethod = 'google' | 'password';
 /** What the user opened: a first verification, a replacement of the current association or its removal. */
 export type Operation = 'verify' | 'replace' | 'remove';
 export interface PhoneSnapshot {
-  load: 'loading' | 'ready' | 'failed';
+  load: 'loading' | 'ready' | 'absent' | 'failed';
   status: PhoneStatus | null;
   stage: Stage;
   purpose: Purpose | null;
@@ -188,9 +188,9 @@ export class PhoneVerificationFlow {
       this.installed = seq;
       this.install({ status, load: 'ready' });
       return status;
-    } catch {
+    } catch (error) {
       // A failed background read keeps usable content; only the first load reports failure.
-      if (!read.signal.aborted && this.attached && !this.snapshot.status) this.install({ load: 'failed' });
+      if (!read.signal.aborted && this.attached && !this.snapshot.status) this.install({ load: error instanceof ApiError && error.status === 404 ? 'absent' : 'failed' });
       return null;
     } finally { if (this.read === read) this.read = null; }
   }

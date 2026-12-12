@@ -831,7 +831,7 @@ it('drops the previous identity status while the new identity status is pending'
   await settle();
   expect(screen.queryByText(/terminado en 81/)).toBeNull();
   expect(screen.queryByRole('button', { name: /Cambiar número|Desvincular número|Verificar número/ })).toBeNull();
-  expect(screen.getByText('Consultando la verificación telefónica…')).toBeInTheDocument();
+  expect(screen.queryByText('Consultando la verificación telefónica…')).toBeNull();
   next.resolve(unverified);
   await settle();
   expect(screen.getByText('Número sin verificar')).toBeInTheDocument();
@@ -854,18 +854,23 @@ it('keeps the same identity status visible during silent revalidation after leav
 it('shows a localized skeleton only while the first status is pending, without actions', async () => {
   const first = deferred<unknown>();
   route('GET /me/phone-verification', pending(first));
-  const { container } = render(<PhoneVerification controller={controller} factory={factory} active/>);
+  vi.spyOn(controller, 'phoneVerification', 'get').mockReturnValue(factory);
+  const page = (phonePage: boolean) => <AccountSection controller={controller} disabled={false} phoneActive phonePage={phonePage} onPhonePage={() => {}}/>;
+  const { rerender } = render(page(false));
   await settle();
-  const skeleton = screen.getByRole('status');
-  expect(skeleton).toHaveTextContent('Consultando la verificación telefónica…');
-  expect(container.querySelectorAll('.phone-placeholder').length).toBeGreaterThan(0);
-  expect(screen.getByRole('heading', { name: 'Verificación telefónica' })).toBeInTheDocument();
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByRole('status')).toHaveTextContent('Cargando Cuenta…');
+  expect(screen.queryByRole('button', { name: 'Eliminar cuenta' })).toBeNull();
+  expect(screen.queryByText('Consultando la verificación telefónica…')).toBeNull();
   first.resolve(verified);
   await settle();
-  expect(screen.queryByText('Consultando la verificación telefónica…')).toBeNull();
-  expect(container.querySelector('.account-phone-skeleton')).toBeNull();
-  expect(screen.getByText(/terminado en 81/)).toBeInTheDocument();
+  expect(button('Eliminar cuenta')).toBeVisible();
+  expect(screen.queryByText(/terminado en 81/)).toBeNull();
+  expect(button(/Verificación telefónica.*Número verificado/)).toBeVisible();
+  rerender(page(true));
+  expect(screen.getByText(/terminado en 81/)).toBeVisible();
+  rerender(page(false));
+  expect(button(/Verificación telefónica.*Número verificado/)).toHaveFocus();
+  expect(count('GET /me/phone-verification')).toBe(1);
 });
 it('keeps the summary without a skeleton during silent revalidation on tab return', async () => {
   const { container } = await mount(verified);
@@ -890,7 +895,7 @@ it('ignores the previous identity first read when the identity changes while it 
   old.resolve(verified);
   await settle();
   expect(screen.queryByText(/terminado en 81/)).toBeNull();
-  expect(screen.getByText('Consultando la verificación telefónica…')).toBeInTheDocument();
+  expect(screen.queryByText('Consultando la verificación telefónica…')).toBeNull();
   fresh.resolve(unverified);
   await settle();
   expect(screen.getByText('Número sin verificar')).toBeInTheDocument();
@@ -1141,4 +1146,19 @@ it.each([
   expect(!!screen.queryByText(/Hasta un match activo adicional.*límite de confiabilidad/)).toBe(activeMatchBonusMax === 1);
   fireEvent.click(button(status.verified ? 'Cambiar número' : 'Verificar número'));
   expect(within(phoneDialog()).getByText(/Tu número nunca se muestra/).textContent?.includes('pueden ver que lo verificaste')).toBe(publicBadgeEnabled);
+});
+
+it('settles Account on status failure and retries locally without hiding Account actions', async () => {
+  const retry = deferred<unknown>();
+  vi.spyOn(controller, 'phoneVerification', 'get').mockReturnValue(factory);
+  route('GET /me/phone-verification', async () => { throw new ApiError('network'); }, pending(retry));
+  render(<AccountSection controller={controller} disabled={false} phoneActive onPhonePage={() => {}}/>);
+  await settle();
+  expect(button('Eliminar cuenta')).toBeEnabled();
+  fireEvent.click(button('Reintentar'));
+  expect(screen.queryByText('Cargando Cuenta…')).toBeNull();
+  retry.resolve({ ...unverified, available:false });
+  await settle();
+  expect(screen.queryByRole('button', {name:/Verificación telefónica/})).toBeNull();
+  expect(button('Eliminar cuenta')).toBeEnabled();
 });

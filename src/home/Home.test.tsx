@@ -1277,3 +1277,22 @@ it('verifies and retains concurrent queue re-entry after an acknowledged cancell
   expect(fetcher.mock.calls.some(([url, options]) => url === '/api/matchmaking/queue' && options?.method === 'GET')).toBe(true);
   expect(writes()).toHaveLength(1);
 });
+
+it('shares one phone read across Account and the phone destination, restores focus and suspends reads on Home', async () => {
+  auth.phoneVerification = vi.fn();
+  const original = fetcher.getMockImplementation()!;
+  const statusRead = vi.fn(() => json({ verified:false, available:true, supportedCountries:['AR'], provider:null, verifiedAt:null, countryCode:null, lastDigits:null, recentAuthenticationRequired:false, recentAuthenticationMaxAgeSeconds:300, attemptTtlSeconds:600 }));
+  fetcher.mockImplementation((path, options) => path === '/api/me/phone-verification' ? Promise.resolve(statusRead()) : original(path, options));
+  mount(); await ready();
+  expect(statusRead).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', {name:'Cuenta'}));
+  fireEvent.click(await screen.findByRole('button', {name:/Verificación telefónica.*Número sin verificar/}));
+  expect(await screen.findByRole('button', {name:'Verificar número'})).toBeEnabled();
+  act(() => history.back());
+  await waitFor(() => expect(screen.getByRole('button', {name:/Verificación telefónica.*Número sin verificar/})).toHaveFocus());
+  expect(statusRead).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', {name:'Volver a Inicio'}));
+  await ready();
+  fireEvent(document, new Event('visibilitychange'));
+  expect(statusRead).toHaveBeenCalledTimes(1);
+});

@@ -18,6 +18,9 @@ mkdirSync(output, { recursive: true });
 const viewports = [
   { name: '320-light', width: 320, height: 640, mobile: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, mobile: true, scheme: 'dark' },
+  { name: '320-dark', width: 320, height: 640, mobile: true, scheme: 'dark' },
+  { name: '390-light', width: 390, height: 844, mobile: true, scheme: 'light' },
+  { name: '1440-dark', width: 1440, height: 900, mobile: false, scheme: 'dark' },
   { name: 'landscape', width: 720, height: 320, mobile: true, scheme: 'light' },
   { name: '1440-light', width: 1440, height: 900, mobile: false, scheme: 'light' },
 ];
@@ -32,19 +35,49 @@ await withIdentityChrome(async ({ call, evaluate }) => {
   const clickText = text => evaluate(`(()=>{const b=[...document.querySelectorAll('button')].find(e=>e.textContent.trim()===${JSON.stringify(text)});if(!b)throw Error('missing '+${JSON.stringify(text)});b.click();})()`);
   const type = async (selector, text) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`); await call('Input.insertText', { text }); };
   const primary = () => evaluate(`(()=>{const r=document.querySelector('.phone-dialog-primary').getBoundingClientRect(),b=document.querySelector('.phone-dialog-body');return {x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height),content:Math.round([...b.children].reduce((sum,e)=>sum+e.getBoundingClientRect().height,0))};})()`);
-  const overflow = () => evaluate(`(()=>{const p=document.querySelector('.phone-dialog');return {document:document.documentElement.scrollWidth-innerWidth,panel:p?p.scrollWidth-p.clientWidth:0};})()`);
+  const overflow = () => evaluate(`(()=>{const p=document.querySelector('.phone-dialog');return {document:Math.max(0, document.documentElement.scrollWidth-document.documentElement.clientWidth),panel:p?p.scrollWidth-p.clientWidth:0};})()`);
   for (const viewport of viewports) {
     await call('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: viewport.mobile });
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: viewport.scheme }] });
-    await call('Page.navigate', { url: `${base}/tools/phone-verification-fixture.html` });
-    await until(`[...document.querySelectorAll('button')].some(e=>e.textContent==='Verificar número')`, 'summary');
+    await call('Page.navigate', { url: `${base}/tools/phone-verification-fixture.html${viewport.mobile ? '?badge=1' : ''}` });
+    await until(`[...document.querySelectorAll('button')].some(e=>e.textContent==='Cuenta')`, 'account entry');
+    await clickText('Cuenta');
+    await until("document.querySelector('.account-placeholder')?.getClientRects().length", 'Account loading');
+    assert.equal(await evaluate("document.querySelectorAll('.account-phone-skeleton').length"), 0);
+    assert.equal(await evaluate("document.querySelector('#account-options').getClientRects().length"), 0);
+    await until("document.querySelector('[data-phone-entry]')?.getClientRects().length", 'phone entry');
+    const entryBox = "JSON.stringify(document.querySelector('[data-phone-entry]').getBoundingClientRect())";
+    const settledBox = await evaluate(entryBox);
+    await evaluate("document.dispatchEvent(new Event('visibilitychange'))");
+    await until("document.body.dataset.statusReads === '2'", 'background refresh');
+    assert.equal(await evaluate(entryBox), settledBox);
+    assert.equal(await evaluate("document.querySelector('.account-placeholder')"), null);
+    await evaluate("document.querySelector('[data-phone-entry]').click()");
+    await evaluate('history.back()');
+    await until("document.activeElement.matches('[data-phone-entry]')", 'Back focus');
+    await evaluate("document.activeElement.click()");
+    await clickText('Volver a Cuenta');
+    await until("document.activeElement.matches('[data-phone-entry]')", 'explicit Back focus');
+    await evaluate("document.activeElement.click()");
+    assert.equal(await evaluate('document.body.dataset.statusReads'), '2');
+    await evaluate("document.querySelector('[popovertarget]').focus()");
+    for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent', {type,key:' ',code:'Space',windowsVirtualKeyCode:32,...(type === 'keyDown' ? {text:' '} : {})});
+    await until("!!document.querySelector(':popover-open')", 'keyboard benefits activation');
+    assert.ok(await evaluate(`(()=>{const r=document.querySelector(':popover-open').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight && document.querySelector('[popovertarget]').getBoundingClientRect().height>=44})()`));
+    await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+    await until("!document.querySelector(':popover-open')", 'benefits dismissed');
+    await clickText('Verificar número');
+    await until("!!document.querySelector('[role=dialog]')", 'dialog before browser Back');
+    await evaluate('history.back()');
+    await until("!document.querySelector('[role=dialog]') && document.activeElement.textContent === 'Verificar número'", 'dialog dismissed before subsection');
     await shot(`${viewport.name}-summary`);
     await clickText('Verificar número');
     await until(`!!document.querySelector('[role=dialog][aria-modal=true]')`, 'modal');
     const inert = await evaluate(`document.getElementById('root').hasAttribute('inert')`);
     const number = await primary();
     const panelHeight = await evaluate("document.querySelector('.phone-dialog').getBoundingClientRect().height");
-    if (!viewport.mobile) assert.ok(panelHeight < 400, 'compact desktop panel');
+    if (!viewport.mobile) assert.ok(panelHeight < 400, `compact desktop panel: ${panelHeight}px`);
     if (viewport.mobile) {
       await clickText('Enviar código');
       await until("!!document.querySelector('.phone-field-error')", 'validation error');
@@ -92,6 +125,16 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await until(`!document.querySelector('[role=dialog]')`, 'closed');
     await sleep(50);
     const restored = await evaluate(`!document.getElementById('root').hasAttribute('inert')&&document.activeElement?.textContent==='Cambiar número'`);
+    if (viewport.mobile) {
+      await call('Emulation.setTouchEmulationEnabled', {enabled:true});
+      const point = await evaluate(`(()=>{const b=document.querySelector('[popovertarget]'); b.scrollIntoView({block:'center'}); const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()`);
+      await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[point]});
+      await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    } else await clickText('Beneficios de tu verificación');
+    await until("!!document.querySelector(':popover-open')", 'verified benefits');
+    await call('Input.dispatchMouseEvent',{type:'mousePressed',x:2,y:2,button:'left',clickCount:1});
+    await call('Input.dispatchMouseEvent',{type:'mouseReleased',x:2,y:2,button:'left',clickCount:1});
+    await until("!document.querySelector(':popover-open')", 'outside dismissal');
     const result = { viewport: viewport.name, inert, panelHeight, numberRow, challengeOnTop: onTop, slots, codeLabelBeforeClick: automatic, primary: { number, code, outcome }, overflow: flow, restored };
     assert.equal(await evaluate("document.body.dataset.footerClipped === 'true'"), false, 'primary action visible throughout operation');
     results.push(result);

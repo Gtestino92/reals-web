@@ -2,10 +2,10 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { QuestionContext } from '../profile/affinities/presentation';
 import { object } from '../auth/api';
 
-const destinations = ['home', 'activity', 'profile', 'preferences', 'affinities', 'account', 'contacts', 'notifications', 'affinity-categories', 'affinity-review', 'affinity-question', 'my-profile-preview', 'setup-details', 'profile-questions', 'profile-question-list', 'profile-question-editor', 'profile-question-selection', 'admin', 'visual-review', 'scheduling', 'partner-profile', 'second-chat'] as const;
+const destinations = ['home', 'activity', 'profile', 'preferences', 'affinities', 'account', 'contacts', 'notifications', 'phone-verification', 'affinity-categories', 'affinity-review', 'affinity-question', 'my-profile-preview', 'setup-details', 'profile-questions', 'profile-question-list', 'profile-question-editor', 'profile-question-selection', 'admin', 'visual-review', 'scheduling', 'partner-profile', 'second-chat'] as const;
 export type HomeDestination = typeof destinations[number];
 // Surfaces that only an ACTIVE profile's Home management hosts. DRAFT/INACTIVE setup retires them.
-const activeManagement: readonly HomeDestination[] = ['profile', 'preferences', 'affinities', 'affinity-categories', 'affinity-review', 'affinity-question', 'account', 'contacts', 'notifications'];
+const activeManagement: readonly HomeDestination[] = ['profile', 'preferences', 'affinities', 'affinity-categories', 'affinity-review', 'affinity-question', 'account', 'contacts', 'notifications', 'phone-verification'];
 export const activeManagementDestination = (value: HomeDestination) => activeManagement.includes(value);
 interface Entry { owner: string; trail: HomeDestination[]; question?: QuestionContext; profileQuestionId?: string; matchId?: string; connectionId?: string; partnerName?: string | null }
 function destination(value: unknown): value is HomeDestination {
