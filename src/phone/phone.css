@@ -34,25 +34,23 @@
   z-index: 1000;
   display: grid;
   place-items: center;
-  padding: 16px;
+  grid-template-rows: minmax(0, 1fr);
+  padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   box-sizing: border-box;
-  overflow-y: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   background: #0008;
 }
 .phone-dialog {
-  /* A stable panel height with the actions pinned to its foot keeps the primary action in one place across
-     steps; longer content scrolls inside the panel. */
-  --phone-dialog-room: calc(var(--phone-viewport-height, 100dvh) - 32px);
   position: relative;
-  display: grid;
-  grid-template-rows: auto 1fr auto auto;
-  gap: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   width: min(480px, 100%);
-  min-height: min(36rem, var(--phone-dialog-room));
-  max-height: var(--phone-dialog-room);
+  min-height: 0;
+  max-height: 100%;
   box-sizing: border-box;
-  overflow-y: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   padding: 24px;
   border: 1px solid var(--color-outline);
@@ -167,7 +165,7 @@
 .phone-progress:empty { display: none; }
 .phone-result { font-size: 1rem; }
 .phone-result-error { color: var(--color-error); }
-.phone-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
+.phone-dialog-actions { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
 .phone-dialog-actions .login-button { flex: 0 1 auto; }
 .phone-dialog-primary { min-width: 11rem; }
 .phone-dialog-primary[aria-disabled="true"] {
@@ -175,12 +173,12 @@
   color: color-mix(in srgb, var(--color-on-surface) 38%, transparent);
   cursor: progress;
 }
-@media (max-width: 600px) { .phone-dialog { min-height: min(42rem, var(--phone-dialog-room)); } }
+
 @media (max-width: 400px) {
-  .phone-dialog-overlay { padding: 12px; }
-  .phone-dialog { --phone-dialog-room: calc(var(--phone-viewport-height, 100dvh) - 24px); padding: 20px; gap: 16px; }
-  .phone-dialog-actions { flex-direction: column; }
-  .phone-dialog-actions .login-button { width: 100%; }
+  .phone-dialog { padding: 12px; gap: 8px; }
+  .phone-dialog-actions { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(0, 2fr); }
+  .phone-dialog-primary:only-child { grid-column: 2; }
+  .phone-dialog-actions .login-button { width: 100%; min-width: 0; padding-inline: 4px; }
   .phone-otp-slots { gap: 6px; }
   .phone-otp-slots span { min-height: 48px; }
   .phone-dialog-header p { margin-top: 8px; }
@@ -192,3 +190,16 @@
 /* The invisible reCAPTCHA host takes no space and stays out of the panel's grid flow, so the widget Firebase
    renders into it never moves the actions; its badge and any challenge are positioned by Google. */
 .account-phone-recaptcha { position: absolute; width: 0; height: 0; }
+
+.phone-dialog-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 4px; scroll-padding: 4px;
+  background: linear-gradient(var(--color-surface) 30%, transparent) top / 100% 20px local,
+    linear-gradient(transparent, var(--color-surface) 70%) bottom / 100% 20px local,
+    linear-gradient(var(--color-outline-variant), transparent) top / 100% 8px scroll,
+    linear-gradient(transparent, var(--color-outline-variant)) bottom / 100% 8px scroll;
+  background-repeat: no-repeat;
+}
+.phone-dialog-header .brand-divider { margin-block: 8px 12px; }
+.phone-dialog-messages { margin-top: 4px; }
+.phone-spinner { display: inline-block; width: .85em; height: .85em; margin-inline-end: .4em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: phone-spin .8s linear infinite; }
+@keyframes phone-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .phone-spinner { animation: none; } }

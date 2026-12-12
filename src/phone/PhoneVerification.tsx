@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalSto
 import type { ClipboardEvent, FormEvent, RefObject } from 'react';
 import type { SessionController } from '../auth/session';
 import { countryName, displayNumber, internationalNumber } from './contracts';
-import { PhoneVerificationFlow, resendCooldownMs } from './flow';
+import { PhoneVerificationFlow } from './flow';
 import type { AccountExclusion, PhoneSnapshot, Stage } from './flow';
 import { PhoneDialog } from './PhoneDialog';
 import type { PhoneAuthFactory } from './secondaryAuth';
@@ -94,7 +94,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   // A session generation change (identity replacement, access revocation, sign-out) ends the operation at once
   // and starts a fresh ownership for the current identity; ordinary tab return does not change it.
   const generation = useSyncExternalStore(controller.subscribe, () => controller.sessionGeneration);
-  useEffect(() => active ? flow.attach() : undefined, [flow, active, generation]);
+  useLayoutEffect(() => active ? flow.attach() : undefined, [flow, active, generation]);
   useEffect(() => {
     if (!active) return;
     const visible = () => { if (document.visibilityState === 'visible') flow.resume(); };
@@ -109,6 +109,8 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   // the stage changes (adjusting state during render, so the modal never unmounts between the last stage and the
   // outcome) and is dropped when Account is left. Cancellation, detachment and identity change carry no feedback.
   const [result, setResult] = useState(false);
+  const [seenGeneration, setSeenGeneration] = useState(generation);
+  if (seenGeneration !== generation) { setSeenGeneration(generation); setResult(false); }
   const [seenStage, setSeenStage] = useState(s.stage);
   if (seenStage !== s.stage) { setSeenStage(s.stage); setResult(s.stage === 'idle' && active && !!(s.notice || s.error)); }
   if (result && !active) setResult(false);
@@ -129,7 +131,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   useLayoutEffect(() => {
     if (s.stage !== 'idle') return;
     setCountry('AR'); setArea(''); setLocal(''); setInternational(''); setCode(''); setPassword(''); setInputError('');
-  }, [s.stage]);
+  }, [s.stage, generation]);
   // Codes belong to one SMS: a new send or a rejected code clears the field; passwords are never kept.
   useEffect(() => { setCode(''); }, [s.sentAt]);
   useEffect(() => { if (s.error?.field === 'code') setCode(''); if (s.stage !== 'reauth') setPassword(''); }, [s.error, s.stage]);
@@ -146,7 +148,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
     previousStage.current = s.stage;
     const target = s.stage === 'editing' ? firstField.current : s.stage === 'code' ? codeField.current
       : s.stage === 'reauth' && s.reauthMethod === 'password' ? passwordField.current : s.stage === 'idle' ? done.current : null;
-    if (target) { target.focus({ preventScroll: true }); return; }
+    if (target) { target.focus(); return; }
     const focused = document.activeElement;
     if (!focused || focused === document.body || (focused instanceof HTMLElement && (focused.closest('[inert]') || focused.matches(':disabled')))) title.current?.focus({ preventScroll: true });
   });
@@ -159,7 +161,8 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   const shown = s.attempt ? displayNumber(s.attempt.phoneNumber, country === 'AR' ? area.replace(/\D/g, '') : undefined) : '';
   const view = viewOf(s);
   const working = progress(s, shown);
-  const cooling = s.sentAt !== null && now < s.sentAt + resendCooldownMs;
+  const cooling = now < s.sendAllowedAt;
+  const sendLabel = cooling ? `Enviar código (${clock(s.sendAllowedAt - now)})` : 'Enviar código';
   const submitNumber = (event: FormEvent) => {
     event.preventDefault();
     if (busy || waiting || stage !== 'editing') return;
@@ -184,8 +187,8 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   // Primary action: one slot with a stable size; while a step is pending it keeps its place and announces the step.
   let primary: { label: string; pending?: boolean; disabled?: boolean; form?: string; onClick?: () => void };
   switch (view) {
-    case 'number': primary = stage === 'starting' ? { label: 'Preparando…', pending: true } : { label: 'Enviar código', form: `${id}-number`, disabled: waiting || accountBusy }; break;
-    case 'send': primary = stage === 'send' ? { label: 'Enviar código', onClick: flow.sendCode } : { label: stage === 'starting' ? 'Preparando…' : 'Enviando…', pending: true }; break;
+    case 'number': primary = stage === 'starting' ? { label: 'Preparando…', pending: true } : { label: sendLabel, form: `${id}-number`, disabled: cooling || waiting || accountBusy }; break;
+    case 'send': primary = stage === 'send' ? { label: sendLabel, disabled: cooling, onClick: flow.sendCode } : { label: stage === 'starting' ? 'Preparando…' : 'Enviando…', pending: true }; break;
     case 'code':
       primary = stage === 'retry' ? { label: s.proofHeld ? 'Reintentar' : 'Continuar', disabled: waiting || accountBusy, onClick: flow.retrySubmission }
         : stage === 'code' ? { label: 'Verificar código', form: `${id}-code` }
@@ -229,6 +232,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
       </div>
     </>}
     {open && <PhoneDialog labelledBy={`${id}-dialog-title`} describedBy={`${id}-dialog-description`} appRoot={section} returnFocus={opener} fallbackFocus={heading} onDismiss={dismiss} panel={panel}>
+      <div className="phone-dialog-scroll">
       <header className="phone-dialog-header">
         <h2 id={`${id}-dialog-title`} ref={title} tabIndex={-1}>{dialogTitle}</h2>
         <p id={`${id}-dialog-description`}>{operation === 'remove' ? 'Tu número deja de estar asociado a tu cuenta de Reals.' : 'No se muestra a otras personas. Firebase, un servicio de Google, procesa el número para enviarte el código por SMS.'}</p>
@@ -254,7 +258,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
         </form>}
         {view === 'send' && <div className="phone-dialog-form">
           <p>Vamos a enviar un código por SMS a <span className="account-phone-number-text">{shown}</span>.</p>
-          <div className="phone-dialog-links"><button type="button" className="phone-link-button" disabled={stage === 'starting'} onClick={flow.edit}>Editar número</button></div>
+          {s.sentAt === null && <div className="phone-dialog-links"><button type="button" className="phone-link-button" disabled={stage !== 'send'} onClick={flow.edit}>Editar número</button></div>}
         </div>}
         {view === 'code' && <form id={`${id}-code`} className="phone-dialog-form" aria-label="Código de verificación" noValidate onSubmit={event => { event.preventDefault(); flow.confirmCode(code); }}>
           <p>Enviamos un código por SMS a <span className="account-phone-number-text">{shown}</span>.</p>
@@ -264,9 +268,8 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
           <p id={`${id}-deadline`} className="account-phone-muted phone-deadline" aria-live="off">{s.attempt && now < s.attempt.deadline ? `Tenés ${clock(s.attempt.deadline - now)} para completar la verificación.` : 'Este intento venció. Pedí un código nuevo.'}</p>
           <div className="phone-dialog-links">
             <button type="button" className="phone-link-button" disabled={stage !== 'code' || cooling} onClick={flow.sendCode}>
-              {stage === 'code' && cooling ? `Reenviar código (${clock(s.sentAt! + resendCooldownMs - now)})` : 'Reenviar código'}
+              {stage === 'code' && cooling ? `Reenviar código (${clock(s.sendAllowedAt - now)})` : 'Reenviar código'}
             </button>
-            <button type="button" className="phone-link-button" disabled={stage !== 'code' && stage !== 'sending'} onClick={flow.edit}>Editar número</button>
           </div>
         </form>}
         {view === 'reauth' && s.purpose && <div className="phone-dialog-form">
@@ -292,11 +295,12 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
         <p role="status" className="phone-progress">{working}</p>
         {generalError && <p id={generalId} role="alert" className="phone-general-error">{generalError}</p>}
       </>}</div>
+      </div>
       <div className="phone-dialog-actions">
         {view !== 'result' && <button type="button" className="login-button login-outlined" disabled={busy} onClick={dismiss}>Cancelar</button>}
         <button ref={view === 'result' ? done : undefined} type={primary.form ? 'submit' : 'button'} form={primary.form} className="login-button login-primary phone-dialog-primary"
           disabled={primary.disabled} aria-disabled={primary.pending || undefined} data-pending={primary.pending || undefined}
-          onClick={primary.pending ? event => event.preventDefault() : primary.onClick}>{primary.label}</button>
+          onClick={primary.pending ? event => event.preventDefault() : primary.onClick}>{primary.pending && <span aria-hidden="true" className="phone-spinner"/>}{primary.label}</button>
       </div>
       {/* The reCAPTCHA host stays mounted for the whole operation: stage changes never remount it. */}
       <div ref={host} className="account-phone-recaptcha"/>

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../auth/api';
 import { controllerFixture } from '../chat/fixtures';
 import { AccountSection } from '../home/AccountSection';
+import { PhoneVerificationFlow } from './flow';
 import { PhoneVerification } from './PhoneVerification';
 import type { PhoneAuthSession } from './secondaryAuth';
 
@@ -181,6 +182,8 @@ it('recovers from a reCAPTCHA failure on the same attempt with a fresh secondary
   await enterNumber();
   expect(screen.getByRole('alert')).toHaveTextContent('No pudimos completar la verificación de seguridad');
   send = async () => {};
+  expect(button(/Enviar código \(1:00/)).toBeDisabled();
+  now += 60_000; await tick();
   fireEvent.click(button('Enviar código'));
   await settle();
   expect(screen.getByLabelText('Código de 6 dígitos')).toBeInTheDocument();
@@ -209,7 +212,7 @@ it('honors the backend attempt quota Retry-After before another start', async ()
   fireEvent.click(button('Verificar número'));
   await enterNumber();
   expect(screen.getByRole('alert')).toHaveTextContent('Llegaste al límite de intentos de verificación. Podés volver a intentar en aproximadamente 2 horas.');
-  expect(button('Enviar código')).toBeDisabled();
+  expect(button(/Enviar código/)).toBeDisabled();
   fireEvent.submit(screen.getByRole('form', { name: 'Número de celular' }));
   await settle();
   expect(count('POST /me/phone-verification/attempts')).toBe(1);
@@ -229,8 +232,8 @@ it('lets the user correct an incorrect code without a new attempt or SMS', async
 });
 it('resends only by explicit action after the cooldown and never dispatches concurrently', async () => {
   await reachCode();
-  expect(button(/Reenviar código \(0:30\)/)).toBeDisabled();
-  now += 31_000;
+  expect(button(/Reenviar código \(1:00\)/)).toBeDisabled();
+  now += 61_000;
   await tick();
   const gate = deferred<void>();
   send = () => gate.promise;
@@ -242,7 +245,7 @@ it('resends only by explicit action after the cooldown and never dispatches conc
   gate.resolve();
   await settle();
   expect(screen.getByLabelText('Código de 6 dígitos')).toBeInTheDocument();
-  expect(button(/Reenviar código \(0:30\)/)).toBeDisabled();
+  expect(button(/Reenviar código \(1:00\)/)).toBeDisabled();
   expect(count('POST /me/phone-verification/attempts')).toBe(1);
 });
 it('replaces an expired attempt when the user asks for a new code', async () => {
@@ -262,6 +265,7 @@ it('asks for a new provider sign-in on a stale proof while keeping the attempt',
   await typeCode();
   expect(screen.getByRole('alert')).toHaveTextContent('Pedí un código nuevo.');
   expect(sessions[0]!.dispose).toHaveBeenCalled();
+  now += 60_000; await tick();
   fireEvent.click(button('Enviar código'));
   await settle();
   expect(sessions).toHaveLength(2);
@@ -654,6 +658,8 @@ it('clears entries after success and a subsequent verification starts empty and 
   fireEvent.click(button('Cambiar número'));
   expect(entries()).toEqual({ area: '', local: '' });
   route('POST /me/phone-verification/attempts', value(attempt('+5491100000043')));
+  expect(button(/Enviar código .*1:00/)).toBeDisabled();
+  now += 60_000; await tick();
   await enterNumber('11', '00000043');
   expect(calls.filter(call => call.key === 'POST /me/phone-verification/attempts').map(call => call.body)).toEqual([{ phoneNumber: '+5491100000042' }, { phoneNumber: '+5491100000043' }]);
   expect(screen.getByLabelText('Código de 6 dígitos')).toHaveValue('');
@@ -686,8 +692,7 @@ it('keeps entries through a recoverable error, a number correction and a hidden 
   document.dispatchEvent(new Event('visibilitychange'));
   await settle();
   expect(screen.getByLabelText('Código de 6 dígitos')).toHaveValue('4702');
-  fireEvent.click(button('Editar número'));
-  expect(entries()).toEqual({ area: '11', local: '00000042' });
+  expect(screen.queryByRole('button', { name: 'Editar número' })).toBeNull();
 });
 it('clears entries and restarts ownership for the new identity when the session generation changes', async () => {
   await mount();
@@ -934,7 +939,7 @@ it('keeps one modal and one reCAPTCHA host from number entry to the acknowledged
   const dialog = phoneDialog();
   const host = sessions[0]!.sendCode.mock.calls[0]![1] as HTMLElement;
   expect(dialog.contains(host)).toBe(true);
-  now += 31_000;
+  now += 61_000;
   await tick();
   fireEvent.click(button('Reenviar código'));
   await settle();
@@ -1053,4 +1058,76 @@ it('keeps the same modal and entries across a hidden tab during number entry', a
   expect(phoneDialog()).toBe(dialog);
   expect(entries()).toEqual({ area: '11', local: '00000042' });
   expect(calls).toHaveLength(1);
+});
+
+it('keeps the association and skips the provider when start rejects the current number', async () => {
+  await mount(verified);
+  route('POST /me/phone-verification/attempts', reject(failure(409, 'PHONE_NUMBER_ALREADY_VERIFIED')));
+  fireEvent.click(button('Cambiar número'));
+  await enterNumber();
+  expect(screen.getByRole('alert')).toHaveTextContent('Este número ya está verificado en tu cuenta.');
+  expect(screen.getByLabelText('Número')).toHaveAttribute('aria-invalid', 'true');
+  expect(sessions).toHaveLength(0);
+  fireEvent.click(button('Cancelar'));
+  expect(screen.getByText(/terminado en 81/)).toBeInTheDocument();
+});
+
+it('retains the dispatch deadline through failure, cancellation and Account navigation until identity changes', async () => {
+  const view = await reachCode();
+  now += 60_000; await tick();
+  send = async () => { throw firebaseError('auth/network-request-failed'); };
+  fireEvent.click(button('Reenviar código')); await settle();
+  expect(screen.queryByRole('button', { name: 'Editar número' })).toBeNull();
+  expect(button(/Enviar código .*1:00/)).toBeDisabled();
+  fireEvent.click(button('Cancelar'));
+  view.rerenderActive(false);
+  route('GET /me/phone-verification', value(unverified));
+  view.rerenderActive(true); await settle();
+  fireEvent.click(button('Verificar número'));
+  fireEvent.submit(screen.getByRole('form', { name: 'Número de celular' }));
+  expect(button(/Enviar código .*1:00/)).toBeDisabled();
+  expect(count('POST /me/phone-verification/attempts')).toBe(1);
+  route('GET /me/phone-verification', value(unverified));
+  generation++;
+  act(() => controller.installProfile(controller.snapshot.profile)); await settle();
+  fireEvent.click(button('Verificar número'));
+  expect(button('Enviar código')).toBeEnabled();
+});
+
+it('dismisses an unacknowledged idle result when identity changes', async () => {
+  const view = await reachCode();
+  route(completion, value(newStatus()));
+  await typeCode();
+  expect(inDialog('Listo')).toHaveFocus();
+  route('GET /me/phone-verification', value(unverified));
+  generation++;
+  act(() => controller.installProfile(controller.snapshot.profile)); await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(view.container).not.toHaveAttribute('inert');
+});
+
+it('guards edits and duplicate dispatch directly in the flow, including a rejected resend', async () => {
+  route('GET /me/phone-verification', value(unverified));
+  route('POST /me/phone-verification/attempts', value(attempt()));
+  const flow = new PhoneVerificationFlow(controller, factory, () => document.body);
+  const detach = flow.attach();
+  await settle();
+  flow.begin();
+  const gate = deferred<void>();
+  send = () => gate.promise;
+  flow.submitNumber('+5491100000042');
+  await settle();
+  flow.edit();
+  expect(flow.snapshot.stage).toBe('sending');
+  gate.resolve(); await settle();
+  flow.edit(); flow.sendCode();
+  expect(flow.snapshot.stage).toBe('code');
+  expect(sessions[0]!.sendCode).toHaveBeenCalledOnce();
+  now += 60_000;
+  send = async () => { throw firebaseError('auth/network-request-failed'); };
+  flow.sendCode(); await settle();
+  flow.edit(); flow.sendCode();
+  expect(flow.snapshot.stage).toBe('send');
+  expect(sessions[0]!.sendCode).toHaveBeenCalledTimes(2);
+  detach();
 });

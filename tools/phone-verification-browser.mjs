@@ -2,7 +2,7 @@
 // (tools/phone-verification-fixture.tsx: synthetic controller and phone factory, no backend, Firebase or SMS).
 // Checks per viewport: the application root is inert while the modal is open; a body-level element with a very
 // high z-index (standing in for Google's challenge) stays on top and receives a genuine CDP click; the primary
-// action keeps its size and place across number, code and outcome steps; no horizontal overflow; focus returns
+// action stays reachable across number, code and outcome steps; no horizontal overflow; focus returns
 // to the opener; screenshots and results.json in artifacts/phone-verification.
 // Not evidence for real reCAPTCHA, SMS, OTP autofill, Safari, iOS or physical devices.
 // Usage: start Vite (`npm run dev -- --host 127.0.0.1 --port 5193 --strictPort`), then
@@ -18,6 +18,7 @@ mkdirSync(output, { recursive: true });
 const viewports = [
   { name: '320-light', width: 320, height: 640, mobile: true, scheme: 'light' },
   { name: '390-dark', width: 390, height: 844, mobile: true, scheme: 'dark' },
+  { name: 'landscape', width: 720, height: 320, mobile: true, scheme: 'light' },
   { name: '1440-light', width: 1440, height: 900, mobile: false, scheme: 'light' },
 ];
 const results = [];
@@ -42,12 +43,34 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await until(`!!document.querySelector('[role=dialog][aria-modal=true]')`, 'modal');
     const inert = await evaluate(`document.getElementById('root').hasAttribute('inert')`);
     const number = await primary();
+    const panelHeight = await evaluate("document.querySelector('.phone-dialog').getBoundingClientRect().height");
+    if (!viewport.mobile) assert.ok(panelHeight < 400, 'compact desktop panel');
+    if (viewport.mobile) {
+      await clickText('Enviar código');
+      await until("!!document.querySelector('.phone-field-error')", 'validation error');
+      const keyboard = await evaluate(`(()=>{
+        Object.defineProperty(visualViewport,'height',{configurable:true,value:240});
+        visualViewport.dispatchEvent(new Event('resize'));
+        const error=document.querySelector('.phone-field-error');
+        error.textContent=error.textContent.repeat(10);
+        error.scrollIntoView({block:'end'});
+        const footer=document.querySelector('.phone-dialog-actions').getBoundingClientRect();
+        const scroll=document.querySelector('.phone-dialog-scroll');
+        const metrics={scale:visualViewport.scale,offset:visualViewport.offsetTop,overlay:document.querySelector(".phone-dialog-overlay").getBoundingClientRect().toJSON(),panel:document.querySelector(".phone-dialog").getBoundingClientRect().toJSON()};
+        const visible=footer.bottom<=visualViewport.offsetTop+240 && error.getBoundingClientRect().bottom<=footer.top && scroll.scrollTop>0;
+        delete visualViewport.height;
+        visualViewport.dispatchEvent(new Event('resize'));
+        return {visible, metrics, footer: footer.toJSON(), errorBottom:error.getBoundingClientRect().bottom, scrolled:scroll.scrollTop, height:scroll.clientHeight};
+      })()`);
+      assert.ok(keyboard.visible,JSON.stringify(keyboard));
+    }
     const numberRow = await evaluate(`(()=>{const [p,a,n]=[...document.querySelectorAll('.phone-number-row > *')].map(e=>e.getBoundingClientRect());return {aligned:Math.abs(p.top-a.top)<1&&Math.abs(a.top-n.top)<1&&Math.abs(p.height-a.height)<1,fits:n.right<=document.querySelector('.phone-dialog').getBoundingClientRect().right};})()`);
     await shot(`${viewport.name}-number`);
     await type('input[autocomplete="tel-area-code"]', '11');
     await type('input[autocomplete="tel-local"]', '00000042');
     await clickText('Enviar código');
     await until(`!!document.getElementById('simulated-challenge')`, 'challenge');
+    assert.ok(await evaluate("!!document.querySelector('.phone-dialog-primary[aria-disabled=true] .phone-spinner')"));
     // Genuine hit test and click at the challenge's control: it must be above the overlay and not inert.
     const point = await evaluate(`(()=>{const r=document.querySelector('#simulated-challenge button').getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};})()`);
     const onTop = await evaluate(`document.elementFromPoint(${point.x},${point.y})?.closest('#simulated-challenge')!==null`);
@@ -69,12 +92,14 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await until(`!document.querySelector('[role=dialog]')`, 'closed');
     await sleep(50);
     const restored = await evaluate(`!document.getElementById('root').hasAttribute('inert')&&document.activeElement?.textContent==='Cambiar número'`);
-    const result = { viewport: viewport.name, inert, numberRow, challengeOnTop: onTop, slots, codeLabelBeforeClick: automatic, primary: { number, code, outcome }, overflow: flow, restored };
+    const result = { viewport: viewport.name, inert, panelHeight, numberRow, challengeOnTop: onTop, slots, codeLabelBeforeClick: automatic, primary: { number, code, outcome }, overflow: flow, restored };
+    assert.equal(await evaluate("document.body.dataset.footerClipped === 'true'"), false, 'primary action visible throughout operation');
     results.push(result);
     assert.equal(inert, true); assert.equal(onTop, true); assert.equal(slots, '012345'); assert.equal(automatic, 'Verificar código');
     assert.deepEqual(numberRow, { aligned: true, fits: true }); assert.deepEqual(flow, { document: 0, panel: 0 }); assert.equal(restored, true);
-    // Same size everywhere; same place except where the code step exceeds a very short viewport (320x640).
-    assert.equal(number.w, code.w); assert.equal(number.h, code.h); assert.equal(number.y, outcome.y);
+    // The footer stays reachable as the panel adapts to each step.
+    assert.equal(number.w, code.w); assert.equal(number.h, code.h); assert.equal(number.w, outcome.w);
+    for (const r of [number, code, outcome]) assert.ok(r.y >= 0 && r.y+r.h <= viewport.height);
     assert.ok(code.y + code.h <= viewport.height, 'primary action visible');
   }
 });
