@@ -2,14 +2,14 @@
 .account-notifications .notification-heading p { margin: 8px 0 0; color: var(--color-on-surface-variant); }
 .notification-heading .brand-divider { width: 100%; margin-top: 18px; }
 .notification-rows { display: grid; gap: 12px; }
-.account-notifications .notification-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 72px; padding: 16px; border: 1px solid var(--color-outline-variant); border-radius: var(--radius-row); background: var(--color-surface); cursor: pointer; }
+:is(.account-notifications, .search-preference) .notification-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 72px; padding: 16px; border: 1px solid var(--color-outline-variant); border-radius: var(--radius-row); background: var(--color-surface); cursor: pointer; }
 .notification-copy { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .notification-title { font-weight: 600; line-height: 1.5; }
 .notification-description { font-size: .875rem; line-height: 1.5; color: var(--color-on-surface-variant); }
 .notification-switch-target { display: grid; place-items: center; flex: 0 0 52px; min-height: var(--control-min-height); }
-.account-notifications .notification-switch[type=checkbox] { appearance: none; position: relative; box-sizing: border-box; width: 52px; height: 32px; margin: 0; padding: 0; border: 2px solid var(--color-on-surface-variant); border-radius: 999px; background: var(--color-surface-variant); cursor: inherit; transition: background-color 140ms; }
+:is(.account-notifications, .search-preference) .notification-switch[type=checkbox] { appearance: none; position: relative; box-sizing: border-box; width: 52px; height: 32px; margin: 0; padding: 0; border: 2px solid var(--color-on-surface-variant); border-radius: 999px; background: var(--color-surface-variant); cursor: inherit; transition: background-color 140ms; }
 .notification-switch::before { content: ''; position: absolute; width: 24px; height: 24px; top: 2px; left: 2px; border-radius: 50%; background: var(--color-on-surface-variant); transition: transform 140ms; }
-.account-notifications .notification-switch:checked { border-color: var(--color-primary); background: var(--color-primary); }
+:is(.account-notifications, .search-preference) .notification-switch:checked { border-color: var(--color-primary); background: var(--color-primary); }
 .account-notifications .notification-back {
   width: 100%;
   margin: 0;
@@ -21,7 +21,7 @@
 .notification-row:has(:disabled) { cursor: default; }
 @media (prefers-reduced-motion: reduce) { .notification-switch, .notification-switch::before { transition: none; } }
 @media (forced-colors: active) {
-  .account-notifications .notification-switch[type=checkbox] { appearance: auto; }
+  :is(.account-notifications, .search-preference) .notification-switch[type=checkbox] { appearance: auto; }
   .notification-switch::before { display: none; }
 }
 
@@ -44,3 +44,5 @@
   text-decoration: none;
 }
 .account-support-link:hover { text-decoration: underline; }
+@media (prefers-reduced-motion: reduce) { .search-preference .notification-switch[type=checkbox] { transition: none; } }
+.search-preference .preference-status { min-height: 1.5em; }

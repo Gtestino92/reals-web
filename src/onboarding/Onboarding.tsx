@@ -1,3 +1,4 @@
+import { SearchPreference } from '../home/SearchPreference';
 import { readRequirements, reportPendingRequirements } from '../legal/requirements';
 import { MyProfilePreview } from '../profile/MyProfilePreview';
 import { useCallback, useId, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -482,6 +483,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   return <><div className="onboarding" hidden={questionsActive || previewActive} aria-busy={!management && busy}>
     {management && <header className="home-heading"><h2>{management === 'details' ? 'Tu perfil' : 'Preferencias'}</h2><button type="button" className="login-button login-outlined" disabled={navigationLocked || !!crop || accountBusy || nestedHomeBlocked} onClick={onBack}>Volver a Inicio</button></header>}
     <div>
+    {active && management === 'filters' && <SearchPreference key={JSON.stringify([controller.snapshot.account?.id, controller.sessionGeneration])} controller={controller}/>}
     <div hidden={managementSkeleton}>
     {!creating && !activationInline && errorAlert}{message && !feedbackProfile && <p role="status">{message}</p>}
     {busy && !activating && !managementSkeleton && <p className="home-loading-status" role="status">Actualizando estado…</p>}

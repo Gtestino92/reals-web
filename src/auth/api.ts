@@ -113,7 +113,8 @@ export class ApiClient {
         }, retryAfter);
       }
       if (history) onHistoryAccess?.(historyAudioAccess(response.headers));
-      if (expectedStatus !== undefined && response.status !== expectedStatus) throw new ApiError('invalid', response.status);
+      const requiredStatus = route === '/me/matchmaking-preferences' ? 200 : expectedStatus;
+      if (requiredStatus !== undefined && response.status !== requiredStatus) throw new ApiError('invalid', response.status);
       if ((method === 'DELETE' && path === '/me' && response.status === 200) || response.status === 202 || response.status === 204) return undefined;
       try { const result: unknown = await response.json(); signal.throwIfAborted(); return result; } catch { signal.throwIfAborted(); throw new ApiError('invalid', response.status); }
     }

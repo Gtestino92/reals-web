@@ -1,0 +1,90 @@
+// Run with local Vite on port 5174. Exercise the actual Preferencias route.
+import assert from 'node:assert/strict';
+import { withIdentityChrome } from './identity-chrome.mjs';
+
+await withIdentityChrome(async ({ call, evaluate }) => {
+  const base = 'http://127.0.0.1:5174';
+  await call('Network.enable');
+  await call('Network.setBlockedURLs', { urls: [base + '/src/main.tsx*'] });
+  const wait = async expression => {
+    for (let i = 0; i < 150; i++) {
+      if (await evaluate(expression)) return;
+      await new Promise(resolve => setTimeout(resolve, 40));
+    }
+    throw Error(expression);
+  };
+  for (const width of [320, 1280]) for (const theme of ['light', 'dark']) {
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
+    await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
+    await call('Page.navigate', { url: base });
+    await wait("document.readyState === 'complete' && !!document.querySelector('#root')");
+    await evaluate(`(async () => {
+      await import('/src/styles/tokens.css');
+      await import('/src/styles/global.css');
+      const { default: React } = await import('/node_modules/.vite/deps/react.js');
+      const { default: { createRoot } } = await import('/node_modules/.vite/deps/react-dom_client.js');
+
+      const { Home } = await import('/src/home/Home.tsx');
+      const { emptyHome } = await import('/src/home/fixtures.ts');
+      const { ApiClient } = await import('/src/auth/api.ts');
+      const { SessionController } = await import('/src/auth/session.ts');
+      const controller = new SessionController({ observe: () => () => {} }, new ApiClient(), false);
+      const profile = { status:'ACTIVE', id:'p', userId:'u', displayName:'Ana', countryCode:'AR' };
+      controller.snapshot = { ...controller.snapshot, phase:'ready', account:{status:'ACTIVE',id:'u'}, profile };
+      const home = emptyHome();
+      window.calls = [];
+      let preferVerifiedPhone = false;
+      controller.request = async (path, signal, method = 'GET', body) => {
+        calls.push([path,method,body]);
+        switch(path) {
+          case '/me/home/snapshot': return {home,profile,statusBefore:{version:1,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()},nextRefreshAt:null,reconciled:true};
+          case '/me/home': return home;
+          case '/me/profile': return profile;
+          case '/me/matchmaking-preferences':
+            if (body) preferVerifiedPhone = body.preferVerifiedPhone;
+            return {verifiedPhonePreferenceAvailable:true,preferVerifiedPhone};
+          default: return [];
+        }
+      };
+      createRoot(document.querySelector('#root')).render(React.createElement(Home,{controller}));
+    })()`);
+    const entry = "[...document.querySelectorAll('button')].find(b => b.getClientRects().length && (b.getAttribute('aria-label') === 'Preferencias' || b.textContent.includes('Preferencias')))";
+    await wait('!!' + entry);
+    await wait("[...document.querySelectorAll('button')].some(b => b.textContent === 'Buscar chat' && !b.disabled)");
+    assert.equal(await evaluate("calls.some(([p])=>p.endsWith('/matchmaking-preferences'))"), false);
+    await evaluate(entry + '.click()');
+    const input = "document.querySelector('.search-preference input')";
+    await wait('!!' + input);
+    await call('Input.dispatchKeyEvent', {type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    await call('Input.dispatchKeyEvent', {type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    const metrics = await evaluate(`(() => {
+      const input = ${input};
+      input.scrollIntoView({block:'center'});
+      input.focus();
+      const row = input.labels[0], rect = row.getBoundingClientRect(), target = input.getBoundingClientRect(), copy = row.firstElementChild.getBoundingClientRect();
+      const style = getComputedStyle(input);
+      return { w:target.width,h:target.height,hit:rect.height,align:copy.right <= target.left, fits:rect.right <= innerWidth,
+        outline:style.outlineStyle, color:style.backgroundColor,x:target.x+target.width/2,y:target.y+target.height/2 };
+    })()`);
+    assert.equal(metrics.w, 52); assert.equal(metrics.h, 32);
+    assert.ok(metrics.hit >= 48 && metrics.align && metrics.fits, JSON.stringify(metrics));
+    assert.equal(metrics.outline, 'solid');
+    if (width === 320) {
+      await call('Emulation.setTouchEmulationEnabled', { enabled:true });
+      await call('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:metrics.x,y:metrics.y}]});
+      await call('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    } else {
+      for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent',{type,key:' ',code:'Space',windowsVirtualKeyCode:32});
+    }
+    await wait(input + '.checked');
+    await new Promise(resolve => setTimeout(resolve, 180));
+    assert.notEqual(await evaluate('getComputedStyle('+input+').backgroundColor'), metrics.color);
+    assert.equal(await evaluate("calls.filter(([,method])=>method==='PUT').length"), 1);
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Volver a Inicio' && b.getClientRects().length).click()");
+    await wait('!!' + entry);
+    await evaluate(entry + '.click()');
+    await wait(input + '?.checked');
+    assert.deepEqual(await evaluate("calls.filter(([p])=>p.endsWith('/matchmaking-preferences')).map(([,m])=>m)"), ['GET', 'PUT', 'GET']);
+    console.log(width, theme, metrics);
+  }
+});
