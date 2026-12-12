@@ -1,9 +1,9 @@
 .phone-badge-name {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0;
   min-width: 0;
-  flex-wrap: wrap;
+  max-width: 100%;
 }
 
 .phone-badge-name h2 {
@@ -11,19 +11,25 @@
   margin: 0;
 }
 
-.phone-badge {
+.phone-badge,
+.first-chat button.phone-badge {
+  box-sizing: border-box;
   flex: none;
   display: inline-grid;
   place-items: center;
   vertical-align: middle;
-  width: 24px;
-  height: 24px;
+  width: 28px;
+  height: 28px;
+  min-width: 28px;
+  min-height: 28px;
   padding: 0;
+  margin: 0;
+  margin-inline-start: 3px;
   border: 0;
   border-radius: 999px;
   background: transparent;
+  box-shadow: none;
   color: var(--color-primary);
-  opacity: .92;
   cursor: pointer;
 }
 
@@ -33,12 +39,8 @@
   height: 18px;
 }
 
-.phone-badge:hover,
-.phone-badge[aria-expanded="true"] {
-  opacity: 1;
-}
-
-.phone-badge:focus-visible {
+.phone-badge:focus-visible,
+.first-chat button.phone-badge:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
 }
@@ -60,14 +62,4 @@
 
 .phone-badge-info strong {
   display: block;
-}
-
-.phone-badge,
-.first-chat button.phone-badge {
-  margin-inline-start: 8px;
-}
-
-.phone-badge,
-.first-chat button.phone-badge {
-  margin-inline-start: 8px;
 }
