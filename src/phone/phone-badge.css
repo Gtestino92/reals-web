@@ -61,3 +61,8 @@
 .phone-badge-info strong {
   display: block;
 }
+
+.phone-badge,
+.first-chat button.phone-badge {
+  margin-inline-start: 8px;
+}
