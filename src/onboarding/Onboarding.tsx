@@ -471,7 +471,11 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   );
   const [detailsVisited, setDetailsVisited] = useState(management === 'details');
   if (management === 'details' && !detailsVisited) setDetailsVisited(true);
-  const managementSkeleton = !!management && (blockingRead || (!model && !error));
+  const preferenceOwner = JSON.stringify([controller.snapshot.account?.id, controller.sessionGeneration]);
+  const [settledOwner, setSettledOwner] = useState<string | null>(null);
+  const preferenceSettled = useCallback(() => setSettledOwner(preferenceOwner), [preferenceOwner]);
+  const managementSkeleton = !!management && (blockingRead || (!model && !error) ||
+    (management === 'filters' && settledOwner !== preferenceOwner));
   const retryManagementPhotos = () => {
     const resource = owner.current;
     const profile = model?.profile;
@@ -483,8 +487,8 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   return <><div className="onboarding" hidden={questionsActive || previewActive} aria-busy={!management && busy}>
     {management && <header className="home-heading"><h2>{management === 'details' ? 'Tu perfil' : 'Preferencias'}</h2><button type="button" className="login-button login-outlined" disabled={navigationLocked || !!crop || accountBusy || nestedHomeBlocked} onClick={onBack}>Volver a Inicio</button></header>}
     <div>
-    {active && management === 'filters' && <SearchPreference key={JSON.stringify([controller.snapshot.account?.id, controller.sessionGeneration])} controller={controller}/>}
     <div hidden={managementSkeleton}>
+    {management && <SearchPreference key={preferenceOwner} controller={controller} active={active && management === 'filters'} onSettled={preferenceSettled}/>}
     {!creating && !activationInline && errorAlert}{message && !feedbackProfile && <p role="status">{message}</p>}
     {busy && !activating && !managementSkeleton && <p className="home-loading-status" role="status">Actualizando estado…</p>}
     {!creating && !activationInline && checkStatus}

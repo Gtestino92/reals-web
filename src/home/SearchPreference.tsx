@@ -10,7 +10,7 @@ export function parseSearchPreference(raw: unknown) {
   return { verifiedPhonePreferenceAvailable: raw.verifiedPhonePreferenceAvailable, preferVerifiedPhone: raw.preferVerifiedPhone };
 }
 
-export function SearchPreference({ controller }: { controller: SessionController }) {
+export function SearchPreference({ controller, active = true, onSettled }: { controller: SessionController; active?: boolean; onSettled?: () => void }) {
   const id = useId();
   const [confirmed, setConfirmed] = useState<ReturnType<typeof parseSearchPreference> | null>(null);
   const [absent, setAbsent] = useState(false);
@@ -61,18 +61,19 @@ export function SearchPreference({ controller }: { controller: SessionController
       }
       setError(save ? 'No pudimos confirmar el cambio. Consultá tu preferencia antes de volver a intentarlo.' : 'No pudimos cargar tu preferencia. Intentá de nuevo.');
     } finally {
-      if (current()) { writing.current = false; setSaving(false); operation.current = null; }
+      if (current()) { onSettled?.(); writing.current = false; setSaving(false); operation.current = null; }
     }
-  }, [controller, generation]);
+  }, [controller, generation, onSettled]);
 
   useLayoutEffect(() => {
+    if (!active) return;
     void run();
     const resume = () => { if (!document.hidden && !operation.current) void run(); };
     document.addEventListener('visibilitychange', resume);
     return () => { document.removeEventListener('visibilitychange', resume); operation.current?.abort(); writing.current = false; };
-  }, [run]);
+  }, [active, run]);
 
-  if (absent || (confirmed && !confirmed.verifiedPhonePreferenceAvailable && !confirmed.preferVerifiedPhone && !error)) return null;
+  if (!active || (!confirmed && !error) || absent || (confirmed && !confirmed.verifiedPhonePreferenceAvailable && !confirmed.preferVerifiedPhone && !error)) return null;
   return <section className="search-preference" aria-labelledby={id}>
     <h3 id={id}>Preferencias de búsqueda</h3>
     {confirmed && (confirmed.verifiedPhonePreferenceAvailable || confirmed.preferVerifiedPhone) && <label className="notification-row">
@@ -82,7 +83,7 @@ export function SearchPreference({ controller }: { controller: SessionController
       </span>
       <span className="notification-switch-target"><input className="notification-switch" type="checkbox" role="switch" aria-labelledby={id+'-title'} aria-describedby={id+'-detail'} checked={confirmed.preferVerifiedPhone} disabled={saving} onChange={event => void run(event.target.checked)}/></span>
     </label>}
-    <div className="preference-status" role="status">{saving ? 'Guardando preferencia…' : error || (!confirmed && 'Cargando preferencia…')}</div>
+    <div className="preference-status" role="status">{saving ? 'Guardando preferencia…' : error}</div>
     {error && <button className="login-button login-outlined" onClick={() => void run()}>Consultar preferencia</button>}
   </section>;
 }

@@ -35,6 +35,7 @@ beforeEach(() => {
     if (path === '/api/matchmaking/queue') return json({ userId:'u', inQueue:false });
     if (path === '/api/me/bootstrap') return json(bootstrapSample({ id:'u',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }));
     if (path === '/api/me') return json({ id:'u',status:'ACTIVE' });
+    if (path === '/api/me/matchmaking-preferences') return json({}, 404);
     if (path === '/api/reference/countries') return json([{ code:'AR',displayName:'Argentina' },{ code:'ES',displayName:'España' }]);
     if (path === '/api/me/legal-status') return json({ requirementsSatisfied:satisfied,documents:[document()] });
     if (path === '/api/legal/documents/current') return json({ documents:[document()] });
@@ -1916,13 +1917,13 @@ it('enables confirmed photo controls while the details country catalog is pendin
 });
 
 const managementReadPaths = ['/api/me/profile', '/api/matchmaking/queue', '/api/me/legal-status', '/api/legal/documents/current'];
-function holdManagementReads() {
+function holdManagementReads(paths = managementReadPaths) {
   const original = fetcher.getMockImplementation()!;
   const held = new Map<string, { signal: AbortSignal; finish: (response: Response) => void }>();
   fetcher.mockImplementation((input, options) => {
     const path = String(input);
     const signal = options?.signal;
-    if (!signal || (options?.method ?? 'GET') !== 'GET' || !managementReadPaths.includes(path) || held.has(path)) return original(input, options);
+    if (!signal || (options?.method ?? 'GET') !== 'GET' || !paths.includes(path) || held.has(path)) return original(input, options);
     return new Promise(finish => held.set(path, { signal, finish }));
   });
   return held;
@@ -2015,13 +2016,14 @@ it('keeps the Tu perfil draft during a failed resume and retries the admission b
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it('retires the whole Tu perfil admission batch on account replacement', async () => {
+it.each(['Tu perfil', 'Preferencias'])('retires the whole %s admission batch on account replacement', async surface => {
   profile = { ...initialProfile, status: 'ACTIVE' };
   mount();
-  const entry = await screen.findByRole('button', { name: 'Tu perfil' });
+  const entry = await screen.findByRole('button', { name: surface });
   await waitFor(() => expect(entry).toBeEnabled());
   const base = fetcher.getMockImplementation()!;
-  const obsolete = holdManagementReads();
+  const path = '/api/me/matchmaking-preferences';
+  const obsolete = holdManagementReads(surface === 'Preferencias' ? [...managementReadPaths, path] : managementReadPaths);
   fireEvent.click(entry);
   await expectManagementReadsStarted(obsolete);
   act(() => observer(null));
@@ -2033,15 +2035,20 @@ it('retires the whole Tu perfil admission batch on account replacement', async (
   fetcher.mockImplementation(async (path, options) => {
     if (path === '/api/me/bootstrap') return json(bootstrapSample({ id:'other',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }));
     if (path === '/api/matchmaking/queue') return json({ userId: 'other', inQueue: false });
+    if (path === '/api/me/matchmaking-preferences') return json({ verifiedPhonePreferenceAvailable:true, preferVerifiedPhone:false });
     return base(path, options);
   });
   act(() => observer({ ...user, uid: 'other-firebase-user' }));
-  const replacement = await screen.findByRole('button', { name: 'Tu perfil' });
+  const replacement = await screen.findByRole('button', { name: surface });
   await waitFor(() => expect(replacement).toBeEnabled());
   fireEvent.click(replacement);
-  expect(await screen.findByLabelText('Ciudad')).toHaveValue('Mendoza');
+  if (surface === 'Preferencias') expect(await screen.findByRole('switch')).not.toBeChecked();
+  else expect(await screen.findByLabelText('Ciudad')).toHaveValue('Mendoza');
   await act(async () => finishManagementReads(obsolete, oldProfile));
-  expect(screen.getByLabelText('Ciudad')).toHaveValue('Mendoza');
+  if (surface === 'Preferencias') {
+    await act(async () => obsolete.get(path)!.finish(json({verifiedPhonePreferenceAvailable:true, preferVerifiedPhone:true})));
+    expect(screen.getByRole('switch')).not.toBeChecked();
+  } else expect(screen.getByLabelText('Ciudad')).toHaveValue('Mendoza');
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
@@ -2624,4 +2631,43 @@ it('keeps INACTIVE reactivation on the setup screen and out of the editor', asyn
   fireEvent.click(activate);
   await screen.findByRole('button', { name: 'Buscar chat' });
   expect(activationPosts()).toHaveLength(1);
+});
+
+it.each(['profile first', 'preference first', 'missing', 'disabled', 'failed'])('coordinates cold Preferences when %s', async scenario => {
+  profile = { ...initialProfile, status: 'ACTIVE' };
+  mount();
+  const entry = await screen.findByRole('button', { name: 'Preferencias' });
+  const path = '/api/me/matchmaking-preferences';
+  expect(fetcher.mock.calls.some(([input]) => input === path)).toBe(false);
+  const held = holdManagementReads([...managementReadPaths, path]);
+  fireEvent.click(entry);
+  await expectManagementReadsStarted(held);
+  await waitFor(() => expect(held.has(path)).toBe(true));
+  const pending = () => {
+    expect(screen.getByText('Cargando preferencias…')).toBeVisible();
+    expect(screen.queryByText('Cargando preferencia…')).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
+    expect(screen.queryByRole('form', {name:'Preferencias de búsqueda'})).toBeNull();
+  };
+  pending();
+  const answer = () => held.get(path)!.finish(json({verifiedPhonePreferenceAvailable:scenario !== 'disabled', preferVerifiedPhone:false}, scenario === 'missing' ? 404 : scenario === 'failed' ? 500 : 200));
+  if (scenario === 'preference first') {
+    await act(async () => answer());
+    pending();
+    await act(async () => finishManagementReads(held));
+  } else {
+    await act(async () => finishManagementReads(held));
+    pending();
+    await act(async () => answer());
+  }
+  expect(await screen.findByRole('form', {name:'Preferencias de búsqueda'})).toBeVisible();
+  if (scenario === 'failed') {
+    const retry = holdManagementReads([path]);
+    fireEvent.click(screen.getByRole('button', {name:'Consultar preferencia'}));
+    await waitFor(() => expect(retry.has(path)).toBe(true));
+    expect(screen.queryByText('Cargando preferencias…')).toBeNull();
+    await act(async () => retry.get(path)!.finish(json({verifiedPhonePreferenceAvailable:true,preferVerifiedPhone:true})));
+    expect(await screen.findByRole('switch')).toBeChecked();
+  } else if (scenario === 'disabled' || scenario === 'missing') expect(window.document.querySelector('.search-preference')).toBeNull();
+  else expect(await screen.findByRole('switch')).toBeEnabled();
 });

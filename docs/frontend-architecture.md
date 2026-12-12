@@ -322,9 +322,13 @@ Advisory countdowns use `expiresAt − serverTime` and never decide outcomes. Sh
 
 The browser cropper checks JPEG/PNG dimensions before decoding (15 MB / 32 MP / 16,000 px bounds), uses oriented `createImageBitmap`, provides drag and keyboard range controls, exports JPEG 1080×1350 at quality 0.9, and releases bitmap, object URL and canvas storage. Square thumbnails keep the Android presentation. Upload progress is an indeterminate busy state, because fetch does not expose upload-byte progress. Runtime parsers reject malformed DTOs, cross-account profiles, duplicate photo IDs/positions, unsafe media/document URLs and mismatched legal versions; legal catalog/status mismatches trigger one fresh read pair, never implicit acceptance.
 
+## Screen-level initial loading
+
+The screen coordinator owns the first reveal. Identify every read needed to render its initial state, start independent reads together, and include their settlement in one boundary. A missing optional feature settles to absence. A failed optional feature settles to local recovery alongside usable content. Do not delay settlement for cosmetic timing. Keep confirmed content mounted during same-owner navigation and background refresh. User actions, lazy expansion, pagination and independently usable media can report local progress when their lifetimes justify it. An ordinary save never reacquires the initial boundary.
+
 ### Verified-phone search preference
 
-Home → Preferencias mounts SearchPreference above the profile compatibility form, only while the management surface is active. Both the availability flag and saved value belong to the authenticated owner. Backend applies ranking. The component has no queue, polling or browser-storage dependencies.
+The retained management screen owns the initial Preferences skeleton. Its account- and generation-keyed SearchPreference starts reading on active entry alongside profile, queue and legal reads. First settlement releases its part of the boundary. The switch and form become visible together. Leaving the surface retains the confirmed pair in memory and suspends reads. Returning revalidates it in place. Both the availability flag and saved value belong to the authenticated owner. Backend applies ranking. The component has no queue, polling or browser-storage dependencies.
 
 | Operation | Installation and cleanup |
 | --- | --- |
