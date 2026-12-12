@@ -165,9 +165,22 @@
 .phone-progress:empty { display: none; }
 .phone-result { font-size: 1rem; }
 .phone-result-error { color: var(--color-error); }
-.phone-dialog-actions { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
-.phone-dialog-actions .login-button { flex: 0 1 auto; }
-.phone-dialog-primary { min-width: 11rem; }
+.phone-dialog-actions {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 12px;
+}
+.phone-dialog-actions .login-button {
+  width: 100%;
+  min-width: 0;
+}
+.phone-dialog-primary {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.phone-dialog-primary:only-child { grid-column: 2; }
 .phone-dialog-primary[aria-disabled="true"] {
   background: color-mix(in srgb, var(--color-on-surface) 12%, transparent);
   color: color-mix(in srgb, var(--color-on-surface) 38%, transparent);
@@ -176,9 +189,8 @@
 
 @media (max-width: 400px) {
   .phone-dialog { padding: 12px; gap: 8px; }
-  .phone-dialog-actions { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(0, 2fr); }
-  .phone-dialog-primary:only-child { grid-column: 2; }
-  .phone-dialog-actions .login-button { width: 100%; min-width: 0; padding-inline: 4px; }
+  .phone-dialog-actions { grid-template-columns: minmax(5rem, 1fr) minmax(0, 2fr); }
+  .phone-dialog-actions .login-button { padding-inline: 4px; }
   .phone-otp-slots { gap: 6px; }
   .phone-otp-slots span { min-height: 48px; }
   .phone-dialog-header p { margin-top: 8px; }

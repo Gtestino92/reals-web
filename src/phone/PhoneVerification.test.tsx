@@ -193,7 +193,8 @@ it('recovers from a reCAPTCHA failure on the same attempt with a fresh secondary
   expect(sessions[0]!.sendCode).toHaveBeenCalledOnce(); expect(sessions[1]!.sendCode).toHaveBeenCalledOnce();
 });
 it.each([
-  ['auth/quota-exceeded', 'La verificación por SMS no está disponible temporalmente'],
+  ['auth/quota-exceeded', 'Se alcanzó el límite de envíos del servicio'],
+  ["auth/quota-exceeded-for-quota-metric-'send-verification-code'-and-limit-'send-verification-code-per-day'", 'Se alcanzó el límite de envíos del servicio'],
   ['auth/too-many-requests', 'demasiados intentos'],
   ['auth/billing-not-enabled', 'no está disponible en este momento'],
   ['auth/network-request-failed', 'Revisá tu conexión'],
