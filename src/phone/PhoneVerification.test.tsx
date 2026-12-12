@@ -65,6 +65,9 @@ const settle = () => act(async () => { for (let index = 0; index < 20; index++) 
 const tick = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
 const count = (key: string) => calls.filter(call => call.key === key).length;
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
+// The phone modal (role dialog) is the only open dialog unless a test opens the password dialog as well.
+const phoneDialog = () => screen.getByRole('dialog', { name: /Verificar número|Cambiar número verificado|Desvincular número/ });
+const inDialog = (name: string | RegExp) => within(phoneDialog()).getByRole('button', { name });
 async function mount(status: unknown = unverified, active = true) {
   route('GET /me/phone-verification', value(status));
   const onBusyChange = vi.fn();
@@ -394,7 +397,7 @@ it('opens Google reauthentication synchronously from the click and keeps the ass
   vi.mocked(controller.reauthenticatePrimary).mockRejectedValueOnce(firebaseError('auth/popup-closed-by-user'));
   await mount(verified);
   fireEvent.click(button('Desvincular número'));
-  fireEvent.click(within(screen.getByText(/¿Desvincular tu número verificado\?/).parentElement!).getByRole('button', { name: 'Desvincular número' }));
+  fireEvent.click(inDialog('Desvincular número'));
   await settle();
   fireEvent.click(button('Continuar con Google'));
   expect(controller.reauthenticatePrimary).toHaveBeenCalledExactlyOnceWith({ method: 'google' });
@@ -411,7 +414,7 @@ it('removes after Google reauthentication and shows the authoritative unverified
   route('DELETE /me/phone-verification', value(undefined));
   route('GET /me/phone-verification', value(unverified));
   fireEvent.click(button('Desvincular número'));
-  fireEvent.click(within(screen.getByText(/¿Desvincular tu número verificado\?/).parentElement!).getByRole('button', { name: 'Desvincular número' }));
+  fireEvent.click(inDialog('Desvincular número'));
   await settle();
   fireEvent.click(button('Continuar con Google'));
   await settle();
@@ -423,7 +426,7 @@ it('keeps the association when removal fails', async () => {
   await mount(verified);
   route('DELETE /me/phone-verification', reject(failure(409, 'USER_NOT_ACTIVE')));
   fireEvent.click(button('Desvincular número'));
-  fireEvent.click(within(screen.getByText(/¿Desvincular tu número verificado\?/).parentElement!).getByRole('button', { name: 'Desvincular número' }));
+  fireEvent.click(inDialog('Desvincular número'));
   await settle();
   expect(screen.getByRole('alert')).toHaveTextContent('No pudimos desvincular el número.');
   expect(screen.getByText('Número verificado')).toBeInTheDocument();
@@ -506,7 +509,7 @@ it('revalidates silently on resume while idle and ignores an out-of-order older 
   expect(screen.queryByText('Consultando la verificación telefónica…')).toBeNull();
   fireEvent.click(button('Desvincular número'));
   route('DELETE /me/phone-verification', value(undefined));
-  fireEvent.click(within(screen.getByText(/¿Desvincular tu número verificado\?/).parentElement!).getByRole('button', { name: 'Desvincular número' }));
+  fireEvent.click(inDialog('Desvincular número'));
   await settle();
   expect(screen.getByText('Número sin verificar')).toBeInTheDocument();
   older.resolve(verified); // a read that started before the removal
@@ -529,7 +532,7 @@ it('ends the operation on leaving Account and ignores its late completion after 
   route('DELETE /me/phone-verification', value(undefined));
   route('GET /me/phone-verification', value(unverified));
   fireEvent.click(button('Desvincular número'));
-  fireEvent.click(within(screen.getByText(/¿Desvincular tu número verificado\?/).parentElement!).getByRole('button', { name: 'Desvincular número' }));
+  fireEvent.click(inDialog('Desvincular número'));
   await settle();
   late.resolve(newStatus('42'));
   await settle();
@@ -578,14 +581,16 @@ it('appears in Account only when the build provides the factory and is read only
   expect(screen.getByRole('heading', { name: 'Verificación telefónica' })).toBeInTheDocument();
   expect(button('Cerrar sesión')).toBeEnabled();
 });
-it('locks Account navigation during its backend writes without disabling unrelated Account actions', async () => {
+it('locks Account navigation while the modal is open and disables Volver a Inicio only during its backend writes', async () => {
   const start = deferred<unknown>(), lock = vi.fn();
   vi.spyOn(controller, 'phoneVerification', 'get').mockReturnValue(factory);
   route('GET /me/phone-verification', value(unverified));
   render(<AccountSection controller={controller} disabled={false} onBack={() => {}} onNavigationBlockedChange={lock} phoneActive/>);
   await settle();
+  expect(lock).toHaveBeenLastCalledWith(false);
   route('POST /me/phone-verification/attempts', pending(start));
   fireEvent.click(button('Verificar número'));
+  expect(lock).toHaveBeenLastCalledWith(true);
   await enterNumber();
   expect(lock).toHaveBeenLastCalledWith(true);
   expect(button('Volver a Inicio')).toBeDisabled();
@@ -593,8 +598,12 @@ it('locks Account navigation during its backend writes without disabling unrelat
   start.resolve(attempt());
   await settle();
   expect(screen.getByLabelText('Código de 6 dígitos')).toBeInTheDocument();
-  expect(lock).toHaveBeenLastCalledWith(false);
+  expect(lock).toHaveBeenLastCalledWith(true);
   expect(button('Volver a Inicio')).toBeEnabled();
+  fireEvent.click(inDialog('Cancelar'));
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(lock).toHaveBeenLastCalledWith(false);
 });
 
 // Transient input (R1)
@@ -677,7 +686,7 @@ it('keeps entries through a recoverable error, a number correction and a hidden 
   document.dispatchEvent(new Event('visibilitychange'));
   await settle();
   expect(screen.getByLabelText('Código de 6 dígitos')).toHaveValue('4702');
-  fireEvent.click(button('Cambiar número'));
+  fireEvent.click(button('Editar número'));
   expect(entries()).toEqual({ area: '11', local: '00000042' });
 });
 it('clears entries and restarts ownership for the new identity when the session generation changes', async () => {
@@ -702,7 +711,7 @@ function account(props: Partial<{ onNavigationBlockedChange: (blocked: boolean) 
 const pendingPassword = () => { const gate = deferred<void>(); vi.spyOn(controller, 'changePassword').mockImplementation(() => gate.promise); return gate; };
 function changePassword() {
   fireEvent.click(button('Cambiar contraseña de Reals'));
-  const dialog = within(screen.getByRole('dialog'));
+  const dialog = within(screen.getByRole('dialog', { name: 'Cambiar contraseña de Reals' }));
   fireEvent.change(dialog.getByLabelText('Contraseña actual'), { target: { value: 'fixture-current' } });
   fireEvent.change(dialog.getByLabelText('Nueva contraseña'), { target: { value: 'fixture-next' } });
   fireEvent.change(dialog.getByLabelText('Repetir nueva contraseña'), { target: { value: 'fixture-next' } });
@@ -742,7 +751,7 @@ it('refuses a password change submitted while a phone completion is pending', as
   changePassword();
   await settle();
   expect(controller.changePassword).not.toHaveBeenCalled();
-  expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('Esperá a que termine la verificación telefónica');
+  expect(within(screen.getByRole('dialog', { name: 'Cambiar contraseña de Reals' })).getByRole('alert')).toHaveTextContent('Esperá a que termine la verificación telefónica');
   done.resolve(newStatus('42'));
   await settle();
   changePassword();
@@ -784,7 +793,7 @@ it('does not start phone reauthentication or removal while an account deletion i
   account();
   await settle();
   fireEvent.click(button('Desvincular número'));
-  fireEvent.click(within(screen.getByRole('region', { name: 'Verificación telefónica' })).getByRole('button', { name: 'Desvincular número' }));
+  fireEvent.click(inDialog('Desvincular número'));
   await settle();
   fireEvent.change(screen.getByLabelText('Contraseña de Reals'), { target: { value: 'fixture-secret' } });
   const deletion = deferred<unknown>();
@@ -833,4 +842,215 @@ it('keeps the same identity status visible during silent revalidation after leav
   expect(screen.queryByText('Consultando la verificación telefónica…')).toBeNull();
   next.resolve(verified);
   await settle();
+});
+
+// PHONE-UX: Account skeleton, single modal, code slots and waiting states
+it('shows a localized skeleton only while the first status is pending, without actions', async () => {
+  const first = deferred<unknown>();
+  route('GET /me/phone-verification', pending(first));
+  const { container } = render(<PhoneVerification controller={controller} factory={factory} active/>);
+  await settle();
+  const skeleton = screen.getByRole('status');
+  expect(skeleton).toHaveTextContent('Consultando la verificación telefónica…');
+  expect(container.querySelectorAll('.phone-placeholder').length).toBeGreaterThan(0);
+  expect(screen.getByRole('heading', { name: 'Verificación telefónica' })).toBeInTheDocument();
+  expect(screen.queryByRole('button')).toBeNull();
+  first.resolve(verified);
+  await settle();
+  expect(screen.queryByText('Consultando la verificación telefónica…')).toBeNull();
+  expect(container.querySelector('.account-phone-skeleton')).toBeNull();
+  expect(screen.getByText(/terminado en 81/)).toBeInTheDocument();
+});
+it('keeps the summary without a skeleton during silent revalidation on tab return', async () => {
+  const { container } = await mount(verified);
+  const next = deferred<unknown>();
+  route('GET /me/phone-verification', pending(next));
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  expect(container.querySelector('.account-phone-skeleton')).toBeNull();
+  expect(screen.getByText(/terminado en 81/)).toBeInTheDocument();
+  next.resolve(verified);
+  await settle();
+});
+it('ignores the previous identity first read when the identity changes while it is loading', async () => {
+  const old = deferred<unknown>(), fresh = deferred<unknown>();
+  route('GET /me/phone-verification', pending(old), pending(fresh));
+  render(<PhoneVerification controller={controller} factory={factory} active/>);
+  await settle();
+  generation = 2;
+  act(() => controller.installProfile(controller.snapshot.profile));
+  await settle();
+  old.resolve(verified);
+  await settle();
+  expect(screen.queryByText(/terminado en 81/)).toBeNull();
+  expect(screen.getByText('Consultando la verificación telefónica…')).toBeInTheDocument();
+  fresh.resolve(unverified);
+  await settle();
+  expect(screen.getByText('Número sin verificar')).toBeInTheDocument();
+});
+it('opens one labelled modal, makes the application inert and restores focus when Escape cancels', async () => {
+  const { container } = await mount();
+  const opener = button('Verificar número');
+  opener.focus();
+  fireEvent.click(opener);
+  const dialog = phoneDialog();
+  expect(dialog).toHaveAttribute('aria-modal', 'true');
+  expect(container.contains(dialog)).toBe(false);
+  expect(container).toHaveAttribute('inert');
+  expect(screen.getByLabelText('Área')).toHaveFocus();
+  expect(screen.getAllByRole('dialog')).toHaveLength(1);
+  // The summary keeps the authoritative association while the modal is open.
+  expect(screen.getByText('Número sin verificar')).toBeInTheDocument();
+  fireEvent.keyDown(screen.getByLabelText('Área'), { key: 'Escape' });
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(container).not.toHaveAttribute('inert');
+  expect(opener).toHaveFocus();
+  expect(calls).toHaveLength(1);
+});
+it('dismisses on browser Back only when cancellation is safe and never pretends a pending write was cancelled', async () => {
+  await mount();
+  fireEvent.click(button('Verificar número'));
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  const start = deferred<unknown>();
+  route('POST /me/phone-verification/attempts', pending(start));
+  fireEvent.click(button('Verificar número'));
+  await enterNumber();
+  window.dispatchEvent(new PopStateEvent('popstate'));
+  fireEvent.keyDown(phoneDialog(), { key: 'Escape' });
+  await settle();
+  expect(phoneDialog()).toBeInTheDocument();
+  expect(inDialog('Cancelar')).toBeDisabled();
+  expect(screen.getByRole('status')).toHaveTextContent('Preparando la verificación…');
+  start.resolve(attempt());
+  await settle();
+  expect(screen.getByLabelText('Código de 6 dígitos')).toBeInTheDocument();
+});
+it('keeps one modal and one reCAPTCHA host from number entry to the acknowledged outcome', async () => {
+  await reachCode();
+  const dialog = phoneDialog();
+  const host = sessions[0]!.sendCode.mock.calls[0]![1] as HTMLElement;
+  expect(dialog.contains(host)).toBe(true);
+  now += 31_000;
+  await tick();
+  fireEvent.click(button('Reenviar código'));
+  await settle();
+  expect(sessions[0]!.sendCode.mock.calls[1]![1]).toBe(host);
+  route(completion, value(newStatus('42')));
+  await typeCode();
+  expect(phoneDialog()).toBe(dialog);
+  expect(within(dialog).getByRole('status')).toHaveTextContent('Verificaste tu número.');
+  expect(inDialog('Listo')).toHaveFocus();
+  expect(screen.getByText(/terminado en 42/)).toBeInTheDocument();
+  fireEvent.click(inDialog('Listo'));
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('Verificaste tu número.')).toBeNull();
+});
+it('presents six slots over one code input, keeps leading zeros and pasted codes, and never confirms automatically', async () => {
+  await reachCode();
+  const input = screen.getByLabelText('Código de 6 dígitos');
+  expect(input).toHaveAttribute('autocomplete', 'one-time-code');
+  expect(input).toHaveAttribute('inputmode', 'numeric');
+  expect(phoneDialog().querySelectorAll('.phone-otp-slots span')).toHaveLength(6);
+  fireEvent.change(input, { target: { value: '012345' } });
+  await settle();
+  expect(input).toHaveValue('012345');
+  expect([...phoneDialog().querySelectorAll('.phone-otp-slots span')].map(slot => slot.textContent)).toEqual(['0', '1', '2', '3', '4', '5']);
+  fireEvent.paste(input, { clipboardData: { getData: () => '0 9 8-7 6 5' } });
+  await settle();
+  expect(input).toHaveValue('098765');
+  expect(sessions[0]!.confirmCode).not.toHaveBeenCalled();
+  route(completion, value(newStatus()));
+  fireEvent.click(inDialog('Verificar código'));
+  await settle();
+  expect(sessions[0]!.confirmCode).toHaveBeenCalledExactlyOnceWith('098765');
+});
+it('keeps the code step and a stable pending primary action while confirming, and ignores repeated clicks', async () => {
+  const gate = deferred<string>();
+  await reachCode();
+  confirm = () => gate.promise;
+  fireEvent.change(screen.getByLabelText('Código de 6 dígitos'), { target: { value: '470213' } });
+  const primary = inDialog('Verificar código');
+  fireEvent.click(primary); fireEvent.click(primary);
+  await settle();
+  expect(sessions[0]!.confirmCode).toHaveBeenCalledOnce();
+  expect(primary).toHaveTextContent('Verificando…');
+  expect(primary).toHaveAttribute('aria-disabled', 'true');
+  expect(screen.getByLabelText('Código de 6 dígitos')).toBeDisabled();
+  expect(screen.getByRole('status')).toHaveTextContent('Verificando el código…');
+  const submit = deferred<unknown>();
+  route(completion, pending(submit));
+  gate.resolve('secondary-token');
+  await settle();
+  expect(inDialog('Confirmando…')).toBe(primary);
+  fireEvent.click(primary);
+  await settle();
+  expect(count(completion)).toBe(1);
+  expect(screen.getByRole('status')).toHaveTextContent('Confirmando la verificación…');
+  submit.resolve(newStatus());
+  await settle();
+});
+it('shows a terminal failure as the outcome and keeps the previous association in Account', async () => {
+  await reachCode(verified);
+  route(completion, reject(failure(422, 'PHONE_PROOF_IDENTITY_REJECTED')));
+  await typeCode();
+  expect(within(phoneDialog()).getByRole('alert')).toHaveTextContent('No podemos verificar este número');
+  fireEvent.click(inDialog('Listo'));
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByText(/terminado en 81/)).toBeInTheDocument();
+});
+it('never asks a Google-only account for a Reals password', async () => {
+  vi.spyOn(controller, 'hasPasswordProvider', 'get').mockReturnValue(false);
+  vi.mocked(controller.primaryAuthentication).mockImplementation(async () => ({ provider: 'google.com', authTime: now - 600_000 }));
+  await mount(verified);
+  fireEvent.click(button('Cambiar número'));
+  await enterNumber();
+  expect(phoneDialog()).toHaveAccessibleName('Cambiar número verificado');
+  expect(screen.queryByLabelText('Contraseña de Reals')).toBeNull();
+  route('POST /me/phone-verification/attempts', value(attempt()));
+  fireEvent.click(inDialog('Continuar con Google'));
+  expect(controller.reauthenticatePrimary).toHaveBeenCalledExactlyOnceWith({ method: 'google' });
+  await settle();
+  expect(screen.getByLabelText('Código de 6 dígitos')).toBeInTheDocument();
+});
+it('removes the modal and the inert state when unmounted mid-operation', async () => {
+  const view = await reachCode();
+  expect(view.container).toHaveAttribute('inert');
+  view.unmount();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.querySelector('[inert]')).toBeNull();
+  expect(sessions[0]!.dispose).toHaveBeenCalled();
+});
+it('closes the modal when Account is left and does not reopen an old outcome on return', async () => {
+  const view = await reachCode();
+  route(completion, value(newStatus('42')));
+  await typeCode();
+  expect(inDialog('Listo')).toBeInTheDocument();
+  view.rerenderActive(false);
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  route('GET /me/phone-verification', value(newStatus('42')));
+  view.rerenderActive(true);
+  await settle();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByText(/terminado en 42/)).toBeInTheDocument();
+});
+it('keeps the same modal and entries across a hidden tab during number entry', async () => {
+  await mount();
+  fireEvent.click(button('Verificar número'));
+  const dialog = phoneDialog();
+  typeNumber();
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  expect(phoneDialog()).toBe(dialog);
+  expect(entries()).toEqual({ area: '11', local: '00000042' });
+  expect(calls).toHaveLength(1);
 });
