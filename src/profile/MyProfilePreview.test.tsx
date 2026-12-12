@@ -145,3 +145,15 @@ it.each([['Buenos Aires', 'AR', 'Buenos Aires, Argentina'], ['', '', null]])('sh
   else expect(document.querySelector('.public-profile-location')).toBeNull();
   expect(request.mock.calls.map(c => c[0])).toEqual(['/me/profile','/me/profile/photos','/reference/profile-questions','/me/profile/question-answers']);
 });
+
+it('shows the owner explanation and withdraws it after a same-profile refresh', async () => {
+  const { controller, request } = setup();
+  request.mockResolvedValueOnce({ ...profile, phoneVerified: true });
+  render(<MyProfilePreview controller={controller} onBack={()=>{}}/>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Teléfono verificado' }));
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Verificaste el número');
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
+  expect(screen.queryByRole('button', { name: 'Teléfono verificado' })).toBeNull();
+  expect(request).toHaveBeenCalledTimes(8);
+});

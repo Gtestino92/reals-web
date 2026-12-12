@@ -32,7 +32,7 @@ const api = new ApiClient(async (url, init) => {
   if (path === '/me') return json({ id: 'me', status: 'ACTIVE' });
   if (path === '/me/profile') return json({ id: 'p', userId: 'me', status: 'ACTIVE', displayName: 'Ejemplo', countryCode: 'AR' });
   if (path === '/matches/m') return json({ id: 'm', userAId: 'me', userBId: 'them', state: 'CHAT_ACTIVE' });
-  if (path === '/matches/m/chat') return json({ id: 'c', matchId: 'm', chatType: 'FIRST_CHAT', status: 'ACTIVE', partner: { userId: 'them', displayName: 'Alicia Ejemplo' },
+  if (path === '/matches/m/chat') return json({ id: 'c', matchId: 'm', chatType: 'FIRST_CHAT', status: 'ACTIVE', partner: { userId: 'them', displayName: location.search.includes('phone-badge') ? 'Alicia '.repeat(14).trim() : 'Alicia Ejemplo', phoneVerified: location.search.includes('phone-badge') },
     myDecision: 'PENDING', partnerDecision: 'PENDING', timeoutAt: new Date(Date.now() + 3600_000), serverTime: new Date(), sharedContactRange: null,
     guidance: { question: { id: 'q', instanceId: 'q1', text: '¿Qué te gusta hacer en tu tiempo libre?' }, questionOrdinal: 1, maxQuestions: 3,
       requiredParticipationScore: 100, directQuestionReplyMultiplier: 2, progressionAction: 'NEXT_QUESTION', canRequestNext: false, myNextRequested: false, completed: false } });

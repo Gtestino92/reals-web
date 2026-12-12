@@ -28,3 +28,31 @@ it.each([401,403,404])('withdraws on %s but restores only after a fresh successf
  const fresh=deferred();f.request.mockReturnValueOnce(fresh.promise);fireEvent.click(screen.getByRole('button',{name:'Reintentar'}));await waitFor(()=>expect(f.request).toHaveBeenCalledTimes(3));expect(screen.queryByRole('img')).toBeNull();
  await act(async()=>fresh.resolve(visualProfile()));expect(await screen.findByRole('img')).not.toBe(image);
 });
+
+it('hides the previous match badge immediately while the next participant loads', async () => {
+  const f = setup();
+  const next = deferred();
+  f.request.mockResolvedValueOnce(visualProfile({ phoneVerified: true })).mockReturnValueOnce(next.promise);
+  const profile = (matchId: string) => <PartnerProfile controller={f.controller} matchId={matchId} partnerName="Partner" onBack={()=>{}} menu={null} disabled={false}/>;
+  const view = render(profile('m'));
+  fireEvent.click(await screen.findByRole('button', { name:'Teléfono verificado' }));
+  view.rerender(profile('another'));
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  expect(screen.queryByRole('button', { name:'Teléfono verificado' })).toBeNull();
+  await act(async () => next.resolve(visualProfile({ profileId:'another-profile', phoneVerified:'true' })));
+  expect(screen.getByRole('img')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name:'Teléfono verificado' })).toBeNull();
+});
+it('installs and revokes the badge with the existing visual-profile refresh', async () => {
+  const f = mount();
+  const image = await screen.findByRole('img');
+  f.request.mockResolvedValueOnce(visualProfile({ phoneVerified: true }));
+  await resume();
+  const badge = screen.getByRole('button', { name: 'Teléfono verificado' });
+  fireEvent.click(badge);
+  await resume();
+  expect(badge).not.toBeInTheDocument();
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  expect(image).toBeInTheDocument();
+  expect(f.request.mock.calls.map(([path]) => path)).toEqual(Array(3).fill('/matches/m/visual-profile'));
+});

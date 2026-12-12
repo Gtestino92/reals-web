@@ -819,3 +819,20 @@ it('landscape touch on the menu yields composer focus without returning it, keep
     expect(screen.queryByRole('dialog')).toBeNull();expect(vi.mocked(controller.request).mock.calls.some(c=>c[2]==='POST'&&c[0].includes('decision'))).toBe(false);
   }finally{Reflect.deleteProperty(window.screen,'orientation');}
 });
+
+it('withdraws the badge on the next authorized refresh without replacing the composer', async () => {
+  Object.assign(chat.partner, { phoneVerified: true });
+  mount();
+  const badge = await screen.findByRole('button', { name: 'Teléfono verificado' });
+  const draft = screen.getByRole('textbox', { name: 'Mensaje' });
+  draft.focus();
+  fireEvent.click(badge);
+  expect(screen.getByRole('tooltip')).toBeVisible();
+  expect(screen.queryByRole('img')).toBeNull();
+  Object.assign(chat.partner, { phoneVerified: false });
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => expect(badge).not.toBeInTheDocument());
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  expect(screen.getByRole('textbox', { name: 'Mensaje' })).toBe(draft);
+  expect(vi.mocked(controller.request).mock.calls.some(([path]) => /profile|phone-verification/.test(path))).toBe(false);
+});

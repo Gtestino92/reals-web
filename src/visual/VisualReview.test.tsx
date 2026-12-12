@@ -415,3 +415,16 @@ it('a delayed acknowledgement shows exactly the accepted submission; the footpri
  } finally { window.innerWidth=width; }
  expect(screen.getByText('Primero')).toBeVisible();
 });
+
+it('shows verification only within the authorized visual profile and clears it on session loss', async () => {
+  const { controller, request, replace } = setup();
+  request.mockResolvedValueOnce({ id:'m', userAId:'me', userBId:'them', state:'VISUAL_PHASE' })
+    .mockResolvedValueOnce(visualProfile({ phoneVerified:true }));
+  render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);
+  const badge = await screen.findByRole('button', { name:'Teléfono verificado' });
+  fireEvent.click(badge);
+  act(() => replace('login'));
+  expect(badge).not.toBeInTheDocument();
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
+});

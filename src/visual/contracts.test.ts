@@ -23,3 +23,7 @@ it('preserves declared location without reading private location fields', () => 
   expect(p.city).toBe('Buenos Aires'); expect(p.countryCode).toBe('ar');
   expect(p).not.toHaveProperty('latitude'); expect(p).not.toHaveProperty('longitude'); expect(p).not.toHaveProperty('distanceKm');
 });
+
+it.each([true, false, undefined, 'true', 1])('reads only explicit phone verification (%s)', phoneVerified => {
+  expect(parseVisualProfile(visualProfile({ phoneVerified, authenticityVerified: true })).phoneVerified).toBe(phoneVerified === true);
+});

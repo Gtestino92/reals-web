@@ -6,12 +6,18 @@ const unverified = { available: true, verified: false, provider: null, verifiedA
 const verified = { ...unverified, verified: true, provider: 'FIREBASE', verifiedAt: '2026-12-01T12:00:00Z', countryCode: 'AR', lastDigits: '42', recentAuthenticationRequired: true };
 
 it('accepts the canonical status shapes and rejects contradictory or malformed ones', () => {
-  expect(parseStatus(unverified)).toEqual(unverified);
-  expect(parseStatus(verified)).toEqual(verified);
+  expect(parseStatus(unverified)).toEqual({ ...unverified, publicBadgeEnabled: false, activeMatchBonusMax: 0 });
+  expect(parseStatus(verified)).toEqual({ ...verified, publicBadgeEnabled: false, activeMatchBonusMax: 0 });
   for (const malformed of [
     { ...unverified, lastDigits: '42' }, { ...verified, lastDigits: '4' }, { ...verified, provider: 'TELEGRAM' }, { ...verified, verifiedAt: 'yesterday' },
     { ...unverified, supportedCountries: ['ar'] }, { ...unverified, attemptTtlSeconds: 0 }, { ...unverified, available: 'yes' }, null, [],
   ]) expect(() => parseStatus(malformed)).toThrow();
+});
+
+it.each([[-1, 'true'], [1.5, 1], ['1', null]])('ignores malformed benefit metadata without losing usable status', (bonus, badge) => {
+  expect(parseStatus({ ...verified, activeMatchBonusMax: bonus, publicBadgeEnabled: badge })).toMatchObject({
+    verified: true, activeMatchBonusMax: 0, publicBadgeEnabled: false,
+  });
 });
 
 it('accepts an attempt only with a UUID, E.164 number and a future expiry', () => {

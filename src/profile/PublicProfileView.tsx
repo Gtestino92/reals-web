@@ -5,7 +5,7 @@ import { ProfileImage, ThumbnailImage } from '../visual/ProfileImage';
 import { photoIdentity } from '../visual/photoIdentity';
 import '../visual/visual.css';
 
-export type PublicProfile = Pick<VisualProfile, 'displayName' | 'age' | 'city' | 'countryCode' | 'bio' | 'photos' | 'profileQuestions' | 'affinityIndicators'>;
+export type PublicProfile = Pick<VisualProfile, 'phoneVerified' | 'displayName' | 'age' | 'city' | 'countryCode' | 'bio' | 'photos' | 'profileQuestions' | 'affinityIndicators'>;
 
 // Only presentation: interaction-specific content belongs to the caller.
 export function PublicProfileView({ profile, selected, onSelect, retryEpoch, onRetry, personalMessage, showLocation = true }: {

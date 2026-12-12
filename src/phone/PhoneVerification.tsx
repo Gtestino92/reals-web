@@ -204,6 +204,9 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
     case 'result': primary = { label: 'Listo', onClick: () => setResult(false) }; break;
   }
   const operation = s.operation ?? (status?.verified ? 'replace' : 'verify');
+  const privacy = 'Tu número nunca se muestra a otras personas.' +
+    (status?.publicBadgeEnabled ? ' Las personas con acceso a tu perfil o primer chat pueden ver que lo verificaste.' : '') +
+    ' Firebase, un servicio de Google, procesa el número para enviarte el código por SMS.';
   const dialogTitle = titles[operation];
 
   return <section ref={section} className="account-phone" aria-labelledby={`${id}-title`} aria-busy={busy || s.load === 'loading'}>
@@ -224,7 +227,14 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
         <strong>{status.verified ? 'Número verificado' : 'Número sin verificar'}</strong>
         {masked && <span> · {masked}</span>}
       </p>
-      <p className="account-phone-muted">Es opcional. Verificar tu número ayuda a futuras funciones de privacidad y seguridad. No se muestra a otras personas. Firebase, un servicio de Google, procesa el número para enviarte el código por SMS.</p>
+      <p className="account-phone-muted">Es opcional. {privacy}</p>
+      {(status.publicBadgeEnabled || status.activeMatchBonusMax > 0) && <>
+        <p><strong>{status.verified ? 'Beneficios de tu verificación' : 'Si verificás tu número'}</strong></p>
+        <ul>
+          {status.publicBadgeEnabled && <li>Distintivo de teléfono verificado en tu perfil.</li>}
+          {status.activeMatchBonusMax > 0 && <li>{status.activeMatchBonusMax === 1 ? 'Hasta un match activo adicional.' : `Hasta ${status.activeMatchBonusMax} matches activos adicionales.`} El límite de confiabilidad de tu cuenta puede reducir este beneficio.</li>}
+        </ul>
+      </>}
       {!status.available && <p className="account-phone-muted">Por ahora no se puede verificar un número nuevo.</p>}
       <div className="account-phone-actions">
         {status.available && <button type="button" className="login-button login-outlined" onClick={event => { opener.current = event.currentTarget; setInputError(''); flow.begin(); }}>{status.verified ? 'Cambiar número' : 'Verificar número'}</button>}
@@ -235,7 +245,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
       <div className="phone-dialog-scroll">
       <header className="phone-dialog-header">
         <h2 id={`${id}-dialog-title`} ref={title} tabIndex={-1}>{dialogTitle}</h2>
-        <p id={`${id}-dialog-description`}>{operation === 'remove' ? 'Tu número deja de estar asociado a tu cuenta de Reals.' : 'No se muestra a otras personas. Firebase, un servicio de Google, procesa el número para enviarte el código por SMS.'}</p>
+        <p id={`${id}-dialog-description`}>{operation === 'remove' ? 'Tu número deja de estar asociado a tu cuenta de Reals.' : privacy}</p>
         <div className="brand-divider" aria-hidden="true"><span/></div>
       </header>
       <div className="phone-dialog-body">

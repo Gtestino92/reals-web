@@ -101,7 +101,7 @@ it('shows an unverified optional status with privacy copy and no removal', async
   await mount();
   expect(screen.getByRole('heading', { name: 'Verificación telefónica' })).toBeInTheDocument();
   expect(screen.getByText('Número sin verificar')).toBeInTheDocument();
-  expect(screen.getByText(/Es opcional\..*No se muestra a otras personas\..*Firebase, un servicio de Google, procesa el número/)).toBeInTheDocument();
+  expect(screen.getByText(/Es opcional\..*Tu número nunca se muestra a otras personas\..*Firebase, un servicio de Google, procesa el número/)).toBeInTheDocument();
   expect(screen.queryByText(/identidad|edad|contactos/i)).toBeNull();
   expect(button('Verificar número')).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Desvincular número' })).toBeNull();
@@ -1131,4 +1131,14 @@ it('guards edits and duplicate dispatch directly in the flow, including a reject
   expect(flow.snapshot.stage).toBe('send');
   expect(sessions[0]!.sendCode).toHaveBeenCalledTimes(2);
   detach();
+});
+
+it.each([
+  [unverified, true, 0], [unverified, false, 1], [verified, true, 1], [verified, false, 0],
+] as const)('shows independently enabled benefits in Cuenta', async (status, publicBadgeEnabled, activeMatchBonusMax) => {
+  await mount({ ...status, publicBadgeEnabled, activeMatchBonusMax });
+  expect(!!screen.queryByText('Distintivo de teléfono verificado en tu perfil.')).toBe(publicBadgeEnabled);
+  expect(!!screen.queryByText(/Hasta un match activo adicional.*límite de confiabilidad/)).toBe(activeMatchBonusMax === 1);
+  fireEvent.click(button(status.verified ? 'Cambiar número' : 'Verificar número'));
+  expect(within(phoneDialog()).getByText(/Tu número nunca se muestra/).textContent?.includes('pueden ver que lo verificaste')).toBe(publicBadgeEnabled);
 });
