@@ -50,6 +50,18 @@ const factory: PhoneAuthFactory = () => ({
   confirmCode: async () => { await delay(300); return 'synthetic-proof'; },
   dispose: async () => {},
 });
+// Record painted frames where any part of the primary action falls outside the visual viewport.
+function observeFooter() {
+  const button = document.querySelector('.phone-dialog-primary');
+  if (button && visualViewport) {
+    const rect = button.getBoundingClientRect();
+    if (rect.top < visualViewport.offsetTop || rect.bottom > visualViewport.offsetTop + visualViewport.height) {
+      document.body.dataset.footerClipped = 'true';
+    }
+  }
+  requestAnimationFrame(observeFooter);
+}
+requestAnimationFrame(observeFooter);
 createRoot(document.getElementById('root')!).render(<main className="home home-management-page">
   <section className="home-account"><h2>Cuenta</h2>
     <button type="button" className="login-button login-outlined" id="background-action">Acción de fondo</button>

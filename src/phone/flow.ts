@@ -35,6 +35,7 @@ export interface PhoneSnapshot {
   reauthPending: boolean;
   /** Backend-normalized number of the current attempt and its advisory local deadline. */
   attempt: { phoneNumber: string; deadline: number } | null;
+  sendAllowedAt: number;
   sentAt: number | null;
   error: { message: string; field: 'number' | 'code' | 'password' | null } | null;
   notice: string | null;
@@ -49,7 +50,7 @@ type Controller = Pick<SessionController, 'request' | 'primaryAuthentication' | 
 export interface AccountExclusion { acquire(): (() => void) | null }
 const unrestricted: AccountExclusion = { acquire: () => () => {} };
 
-export const resendCooldownMs = 30_000;
+const resendCooldownMs = 60_000;
 /** Backend proof freshness is 300 s from the provider auth_time; keep a margin for the request. */
 export const proofRetentionMs = 270_000;
 /** Recent primary authentication is 300 s by default; prompt slightly early. */
@@ -61,7 +62,7 @@ const exclusiveStages: ReadonlySet<Stage> = new Set(['starting', 'submitting', '
 const accountBusy = 'Esperá a que termine la otra operación de tu cuenta e intentá de nuevo.';
 const initial: PhoneSnapshot = {
   load: 'loading', status: null, stage: 'idle', purpose: null, reauthMethod: null, reauthPending: false, attempt: null,
-  sentAt: null, error: null, notice: null, waitUntil: null, proofHeld: false, replacing: false, operation: null,
+  sendAllowedAt: 0, sentAt: null, error: null, notice: null, waitUntil: null, proofHeld: false, replacing: false, operation: null,
 };
 
 function wait(seconds: number | undefined): string {
@@ -235,14 +236,14 @@ export class PhoneVerificationFlow {
   /** Correction: back to number entry. The open backend attempt is superseded by the next start or expires. */
   edit = () => {
     const { stage } = this.snapshot;
-    if (stage !== 'send' && stage !== 'code' && stage !== 'sending') return;
+    if (stage !== 'send' || this.snapshot.sentAt !== null) return;
     this.op++;
     this.discard();
     this.install({ stage: 'editing', error: null, waitUntil: null });
   };
   submitNumber = (phoneNumber: string) => {
     const { stage, waitUntil } = this.snapshot;
-    if (stage !== 'editing' || (waitUntil !== null && this.now() < waitUntil)) return;
+    if (stage !== 'editing' || this.now() < this.snapshot.sendAllowedAt || (waitUntil !== null && this.now() < waitUntil)) return;
     const op = ++this.op;
     // Each explicit submission may reauthenticate once; a repeated rejection is reported, never looped.
     this.reauthed.clear();
@@ -304,17 +305,18 @@ export class PhoneVerificationFlow {
     this.pendingNumber = null;
     // The previous attempt (if any) is superseded by the backend; local state follows the new one only.
     this.attempt = { ...attempt, deadline: this.now() + (attempt.expiresAt - attempt.serverTime) };
-    this.install({ attempt: { phoneNumber: attempt.phoneNumber, deadline: this.attempt.deadline }, sentAt: null });
+    this.install({ attempt: { phoneNumber: attempt.phoneNumber, deadline: this.attempt.deadline } });
     await this.send(op);
   }
   private startFailed(op: number, error: unknown) {
     if (aborted(error)) return;
     const code = errorCode(error), retryAfter = error instanceof ApiError ? error.retryAfterSeconds : undefined;
-    const editing = (message: string, field: 'number' | null = null, waitUntil: number | null = null) => this.install({ stage: 'editing', error: { message, field }, waitUntil });
+    const editing = (message: string, field: 'number' | null = null, waitUntil: number | null = null) => this.install({ stage: 'editing', error: { message, field }, waitUntil, sendAllowedAt: Math.max(this.snapshot.sendAllowedAt, waitUntil ?? 0) });
     switch (code) {
       case 'PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED':
         if (!this.reauthed.has('start')) { this.requireReauth(op, 'start'); return; }
         return editing('No pudimos confirmar que iniciaste sesión recientemente. Intentá de nuevo.');
+      case 'PHONE_NUMBER_ALREADY_VERIFIED': return editing('Este número ya está verificado en tu cuenta.', 'number');
       case 'PHONE_NUMBER_INVALID': return editing('Revisá el número. Tiene que ser un celular válido.', 'number');
       case 'PHONE_NUMBER_UNSUPPORTED_COUNTRY': return editing('Por ahora no se pueden verificar números de ese país.', 'number');
       case 'PHONE_VERIFICATION_RATE_LIMITED':
@@ -333,9 +335,9 @@ export class PhoneVerificationFlow {
 
   /** Sends (or explicitly resends) the code. An expired attempt is replaced by a new one first. */
   sendCode = () => {
-    const { stage, sentAt } = this.snapshot;
+    const { stage, sendAllowedAt } = this.snapshot;
     if ((stage !== 'send' && stage !== 'code') || !this.attempt) return;
-    if (stage === 'code' && sentAt !== null && this.now() < sentAt + resendCooldownMs) return;
+    if (this.now() < sendAllowedAt) return;
     const op = ++this.op;
     this.dropProof();
     if (!this.attemptUsable()) {
@@ -351,7 +353,7 @@ export class PhoneVerificationFlow {
     const attempt = this.attempt, host = this.host();
     if (!attempt) return;
     if (!host) { this.install({ stage: 'send', error: { message: 'No pudimos preparar la verificación. Intentá de nuevo.', field: null } }); return; }
-    this.install({ stage: 'sending', error: null });
+    this.install({ stage: 'sending', sendAllowedAt: this.now() + resendCooldownMs, error: null });
     const session = this.session ??= this.factory();
     try { await session.sendCode(attempt.phoneNumber, host); }
     catch (error) {
