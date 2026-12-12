@@ -65,9 +65,9 @@ function VerifiedBadge({ owner, composer }: Omit<BadgeProps, 'phoneVerified'>) {
         const rect = event.currentTarget.getBoundingClientRect();
         setPosition(open ? null : { left: rect.left, top: rect.bottom + 4 });
       }}>
-      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
-        <path d="m12 2 3 2.3 3.8.4.9 3.7L22 12l-2.3 3.6-.9 3.7-3.8.4L12 22l-3-2.3-3.8-.4-.9-3.7L2 12l2.3-3.6.9-3.7L9 4.3Z"/>
-        <path d="m8 12 2.6 2.6 5.4-5.4"/>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" strokeLinecap="round">
+        <circle cx="12" cy="12" r="8.25"/>
+        <path d="m8.7 12.1 2.2 2.2 4.5-4.7"/>
       </svg>
     </button>
     {position && createPortal(<span ref={popup} role="tooltip" id={id} className="phone-badge-info"
