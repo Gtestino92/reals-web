@@ -181,3 +181,12 @@ describe('Cafecito visibility by Reals environment', () => {
     expect(screen.queryByRole('link', { name: 'Apoyar en Cafecito' })).toBeNull();
   });
 });
+
+it('explains sign-out and recovery only inside the deletion confirmation', () => {
+  mount();
+  expect(screen.queryByText(/30 días/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name:'Eliminar cuenta'}));
+  expect(screen.getByRole('dialog')).toHaveAccessibleDescription(/Se cerrará tu sesión.*30 días/);
+  fireEvent.click(screen.getByRole('button', {name:'Cancelar'}));
+  expect(controller.request).not.toHaveBeenCalled();
+});

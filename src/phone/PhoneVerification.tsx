@@ -80,7 +80,7 @@ function CodeSlots({ id, value, onChange, disabled, invalid, describedBy, inputR
  * exactly while the flow is not idle, plus an explicit acknowledgement of a finished operation's outcome.
  * `onOpenChange` lets Account lock navigation while it is shown (Back dismisses it instead).
  */
-export function PhoneVerification({ controller, factory, active, onBusyChange, onOpenChange, exclusion, accountBusy = false }: { controller: SessionController; factory: PhoneAuthFactory; active: boolean; onBusyChange?: (busy: boolean) => void; onOpenChange?: (open: boolean) => void; exclusion?: AccountExclusion; accountBusy?: boolean }) {
+export function PhoneVerification({ controller, factory, active, onBusyChange, onOpenChange, exclusion, subsection = false, onEnter, onSettled, accountBusy = false }: { controller: SessionController; factory: PhoneAuthFactory; active: boolean; onBusyChange?: (busy: boolean) => void; onOpenChange?: (open: boolean) => void; exclusion?: AccountExclusion; subsection?: boolean; onEnter?: (() => void) | undefined; onSettled?: () => void; accountBusy?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
   const [flow] = useState(() => new PhoneVerificationFlow(controller, factory, () => host.current, undefined, exclusion));
   const s = useSyncExternalStore(flow.subscribe, flow.getSnapshot);
@@ -153,7 +153,11 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
     if (!focused || focused === document.body || (focused instanceof HTMLElement && (focused.closest('[inert]') || focused.matches(':disabled')))) title.current?.focus({ preventScroll: true });
   });
 
+  useLayoutEffect(() => {
+    if (active && s.load !== 'loading') onSettled?.();
+  }, [active, s.load, onSettled]);
   const { status, stage } = s;
+  if (!status && s.load !== 'failed') return null;
   if (status && !status.available && !status.verified && !open) return null;
   const waiting = s.waitUntil !== null && now < s.waitUntil;
   const fieldError = inputError || (s.error?.field ? s.error.message : '');
@@ -209,15 +213,11 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
     ' Firebase, un servicio de Google, procesa el número para enviarte el código por SMS.';
   const dialogTitle = titles[operation];
 
-  return <section ref={section} className="account-phone" aria-labelledby={`${id}-title`} aria-busy={busy || s.load === 'loading'}>
-    <h3 id={`${id}-title`} ref={heading} tabIndex={-1}>Verificación telefónica</h3>
-    {!status && s.load !== 'failed' && <div className="account-phone-skeleton" role="status">
-      <span className="phone-visually-hidden">Consultando la verificación telefónica…</span>
-      <span className="phone-placeholder phone-placeholder-title" aria-hidden="true"/>
-      <span className="phone-placeholder" aria-hidden="true"/>
-      <span className="phone-placeholder phone-placeholder-short" aria-hidden="true"/>
-      <span className="phone-placeholder-control" aria-hidden="true"/>
-    </div>}
+  if (status && onEnter && !open) return <button type="button" data-phone-entry className="login-button login-outlined account-phone-entry" disabled={accountBusy} onClick={onEnter}>
+    Verificación telefónica <small>{status.verified ? 'Número verificado' : 'Número sin verificar'}</small>
+  </button>;
+  return <section ref={section} className="account-phone" aria-label={subsection ? 'Estado de verificación' : undefined} aria-labelledby={subsection ? undefined : `${id}-title`} aria-busy={busy || s.load === 'loading'}>
+    {!subsection && <h3 id={`${id}-title`} ref={heading} tabIndex={-1}>Verificación telefónica</h3>}
     {!status && s.load === 'failed' && <>
       <p role="alert">No pudimos consultar la verificación telefónica.</p>
       <div className="account-phone-actions"><button type="button" className="login-button login-outlined" onClick={flow.retryLoad}>Reintentar</button></div>
@@ -228,13 +228,14 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
         {masked && <span> · {masked}</span>}
       </p>
       <p className="account-phone-muted">Es opcional. {privacy}</p>
-      {(status.publicBadgeEnabled || status.activeMatchBonusMax > 0) && <>
-        <p><strong>{status.verified ? 'Beneficios de tu verificación' : 'Si verificás tu número'}</strong></p>
+      {(status.publicBadgeEnabled || status.activeMatchBonusMax > 0) && <div>
+        <button className="login-button login-outlined" type="button" popoverTarget={id+'-benefits'}>{status.verified ? 'Beneficios de tu verificación' : 'Beneficios de verificar tu número'}</button>
+        <div className="phone-benefits" popover="auto" id={id+'-benefits'}>
         <ul>
           {status.publicBadgeEnabled && <li>Distintivo de teléfono verificado en tu perfil.</li>}
           {status.activeMatchBonusMax > 0 && <li>{status.activeMatchBonusMax === 1 ? 'Hasta un match activo adicional.' : `Hasta ${status.activeMatchBonusMax} matches activos adicionales.`} El límite de confiabilidad de tu cuenta puede reducir este beneficio.</li>}
         </ul>
-      </>}
+        </div></div>}
       {!status.available && <p className="account-phone-muted">Por ahora no se puede verificar un número nuevo.</p>}
       <div className="account-phone-actions">
         {status.available && <button type="button" className="login-button login-outlined" onClick={event => { opener.current = event.currentTarget; setInputError(''); flow.begin(); }}>{status.verified ? 'Cambiar número' : 'Verificar número'}</button>}

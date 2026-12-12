@@ -5,19 +5,24 @@
 // Query: `?verified=1` starts with a fictional verified association.
 import { createRoot } from 'react-dom/client';
 import type { SessionController } from '../src/auth/session';
-import { PhoneVerification } from '../src/phone/PhoneVerification';
+import { AccountSection } from '../src/home/AccountSection';
+import { useHomeNavigation } from '../src/home/useHomeNavigation';
+import { useRef } from 'react';
+import '../src/home/home.css';
 import type { PhoneAuthFactory } from '../src/phone/secondaryAuth';
 import '../src/styles/tokens.css';
 import '../src/styles/global.css';
 import '../src/auth/login.css';
 
 const verified = new URLSearchParams(location.search).has('verified');
-const base = { available: true, provider: null, verifiedAt: null, countryCode: null, lastDigits: null, supportedCountries: ['AR'], recentAuthenticationMaxAgeSeconds: 300, attemptTtlSeconds: 600 };
+const base = { publicBadgeEnabled: new URLSearchParams(location.search).has('badge'), activeMatchBonusMax: 1, available: true, provider: null, verifiedAt: null, countryCode: null, lastDigits: null, supportedCountries: ['AR'], recentAuthenticationMaxAgeSeconds: 300, attemptTtlSeconds: 600 };
 const unverifiedStatus = { ...base, verified: false, recentAuthenticationRequired: false };
 const verifiedStatus = (lastDigits: string) => ({ ...base, verified: true, provider: 'FIREBASE', verifiedAt: new Date().toISOString(), countryCode: 'AR', lastDigits, recentAuthenticationRequired: true });
 let status: unknown = verified ? verifiedStatus('81') : unverifiedStatus;
 const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const controller = {
+  snapshot: {account:{id:"synthetic"}},
+  get phoneVerification() { return factory; },
   sessionGeneration: 1,
   hasPasswordProvider: true,
   subscribe: () => () => {},
@@ -25,7 +30,10 @@ const controller = {
   reauthenticatePrimary: async () => {},
   request: async (path: string, _signal?: AbortSignal, method = 'GET', body?: unknown) => {
     await delay(250);
-    if (path === '/me/phone-verification' && method === 'GET') return status;
+    if (path === '/me/phone-verification' && method === 'GET') {
+      document.body.dataset.statusReads = String(Number(document.body.dataset.statusReads ?? 0) + 1);
+      return status;
+    }
     if (path === '/me/phone-verification/attempts' && method === 'POST') {
       const now = Date.now(), requested = (body as { phoneNumber: string }).phoneNumber;
       return { attemptId: '00000000-0000-4000-8000-000000000001', phoneNumber: requested, countryCode: 'AR', expiresAt: new Date(now + 600_000).toISOString(), serverTime: new Date(now).toISOString() };
@@ -62,9 +70,16 @@ function observeFooter() {
   requestAnimationFrame(observeFooter);
 }
 requestAnimationFrame(observeFooter);
-createRoot(document.getElementById('root')!).render(<main className="home home-management-page">
-  <section className="home-account"><h2>Cuenta</h2>
-    <button type="button" className="login-button login-outlined" id="background-action">Acción de fondo</button>
-    <PhoneVerification controller={controller} factory={factory} active/>
-  </section>
-</main>);
+function AccountFixture() {
+  const locked = useRef(false);
+  const navigation = useHomeNavigation(() => !locked.current);
+  const page = navigation.destination === 'phone-verification';
+  const active = page || navigation.destination === 'account';
+  return <main className="home home-management-page">
+    {!active && <button onClick={() => navigation.open('account')}>Cuenta</button>}
+    <div hidden={!active}><AccountSection controller={controller} disabled={false} phoneActive={active} phonePage={page}
+      onPhonePage={() => navigation.open('phone-verification')} onBack={() => navigation.backTo(page ? 'account' : 'home')}
+      onNavigationBlockedChange={value => { locked.current = value; }}/></div>
+  </main>;
+}
+createRoot(document.getElementById('root')!).render(<AccountFixture/>);

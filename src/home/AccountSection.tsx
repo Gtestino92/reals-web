@@ -38,7 +38,7 @@ function accountExclusion() {
   return { account: () => acquire('account'), phone: { acquire: () => acquire('phone') } };
 }
 const phoneOperationPending = 'Esperá a que termine la verificación telefónica e intentá de nuevo.';
-export function AccountSection({ controller, disabled, legalOnly = false, deletionDisabled = false, hideDeletion = false, setup = false, onBack, notificationsOpen = false, onNotificationsOpen, onContactsOpen, onNavigationBlockedChange, phoneActive = false }: { controller: SessionController; disabled: boolean; legalOnly?: boolean; deletionDisabled?: boolean; hideDeletion?: boolean; setup?: boolean; onBack?: () => void; notificationsOpen?: boolean; onNotificationsOpen?: () => void; onContactsOpen?: () => void; onNavigationBlockedChange?: (blocked: boolean) => void; phoneActive?: boolean }) {
+export function AccountSection({ controller, disabled, legalOnly = false, deletionDisabled = false, hideDeletion = false, setup = false, onBack, notificationsOpen = false, onNotificationsOpen, onContactsOpen, onNavigationBlockedChange, phonePage = false, onPhonePage, phoneActive = false }: { controller: SessionController; disabled: boolean; legalOnly?: boolean; deletionDisabled?: boolean; hideDeletion?: boolean; setup?: boolean; onBack?: () => void; notificationsOpen?: boolean; onNotificationsOpen?: () => void; onContactsOpen?: () => void; onNavigationBlockedChange?: (blocked: boolean) => void; phonePage?: boolean; onPhonePage?: () => void; phoneActive?: boolean }) {
   const web = useActivityNotificationContext();
   const revision = import.meta.env.VITE_REALS_BUILD_SHA;
   const buildVersion = typeof revision === 'string' && /^[a-f0-9]{7}$/.test(revision)
@@ -52,6 +52,9 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
   // Phone verification owns its own feedback. Its backend writes disable the conflicting Account actions; its
   // modal locks navigation while shown, so Back dismisses the modal instead of leaving Cuenta.
   const [phoneBusy, setPhoneBusy] = useState(false), [phoneOpen, setPhoneOpen] = useState(false);
+  const phoneOwner = JSON.stringify([controller.snapshot.account?.id, controller.sessionGeneration]);
+  const [settledOwner, setSettledOwner] = useState<string | null>(null);
+  const phoneSettled = useCallback(() => setSettledOwner(phoneOwner), [phoneOwner]);
   const phoneFactory = controller.phoneVerification;
   const [exclusion] = useState(accountExclusion);
   const owner = useRef<{ abort: AbortController; locked: boolean } | null>(null);
@@ -83,6 +86,14 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
     return () => window.removeEventListener('popstate', dismiss);
   }, [view]);
   const heading = useRef<HTMLHeadingElement>(null), notificationsButton = useRef<HTMLButtonElement>(null);
+  const accountRoot = useRef<HTMLElement>(null);
+  const previousPhonePage = useRef(phonePage);
+  useLayoutEffect(() => {
+    if (previousPhonePage.current && !phonePage && phoneActive) {
+      (accountRoot.current?.querySelector<HTMLElement>('[data-phone-entry]') ?? accountRoot.current?.querySelector<HTMLElement>('h2'))?.focus({ preventScroll: true });
+    }
+    previousPhonePage.current = phonePage;
+  }, [phonePage, phoneActive]);
   const previousNotifications = useRef(notificationsOpen);
   useLayoutEffect(() => {
     if (notificationsOpen) heading.current?.focus({ preventScroll: true });
@@ -90,7 +101,8 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
     previousNotifications.current = notificationsOpen;
   }, [notificationsOpen]);
   const blocked = disabled || busy || deleteUncertain;
-  if (notificationsOpen) return <section className="home-account account-notifications" aria-label="Notificaciones">
+  const loading = phoneActive && !legalOnly && !setup && !!phoneFactory && settledOwner !== phoneOwner;
+  return <>{notificationsOpen && <section className="home-account account-notifications" aria-label="Notificaciones">
     <header className="notification-heading">
       <div className="home-heading">
         <h2 ref={heading} tabIndex={-1}>Notificaciones</h2>
@@ -112,28 +124,32 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
       onClick={onBack}>
       Volver a Cuenta
     </button>
-  </section>;
-  return <section className={setup ? 'home-card home-account' : 'home-account'} aria-label="Cuenta" aria-busy={busy}>
-    {legalOnly ? null : setup ? <header className="home-heading"><h3>Cuenta</h3><button type="button" className="login-button login-outlined" aria-label="Cuenta" aria-expanded={expanded} aria-controls="account-options" disabled={blocked} onClick={() => setExpanded(v => !v)}>{expanded ? 'Ocultar' : 'Abrir'}</button></header> : <header className="home-heading"><h2>Cuenta</h2><button className="login-button login-outlined" disabled={busy || phoneBusy || view === 'password'} onClick={onBack}>Volver a Inicio</button></header>}
-    {(!setup || expanded) && <div id={legalOnly ? undefined : "account-options"} className={legalOnly ? 'legal-account-actions' : setup ? undefined : 'home-card'}>
-      {!legalOnly && <button className="login-button login-outlined" disabled={blocked} onClick={() => controller.legalEvents.dispatchEvent(new Event('inspect'))}>Documentos vigentes</button>}
-      {!legalOnly && !setup && onContactsOpen && controller.snapshot.profile?.status === 'ACTIVE' && <button data-contacts-entry className="login-button login-outlined" disabled={blocked} onClick={onContactsOpen}>Contactos</button>}
-      {!legalOnly && !setup && <button ref={notificationsButton} className="login-button login-outlined" disabled={blocked} onClick={onNotificationsOpen}>Notificaciones</button>}
+  </section>}
+  <section ref={accountRoot} hidden={notificationsOpen} className={setup ? 'home-card home-account' : 'home-account'} aria-label={phonePage ? "Verificación telefónica" : "Cuenta"} aria-busy={busy || loading}>
+    {legalOnly ? null : setup ? <header className="home-heading"><h3>Cuenta</h3><button type="button" className="login-button login-outlined" aria-label="Cuenta" aria-expanded={expanded} aria-controls="account-options" disabled={blocked} onClick={() => setExpanded(v => !v)}>{expanded ? 'Ocultar' : 'Abrir'}</button></header> : <header className="home-heading"><h2 tabIndex={-1}>{phonePage ? 'Verificación telefónica' : 'Cuenta'}</h2><button className="login-button login-outlined" disabled={busy || phoneBusy || view === 'password'} onClick={onBack}>{phonePage ? 'Volver a Cuenta' : 'Volver a Inicio'}</button></header>}
+    {loading && <div className="home-card account-placeholder" role="status" aria-label="Cargando Cuenta"><span className="phone-visually-hidden">Cargando Cuenta…</span>{[1, 2, 3, 4].map(row => <span key={row} aria-hidden="true"/>)}</div>}
+    {(!setup || expanded) && <div hidden={loading} id={legalOnly ? undefined : "account-options"} className={legalOnly ? 'legal-account-actions' : setup ? undefined : 'home-card'}>
+      {!phonePage && <>
+        {!legalOnly && <button className="login-button login-outlined" disabled={blocked} onClick={() => controller.legalEvents.dispatchEvent(new Event('inspect'))}>Documentos vigentes</button>}
+        {!legalOnly && !setup && onContactsOpen && controller.snapshot.profile?.status === 'ACTIVE' && <button data-contacts-entry className="login-button login-outlined" disabled={blocked} onClick={onContactsOpen}>Contactos</button>}
+        {!legalOnly && !setup && <button ref={notificationsButton} className="login-button login-outlined" disabled={blocked} onClick={onNotificationsOpen}>Notificaciones</button>}
 
-      {!legalOnly && !setup && controller.hasPasswordProvider === true && <button className="login-button login-outlined" disabled={blocked || phoneBusy} onClick={() => { setError(''); setView('password'); }}>Cambiar contraseña de Reals</button>}
-      {!legalOnly && !setup && phoneFactory && <PhoneVerification key={controller.snapshot.account?.id} controller={controller} factory={phoneFactory} active={phoneActive} onBusyChange={setPhoneBusy} onOpenChange={setPhoneOpen} exclusion={exclusion.phone} accountBusy={busy || deleteUncertain}/>}
-      {!legalOnly && !setup && showsSupport() && <section className="account-support" aria-labelledby={`${notificationId}-support`}><h3 id={`${notificationId}-support`}>Apoyar Reals</h3><p>Si te gusta Reals y querés ayudar a sostener el proyecto, podés hacer un aporte voluntario. No te da beneficios dentro de la app.</p><a className="login-button login-outlined account-support-link" href="https://cafecito.app/reals-app" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Apoyar en Cafecito</a></section>}
-      <SignOutButton disabled={blocked} onOpenChange={setSignOutOpen} onConfirm={controller.signOut} />
-      {!legalOnly && <p>Eliminar la cuenta programa una eliminación recuperable durante 30 días y cierra la sesión.</p>}
-      {!hideDeletion && <button className="login-button login-outlined" disabled={blocked || deletionDisabled || phoneBusy} onClick={() => { if (!owner.current?.locked) setDeleteOpen(true); }}>Eliminar cuenta</button>}
-      {deleteOpen && <DeletionConfirmation onCancel={dismissDelete} onConfirm={() => { setDeleteOpen(false); void run(async signal => { setDeleteUncertain(true); await controller.request('/me', signal, 'DELETE'); signal.throwIfAborted(); controller.signOut(); }); }}/>}
-      {deleteUncertain && !busy && <button className="login-button login-outlined" onClick={() => controller.retry()}>Consultar estado de la cuenta</button>}
+        {!legalOnly && !setup && controller.hasPasswordProvider === true && <button className="login-button login-outlined" disabled={blocked || phoneBusy} onClick={() => { setError(''); setView('password'); }}>Cambiar contraseña de Reals</button>}
+      </>}
+      {!legalOnly && !setup && phoneFactory && <PhoneVerification key={phoneOwner} subsection={phonePage} onSettled={phoneSettled} onEnter={phonePage ? undefined : onPhonePage} controller={controller} factory={phoneFactory} active={phoneActive} onBusyChange={setPhoneBusy} onOpenChange={setPhoneOpen} exclusion={exclusion.phone} accountBusy={busy || deleteUncertain}/>}
+      {!phonePage && <>
+        {!legalOnly && !setup && showsSupport() && <section className="account-support" aria-labelledby={`${notificationId}-support`}><h3 id={`${notificationId}-support`}>Apoyar Reals</h3><p>Si te gusta Reals y querés ayudar a sostener el proyecto, podés hacer un aporte voluntario. No te da beneficios dentro de la app.</p><a className="login-button login-outlined account-support-link" href="https://cafecito.app/reals-app" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Apoyar en Cafecito</a></section>}
+        <SignOutButton disabled={blocked} onOpenChange={setSignOutOpen} onConfirm={controller.signOut} />
+        {!hideDeletion && <button className="login-button login-outlined" disabled={blocked || deletionDisabled || phoneBusy} onClick={() => { if (!owner.current?.locked) setDeleteOpen(true); }}>Eliminar cuenta</button>}
+        {deleteOpen && <DeletionConfirmation onCancel={dismissDelete} onConfirm={() => { setDeleteOpen(false); void run(async signal => { setDeleteUncertain(true); await controller.request('/me', signal, 'DELETE'); signal.throwIfAborted(); controller.signOut(); }); }}/>}
+        {deleteUncertain && !busy && <button className="login-button login-outlined" onClick={() => controller.retry()}>Consultar estado de la cuenta</button>}
 
-      {view === 'password' && <PasswordForm operationError={error} busy={blocked} onCancel={() => setView(null)} onSubmit={(current, next) => void run(async signal => { await controller.changePassword(current, next); signal.throwIfAborted(); setView(null); setMessage('Contraseña actualizada.'); })}/>}
-      {error && view !== 'password' && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
-      {!legalOnly && <p><small>Versión web: <code>{buildVersion}</code></small></p>}
+        {view === 'password' && <PasswordForm operationError={error} busy={blocked} onCancel={() => setView(null)} onSubmit={(current, next) => void run(async signal => { await controller.changePassword(current, next); signal.throwIfAborted(); setView(null); setMessage('Contraseña actualizada.'); })}/>}
+        {error && view !== 'password' && <p role="alert">{error}</p>}{message && <p role="status">{message}</p>}
+        {!legalOnly && <p><small>Versión web: <code>{buildVersion}</code></small></p>}
+      </>}
     </div>}
-  </section>;
+  </section></>;
 }
 function PasswordForm({ busy, operationError, onCancel, onSubmit }: { busy: boolean; operationError: string; onCancel: () => void; onSubmit: (current: string, next: string) => void }) {
   const [current, setCurrent] = useState(''), [next, setNext] = useState(''), [confirm, setConfirm] = useState(''), [error, setError] = useState('');
