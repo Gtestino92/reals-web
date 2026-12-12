@@ -97,6 +97,8 @@ Activation (environment configuration, last observed 2026-11-16, UNVERIFIED sinc
 
 Diagnostics policy: `tools/browser-diagnostics.mjs` records CDP runtime exceptions (including unhandled rejections), console errors and warnings, browser log entries, failed or canceled resources and HTTP ≥ 400 as category/count reports only — never console arguments, URLs, payloads or credentials. Uncaught exceptions fail the run. Expected negative-scenario statuses (for example scripted 403/409/503) must be classified explicitly, never suppressed. Chromium's `beforeunload-no-user-gesture` intervention in synthetic reload scenarios is a harness diagnostic, not an application exception. Measurement assertions must test the measured object.
 
+PHONE-UX harness (simulated browser evidence, not physical QA): `tools/phone-verification-browser.mjs` drives the real phone verification summary and modal over a synthetic controller and factory at 320/390/1440 px in light and dark. A body-level element with a very high z-index stands in for Google's challenge; it stays on top of the modal and receives a genuine click while the application root is inert. Result on 2026-12-12 (Windows Chrome, Node 22): passed. The primary action kept its size everywhere and its place at 390 and 1440 px; at 320×640 the code step exceeds the panel's height and the action sits 12 px lower but stays visible. Real reCAPTCHA was not exercised.
+
 WEB-FINAL-02 harnesses (simulated browser evidence, not physical QA):
 - `tools/second-chat-synthetic.mjs` imports the production MP4 parser through `tools/node-typescript-hooks.mjs`, so the synthetic Second Chat harnesses (`mobile-chat-browser.mjs`, including `--focus-taps`) run again.
 - `tools/audio-hold-browser.mjs` checks hold-and-release recording with emulated touch and a mouse (permission granted through CDP), including the WEB-AUDIO-02 upward lock and an explicit send.
@@ -380,17 +382,19 @@ Focused jsdom tests cover these paths; paint timing, mobile keyboards and real n
 
 Prerequisites: backend DEV with `PHONE_VERIFICATION_ENABLED=true`, a Web DEV build with `VITE_PHONE_VERIFICATION_ENABLED=true`, Firebase console test numbers (never written in tickets or code) and disposable accounts. Mocked tests do not verify any of the following.
 
-1. Cuenta shows «Número sin verificar»; verify a test number: start, invisible reCAPTCHA, code, «Verificaste tu número.», status shows Argentina and the last two digits.
+1. Cuenta shows a short skeleton, then «Número sin verificar»; verify a test number in the modal: start, invisible reCAPTCHA, code, «Verificaste tu número.» with «Listo», status shows Argentina and the last two digits.
+   - reCAPTCHA over the modal: force a visible challenge (for example repeated attempts or a fresh browser profile). The challenge must appear above the dimmed modal and accept clicks and keyboard; the background Cuenta must not react to clicks or Tab.
+   - Code slots: leading-zero test code, paste of a complete code and SMS autofill fill the six slots; nothing is confirmed until «Verificar código» is pressed.
 2. Primary session unaffected: Home, chats and requests keep working; DevTools Application storage has no `reals-phone-verification` entries; reload keeps the primary session and no phone sign-in.
-3. Wrong code, then the correct one; resend after the cooldown; «Cambiar número» correction; cancel during sending and code entry.
+3. Wrong code, then the correct one; resend after the cooldown; «Editar número» correction; cancel during sending and code entry. Escape and browser Back close the modal during number and code entry, do nothing while «Preparando…», «Confirmando…» or «Desvinculando…» is shown, and focus returns to the button that opened it. The primary action keeps its place across steps.
 4. Replace within five minutes of sign-in (no prompt), and again after more than five minutes: password prompt (email account) and Google popup (Google account), including a cancelled popup and a wrong password.
 5. Second account verifying the same number: generic «Este número no se puede usar con esta cuenta.».
 6. Remove (with and without recent sign-in); disable the backend flag: an existing association stays visible and removable, an unverified account hides the entry.
-7. Switch tabs and lock the phone during code entry: the code field and attempt stay, and no SMS is sent automatically. Leave Cuenta mid-flow: the operation ends.
+7. Switch tabs and lock the phone during code entry: the modal, the code field and the attempt stay, and no SMS is sent automatically. Leave Cuenta mid-flow: the operation ends and the modal closes.
 8. Network loss during completion: «Reintentar» resubmits; the outcome is confirmed from status.
-9. Account exclusion: start a password change while a phone completion is pending, and the reverse. Each side waits for the other. Cancel or finish a verification, leave and return to Cuenta: no typed number remains.
+9. Account exclusion: while the modal is open the rest of Cuenta is inert, so a password change or deletion cannot be started from the UI during a phone operation (the underlying exclusion stays and is covered by unit tests). Start a password change and confirm the phone entries cannot be opened meanwhile. Cancel or finish a verification, leave and return to Cuenta: no typed number remains.
 10. Hosted CSP reports for reCAPTCHA (Report-Only) and Firebase authorized-domain behavior on `reals-web.pages.dev`.
-11. Mobile Chrome, iPhone Safari and installed PWA: OTP autofill, numeric keyboards, light/dark themes, keyboard-only and screen reader.
+11. Mobile Chrome, iPhone Safari and installed PWA: OTP autofill, numeric keyboards with the modal resized above the keyboard, the `+54 9` / Área / Número row on a narrow phone, light/dark themes, keyboard-only and screen reader (dialog name, background not reachable).
 
 ### Administration (release gate)
 

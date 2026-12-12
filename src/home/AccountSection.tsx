@@ -49,8 +49,9 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
   const [expanded, setExpanded] = useState(false), [view, setView] = useState<'password' | null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('');
   const [deleteUncertain, setDeleteUncertain] = useState(false);
-  // Phone verification owns its own feedback; only its backend writes lock navigation.
-  const [phoneBusy, setPhoneBusy] = useState(false);
+  // Phone verification owns its own feedback. Its backend writes disable the conflicting Account actions; its
+  // modal locks navigation while shown, so Back dismisses the modal instead of leaving Cuenta.
+  const [phoneBusy, setPhoneBusy] = useState(false), [phoneOpen, setPhoneOpen] = useState(false);
   const phoneFactory = controller.phoneVerification;
   const [exclusion] = useState(accountExclusion);
   const owner = useRef<{ abort: AbortController; locked: boolean } | null>(null);
@@ -73,7 +74,7 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
   };
   // A deletion whose outcome is unknown keeps phone writes and reauthentication excluded until resolved.
   useEffect(() => deleteUncertain ? exclusion.account() ?? undefined : undefined, [deleteUncertain, exclusion]);
-  useLayoutEffect(() => { onNavigationBlockedChange?.(busy || phoneBusy || (legalOnly && deleteUncertain) || view === 'password' || signOutOpen || deleteOpen); }, [busy, phoneBusy, legalOnly, deleteUncertain, view, signOutOpen, deleteOpen, onNavigationBlockedChange]);
+  useLayoutEffect(() => { onNavigationBlockedChange?.(busy || phoneBusy || phoneOpen || (legalOnly && deleteUncertain) || view === 'password' || signOutOpen || deleteOpen); }, [busy, phoneBusy, phoneOpen, legalOnly, deleteUncertain, view, signOutOpen, deleteOpen, onNavigationBlockedChange]);
   useEffect(() => {
     if (view !== 'password') return;
     // Home restores the owned entry; idle modal Back dismisses only the dialog.
@@ -120,7 +121,7 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
       {!legalOnly && !setup && <button ref={notificationsButton} className="login-button login-outlined" disabled={blocked} onClick={onNotificationsOpen}>Notificaciones</button>}
 
       {!legalOnly && !setup && controller.hasPasswordProvider === true && <button className="login-button login-outlined" disabled={blocked || phoneBusy} onClick={() => { setError(''); setView('password'); }}>Cambiar contraseña de Reals</button>}
-      {!legalOnly && !setup && phoneFactory && <PhoneVerification key={controller.snapshot.account?.id} controller={controller} factory={phoneFactory} active={phoneActive} onBusyChange={setPhoneBusy} exclusion={exclusion.phone} accountBusy={busy || deleteUncertain}/>}
+      {!legalOnly && !setup && phoneFactory && <PhoneVerification key={controller.snapshot.account?.id} controller={controller} factory={phoneFactory} active={phoneActive} onBusyChange={setPhoneBusy} onOpenChange={setPhoneOpen} exclusion={exclusion.phone} accountBusy={busy || deleteUncertain}/>}
       {!legalOnly && !setup && showsSupport() && <section className="account-support" aria-labelledby={`${notificationId}-support`}><h3 id={`${notificationId}-support`}>Apoyar Reals</h3><p>Si te gusta Reals y querés ayudar a sostener el proyecto, podés hacer un aporte voluntario. No te da beneficios dentro de la app.</p><a className="login-button login-outlined account-support-link" href="https://cafecito.app/reals-app" target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">Apoyar en Cafecito</a></section>}
       <SignOutButton disabled={blocked} onOpenChange={setSignOutOpen} onConfirm={controller.signOut} />
       {!legalOnly && <p>Eliminar la cuenta programa una eliminación recuperable durante 30 días y cierra la sesión.</p>}

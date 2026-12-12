@@ -24,6 +24,8 @@ import type { PhoneAuthFactory, PhoneAuthSession } from './secondaryAuth';
 export type Stage = 'idle' | 'editing' | 'reauth' | 'starting' | 'send' | 'sending' | 'code' | 'confirming' | 'submitting' | 'retry' | 'checking' | 'unknown' | 'confirmRemove' | 'removing';
 export type Purpose = 'start' | 'complete' | 'remove';
 export type ReauthMethod = 'google' | 'password';
+/** What the user opened: a first verification, a replacement of the current association or its removal. */
+export type Operation = 'verify' | 'replace' | 'remove';
 export interface PhoneSnapshot {
   load: 'loading' | 'ready' | 'failed';
   status: PhoneStatus | null;
@@ -39,6 +41,8 @@ export interface PhoneSnapshot {
   waitUntil: number | null;
   proofHeld: boolean;
   replacing: boolean;
+  /** The kind of the current (or last finished) operation; presentation only, never decides an outcome. */
+  operation: Operation | null;
 }
 type Controller = Pick<SessionController, 'request' | 'primaryAuthentication' | 'reauthenticatePrimary' | 'sessionGeneration' | 'hasPasswordProvider'>;
 /** Account-wide mutual exclusion. `acquire` returns an idempotent release, or null while another operation holds it. */
@@ -57,7 +61,7 @@ const exclusiveStages: ReadonlySet<Stage> = new Set(['starting', 'submitting', '
 const accountBusy = 'Esperá a que termine la otra operación de tu cuenta e intentá de nuevo.';
 const initial: PhoneSnapshot = {
   load: 'loading', status: null, stage: 'idle', purpose: null, reauthMethod: null, reauthPending: false, attempt: null,
-  sentAt: null, error: null, notice: null, waitUntil: null, proofHeld: false, replacing: false,
+  sentAt: null, error: null, notice: null, waitUntil: null, proofHeld: false, replacing: false, operation: null,
 };
 
 function wait(seconds: number | undefined): string {
@@ -216,7 +220,7 @@ export class PhoneVerificationFlow {
     const { stage, status } = this.snapshot;
     if (!this.attached || stage !== 'idle' || !status?.available) return;
     this.op++; this.reauthed.clear(); this.method = null;
-    this.install({ stage: 'editing', replacing: status.verified, error: null, notice: null });
+    this.install({ stage: 'editing', replacing: status.verified, operation: status.verified ? 'replace' : 'verify', error: null, notice: null });
   };
   /** Cancels the local operation. There is no backend cancellation; an open attempt simply expires. */
   cancel = () => {
@@ -500,7 +504,7 @@ export class PhoneVerificationFlow {
   requestRemoval = () => {
     if (!this.attached || this.snapshot.stage !== 'idle' || !this.snapshot.status?.verified) return;
     this.op++; this.reauthed.clear(); this.method = null;
-    this.install({ stage: 'confirmRemove', error: null, notice: null });
+    this.install({ stage: 'confirmRemove', operation: 'remove', error: null, notice: null });
   };
   confirmRemoval = () => {
     if (this.snapshot.stage !== 'confirmRemove') return;
