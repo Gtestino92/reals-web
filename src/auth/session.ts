@@ -265,6 +265,8 @@ export class SessionController {
   reauthenticatePrimary = (credential: PrimaryReauthentication): Promise<void> => {
     const generation = this.generation, user = this.user;
     if (!this.available() || !user || this.snapshot.phase !== 'ready') return Promise.reject(new DOMException('Sesión obsoleta', 'AbortError'));
+    // Never overlaps a credential operation owned here (for example a password change).
+    if (this.locked) return Promise.reject(new Error('Hay otra operación de la cuenta en curso.'));
     const pending = credential.method === 'google'
       ? this.auth.reauthenticateGoogle?.(user) ?? Promise.reject(new Error('Google no está disponible.'))
       : this.auth.reauthenticatePassword?.(user, credential.password) ?? Promise.reject(new Error('Método de acceso no disponible.'));

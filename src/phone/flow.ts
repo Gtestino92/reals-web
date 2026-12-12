@@ -17,6 +17,9 @@ import type { PhoneAuthFactory, PhoneAuthSession } from './secondaryAuth';
  *   for the active operation and are discarded on success, terminal failure, cancellation, detachment
  *   (unmount or leaving Account) and identity change. Cancellation never calls the backend.
  * - Countdowns are advisory. Only backend responses change the displayed association.
+ * - Primary reauthentication and the attempt, completion and removal writes hold the Account exclusion
+ *   (`AccountExclusion`) for exactly as long as they are pending, so they never overlap a password change or
+ *   an account deletion. A refused claim leaves a recoverable state with the user's input intact.
  */
 export type Stage = 'idle' | 'editing' | 'reauth' | 'starting' | 'send' | 'sending' | 'code' | 'confirming' | 'submitting' | 'retry' | 'checking' | 'unknown' | 'confirmRemove' | 'removing';
 export type Purpose = 'start' | 'complete' | 'remove';
@@ -38,6 +41,9 @@ export interface PhoneSnapshot {
   replacing: boolean;
 }
 type Controller = Pick<SessionController, 'request' | 'primaryAuthentication' | 'reauthenticatePrimary' | 'sessionGeneration' | 'hasPasswordProvider'>;
+/** Account-wide mutual exclusion. `acquire` returns an idempotent release, or null while another operation holds it. */
+export interface AccountExclusion { acquire(): (() => void) | null }
+const unrestricted: AccountExclusion = { acquire: () => () => {} };
 
 export const resendCooldownMs = 30_000;
 /** Backend proof freshness is 300 s from the provider auth_time; keep a margin for the request. */
@@ -46,6 +52,9 @@ export const proofRetentionMs = 270_000;
 const recentMarginMs = 20_000;
 const transientRetryMs = 3_000;
 const busyStages: ReadonlySet<Stage> = new Set(['starting', 'submitting', 'removing', 'checking']);
+/** Stages that write or may reauthenticate the primary account; `checking` is only a status read. */
+const exclusiveStages: ReadonlySet<Stage> = new Set(['starting', 'submitting', 'removing']);
+const accountBusy = 'Esperá a que termine la otra operación de tu cuenta e intentá de nuevo.';
 const initial: PhoneSnapshot = {
   load: 'loading', status: null, stage: 'idle', purpose: null, reauthMethod: null, reauthPending: false, attempt: null,
   sentAt: null, error: null, notice: null, waitUntil: null, proofHeld: false, replacing: false,
@@ -104,14 +113,26 @@ export class PhoneVerificationFlow {
   private writes = new AbortController();
   private issued = 0;
   private installed = 0;
+  private release: (() => void) | null = null;
 
-  constructor(private readonly controller: Controller, private readonly factory: PhoneAuthFactory, private readonly host: () => HTMLElement | null, private readonly now: () => number = () => Date.now()) {
+  constructor(private readonly controller: Controller, private readonly factory: PhoneAuthFactory, private readonly host: () => HTMLElement | null, private readonly now: () => number = () => Date.now(), private readonly exclusion: AccountExclusion = unrestricted) {
     this.generation = controller.sessionGeneration;
   }
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   getSnapshot = () => this.snapshot;
   get busy() { return busyStages.has(this.snapshot.stage) || this.snapshot.reauthPending; }
-  private install(patch: Partial<PhoneSnapshot>) { this.snapshot = { ...this.snapshot, ...patch }; this.listeners.forEach(listener => listener()); }
+  private install(patch: Partial<PhoneSnapshot>) {
+    this.snapshot = { ...this.snapshot, ...patch };
+    // The exclusion is held exactly while a primary reauthentication or a write is pending.
+    if (this.release && !exclusiveStages.has(this.snapshot.stage) && !this.snapshot.reauthPending) { const release = this.release; this.release = null; release(); }
+    this.listeners.forEach(listener => listener());
+  }
+  /** Synchronous claim made immediately before entering an exclusive stage. */
+  private claim(): boolean {
+    if (this.release) return true;
+    this.release = this.exclusion.acquire();
+    return this.release !== null;
+  }
   private alive(op: number) {
     if (this.attached && this.controller.sessionGeneration !== this.generation) this.detach();
     return this.attached && op === this.op;
@@ -240,8 +261,11 @@ export class PhoneVerificationFlow {
     const { stage, purpose, reauthMethod, reauthPending } = this.snapshot;
     if (stage !== 'reauth' || reauthPending || !purpose || !reauthMethod) return;
     if (reauthMethod === 'password' && !password) { this.install({ error: { message: 'Ingresá tu contraseña.', field: 'password' } }); return; }
+    if (!this.claim()) { this.install({ error: { message: accountBusy, field: null } }); return; }
     const op = this.op;
-    const pending = this.controller.reauthenticatePrimary(reauthMethod === 'google' ? { method: 'google' } : { method: 'password', password: password ?? '' });
+    let pending: Promise<void>;
+    try { pending = this.controller.reauthenticatePrimary(reauthMethod === 'google' ? { method: 'google' } : { method: 'password', password: password ?? '' }); }
+    catch (error) { pending = Promise.reject(error); }
     this.install({ reauthPending: true, error: null });
     pending.then(() => {
       if (!this.alive(op) || this.snapshot.stage !== 'reauth') return;
@@ -260,6 +284,7 @@ export class PhoneVerificationFlow {
   private async start(op: number) {
     const number = this.pendingNumber;
     if (!number) return;
+    if (!this.claim()) { this.install({ stage: 'editing', error: { message: accountBusy, field: null } }); return; }
     this.install({ stage: 'starting', error: null, notice: null, waitUntil: null });
     if (this.snapshot.replacing && !(await this.recent(op)) && !this.reauthed.has('start')) { this.requireReauth(op, 'start'); return; }
     if (!this.alive(op)) return;
@@ -323,6 +348,8 @@ export class PhoneVerificationFlow {
     try { await session.sendCode(attempt.phoneNumber, host); }
     catch (error) {
       if (!this.alive(op) || session !== this.session) return;
+      // A failed send holds no confirmation; a possibly partially initialized session is never reused.
+      this.retireSession();
       if (errorCode(error) === 'auth/invalid-phone-number' || errorCode(error) === 'auth/missing-phone-number') {
         this.discard();
         this.install({ stage: 'editing', error: { message: 'No pudimos enviar un código a ese número. Revisalo e intentá de nuevo.', field: 'number' } });
@@ -369,6 +396,8 @@ export class PhoneVerificationFlow {
   private async submit(op: number) {
     const attempt = this.attempt, proof = this.proof;
     if (!attempt || !proof || this.now() >= proof.deadline) { this.proofExpired(op); return; }
+    // The fresh proof is kept; the user retries explicitly once the other Account operation ends.
+    if (!this.claim()) { this.install({ stage: 'retry', error: { message: accountBusy, field: null }, waitUntil: null }); return; }
     this.install({ stage: 'submitting', error: null, waitUntil: null });
     if (this.snapshot.replacing && !(await this.recent(op)) && !this.reauthed.has('complete')) { this.requireReauth(op, 'complete'); return; }
     if (!this.alive(op)) return;
@@ -474,6 +503,7 @@ export class PhoneVerificationFlow {
     void this.remove(++this.op);
   };
   private async remove(op: number) {
+    if (!this.claim()) { this.install({ stage: 'confirmRemove', error: { message: accountBusy, field: null } }); return; }
     this.install({ stage: 'removing', error: null, notice: null });
     if (!(await this.recent(op)) && !this.reauthed.has('remove')) { this.requireReauth(op, 'remove'); return; }
     if (!this.alive(op)) return;

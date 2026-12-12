@@ -388,8 +388,9 @@ Prerequisites: backend DEV with `PHONE_VERIFICATION_ENABLED=true`, a Web DEV bui
 6. Remove (with and without recent sign-in); disable the backend flag: an existing association stays visible and removable, an unverified account hides the entry.
 7. Switch tabs and lock the phone during code entry: the code field and attempt stay, and no SMS is sent automatically. Leave Cuenta mid-flow: the operation ends.
 8. Network loss during completion: «Reintentar» resubmits; the outcome is confirmed from status.
-9. Hosted CSP reports for reCAPTCHA (Report-Only) and Firebase authorized-domain behavior on `reals-web.pages.dev`.
-10. Mobile Chrome, iPhone Safari and installed PWA: OTP autofill, numeric keyboards, light/dark themes, keyboard-only and screen reader.
+9. Account exclusion: start a password change while a phone completion is pending, and the reverse. Each side waits for the other. Cancel or finish a verification, leave and return to Cuenta: no typed number remains.
+10. Hosted CSP reports for reCAPTCHA (Report-Only) and Firebase authorized-domain behavior on `reals-web.pages.dev`.
+11. Mobile Chrome, iPhone Safari and installed PWA: OTP autofill, numeric keyboards, light/dark themes, keyboard-only and screen reader.
 
 ### Administration (release gate)
 

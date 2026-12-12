@@ -3,24 +3,31 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 const sdk = vi.hoisted(() => {
   const order: string[] = [];
   const auth = { name: 'secondary-auth', currentUser: null as { uid: string } | null, languageCode: null as string | null };
+  // Mirrors the SDK registry: deleteApp unregisters the name before any asynchronous provider cleanup.
+  const apps = new Map<string, { name: string }>();
   return {
-    order, auth,
-    initializeApp: vi.fn((_options: unknown, name: string) => { order.push(`initializeApp:${name}`); return { name }; }),
-    deleteApp: vi.fn(async (app: { name: string }) => { order.push(`deleteApp:${app.name}`); }),
+    order, auth, apps,
+    getApps: vi.fn(() => [...apps.values()]),
+    initializeApp: vi.fn((_options: unknown, name: string) => { order.push(`initializeApp:${name}`); const app = { name }; apps.set(name, app); return app; }),
+    deleteApp: vi.fn(async (app: { name: string }) => { apps.delete(app.name); order.push(`deleteApp:${app.name}`); }),
     initializeAuth: vi.fn((_app: unknown, deps: unknown) => { order.push('initializeAuth'); void deps; return auth; }),
     signOut: vi.fn(async (target: unknown) => { order.push(`signOut:${(target as { name: string }).name}`); }),
     signInWithPhoneNumber: vi.fn(),
     verifiers: [] as { clear: ReturnType<typeof vi.fn>; container: HTMLElement; auth: unknown; params: unknown }[],
+    failVerifier: false,
     getAuth: vi.fn(), linkWithPhoneNumber: vi.fn(), linkWithCredential: vi.fn(), updatePhoneNumber: vi.fn(), setPersistence: vi.fn(),
   };
 });
-vi.mock('firebase/app', () => ({ initializeApp: sdk.initializeApp, deleteApp: sdk.deleteApp }));
+vi.mock('firebase/app', () => ({ getApps: sdk.getApps, initializeApp: sdk.initializeApp, deleteApp: sdk.deleteApp }));
 vi.mock('firebase/auth', () => ({
   inMemoryPersistence: 'in-memory', initializeAuth: sdk.initializeAuth, signOut: sdk.signOut, signInWithPhoneNumber: sdk.signInWithPhoneNumber,
   getAuth: sdk.getAuth, linkWithPhoneNumber: sdk.linkWithPhoneNumber, linkWithCredential: sdk.linkWithCredential, updatePhoneNumber: sdk.updatePhoneNumber, setPersistence: sdk.setPersistence,
   RecaptchaVerifier: class {
     clear = vi.fn();
-    constructor(auth: unknown, container: HTMLElement, params: unknown) { sdk.verifiers.push({ clear: this.clear, container, auth, params }); }
+    constructor(auth: unknown, container: HTMLElement, params: unknown) {
+      if (sdk.failVerifier) throw Object.assign(new Error('verifier'), { code: 'auth/argument-error' });
+      sdk.verifiers.push({ clear: this.clear, container, auth, params });
+    }
   },
 }));
 import { phoneAppName, phoneAuthFactory } from './secondaryAuth';
@@ -28,7 +35,11 @@ import { phoneAppName, phoneAuthFactory } from './secondaryAuth';
 const options = { apiKey: 'fake-key', authDomain: 'fake.firebaseapp.com', projectId: 'fake', appId: 'fake-app' };
 let host: HTMLElement;
 const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0));
-beforeEach(() => { host = document.createElement('div'); document.body.append(host); sdk.order.length = 0; sdk.verifiers.length = 0; sdk.auth.currentUser = null; });
+beforeEach(() => {
+  host = document.createElement('div'); document.body.append(host);
+  sdk.order.length = 0; sdk.verifiers.length = 0; sdk.auth.currentUser = null; sdk.failVerifier = false;
+  sdk.apps.clear(); sdk.apps.set('[DEFAULT]', { name: '[DEFAULT]' });
+});
 afterEach(() => host.remove());
 
 function confirmation(uid = 'aux', token = 'secondary-token') {
@@ -75,7 +86,7 @@ it('clears the verifier, signs out only the secondary Auth and deletes only the 
 
 it('does not initialize a new secondary app until the previous one is deleted', async () => {
   let releaseDelete!: () => void;
-  sdk.deleteApp.mockImplementationOnce(async (app: { name: string }) => { await new Promise<void>(resolve => { releaseDelete = resolve; }); sdk.order.push(`deleteApp:${app.name}`); });
+  sdk.deleteApp.mockImplementationOnce(async (app: { name: string }) => { sdk.apps.delete(app.name); await new Promise<void>(resolve => { releaseDelete = resolve; }); sdk.order.push(`deleteApp:${app.name}`); });
   sdk.signInWithPhoneNumber.mockResolvedValue(confirmation());
   const factory = phoneAuthFactory(options);
   const first = factory();
@@ -119,4 +130,78 @@ it('replaces the verifier after a failed send so an explicit retry renders a fre
   expect(sdk.verifiers).toHaveLength(2);
   expect(sdk.initializeApp).toHaveBeenCalledOnce();
   await session.dispose();
+});
+
+// Partial initialization and cleanup failures
+const deletedNames = () => sdk.deleteApp.mock.calls.map(([app]) => (app as { name: string }).name);
+it('deletes the owned app when its in-memory Auth cannot be initialized, and a later session starts clean', async () => {
+  sdk.initializeAuth.mockImplementationOnce(() => { throw Object.assign(new Error('init'), { code: 'auth/internal-error' }); });
+  const factory = phoneAuthFactory(options);
+  const failed = factory();
+  await expect(failed.sendCode('+5491100000042', host)).rejects.toMatchObject({ code: 'auth/internal-error' });
+  await failed.dispose();
+  expect(deletedNames()).toEqual([phoneAppName]);
+  expect(sdk.signOut).not.toHaveBeenCalled();
+  expect(sdk.apps.has(phoneAppName)).toBe(false);
+  expect(host.childElementCount).toBe(0);
+  // The failed session is retired, never reused.
+  await expect(failed.sendCode('+5491100000042', host)).rejects.toMatchObject({ name: 'AbortError' });
+  sdk.signInWithPhoneNumber.mockResolvedValueOnce(confirmation());
+  const next = factory();
+  await next.sendCode('+5491100000042', host);
+  await expect(next.confirmCode('470213')).resolves.toBe('secondary-token');
+  expect(sdk.initializeApp).toHaveBeenCalledTimes(2);
+  expect(sdk.initializeAuth).toHaveBeenLastCalledWith({ name: phoneAppName }, { persistence: 'in-memory' });
+  await next.dispose();
+  expect(sdk.apps.has('[DEFAULT]')).toBe(true);
+  expect(deletedNames()).not.toContain('[DEFAULT]');
+});
+it('removes a partially created reCAPTCHA widget and renders a fresh one on retry', async () => {
+  sdk.failVerifier = true;
+  const session = phoneAuthFactory(options)();
+  await expect(session.sendCode('+5491100000042', host)).rejects.toMatchObject({ code: 'auth/argument-error' });
+  expect(host.childElementCount).toBe(0);
+  expect(sdk.signInWithPhoneNumber).not.toHaveBeenCalled();
+  sdk.failVerifier = false;
+  sdk.signInWithPhoneNumber.mockResolvedValueOnce(confirmation());
+  await session.sendCode('+5491100000042', host);
+  expect(sdk.verifiers).toHaveLength(1);
+  expect(host.childElementCount).toBe(1);
+  await session.dispose();
+  expect(host.childElementCount).toBe(0);
+  expect(deletedNames()).toEqual([phoneAppName]);
+});
+it('completes retirement despite sign-out, verifier and deletion failures without blocking a later session', async () => {
+  sdk.signInWithPhoneNumber.mockResolvedValueOnce(confirmation());
+  const factory = phoneAuthFactory(options);
+  const first = factory();
+  await first.sendCode('+5491100000042', host);
+  sdk.verifiers[0]!.clear.mockImplementationOnce(() => { throw new Error('destroyed'); });
+  sdk.signOut.mockRejectedValueOnce(new Error('network'));
+  sdk.deleteApp.mockImplementationOnce(async (app: { name: string }) => { sdk.apps.delete(app.name); throw new Error('provider cleanup'); });
+  await expect(first.dispose()).resolves.toBeUndefined();
+  expect(host.childElementCount).toBe(0);
+  sdk.signInWithPhoneNumber.mockResolvedValueOnce(confirmation());
+  const second = factory();
+  await second.sendCode('+5491100000042', host);
+  expect(sdk.initializeApp).toHaveBeenCalledTimes(2);
+  await second.dispose();
+});
+it('discards a leftover registered secondary app instead of silently reusing it, and fails closed if it stays', async () => {
+  const stuck = { name: phoneAppName };
+  sdk.apps.set(phoneAppName, stuck);
+  sdk.signInWithPhoneNumber.mockResolvedValueOnce(confirmation());
+  const factory = phoneAuthFactory(options);
+  const session = factory();
+  await session.sendCode('+5491100000042', host);
+  expect(sdk.deleteApp).toHaveBeenNthCalledWith(1, stuck);
+  expect(sdk.order.slice(0, 2)).toEqual([`deleteApp:${phoneAppName}`, `initializeApp:${phoneAppName}`]);
+  await session.dispose();
+  sdk.apps.set(phoneAppName, stuck);
+  sdk.deleteApp.mockImplementationOnce(async () => { throw new Error('cannot delete'); });
+  const blocked = factory();
+  await expect(blocked.sendCode('+5491100000042', host)).rejects.toMatchObject({ code: 'phone/secondary-not-retired' });
+  expect(sdk.initializeApp).toHaveBeenCalledOnce();
+  expect(deletedNames()).not.toContain('[DEFAULT]');
+  await blocked.dispose();
 });

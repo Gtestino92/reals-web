@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import type { SessionController } from '../auth/session';
 import { countryName, displayNumber, internationalNumber } from './contracts';
 import { PhoneVerificationFlow, resendCooldownMs } from './flow';
-import type { Stage } from './flow';
+import type { AccountExclusion, Stage } from './flow';
 import type { PhoneAuthFactory } from './secondaryAuth';
 import './phone.css';
 
@@ -17,11 +17,12 @@ function clock(ms: number): string {
 /**
  * Account section for optional phone verification. `active` is true only while the Account surface is
  * shown: leaving Account ends the local operation and releases its resources; returning revalidates the
- * status silently.
+ * status silently. `exclusion` serializes its writes and primary reauthentication with other sensitive Account
+ * operations; `accountBusy` disables the actions that would need it while such an operation is pending.
  */
-export function PhoneVerification({ controller, factory, active, onBusyChange }: { controller: SessionController; factory: PhoneAuthFactory; active: boolean; onBusyChange?: (busy: boolean) => void }) {
+export function PhoneVerification({ controller, factory, active, onBusyChange, exclusion, accountBusy = false }: { controller: SessionController; factory: PhoneAuthFactory; active: boolean; onBusyChange?: (busy: boolean) => void; exclusion?: AccountExclusion; accountBusy?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
-  const [flow] = useState(() => new PhoneVerificationFlow(controller, factory, () => host.current));
+  const [flow] = useState(() => new PhoneVerificationFlow(controller, factory, () => host.current, undefined, exclusion));
   const s = useSyncExternalStore(flow.subscribe, flow.getSnapshot);
   const id = useId();
   const [country, setCountry] = useState('AR'), [area, setArea] = useState(''), [local, setLocal] = useState(''), [international, setInternational] = useState('');
@@ -29,7 +30,10 @@ export function PhoneVerification({ controller, factory, active, onBusyChange }:
   const [now, setNow] = useState(() => Date.now());
   const heading = useRef<HTMLHeadingElement>(null), firstField = useRef<HTMLInputElement>(null), codeField = useRef<HTMLInputElement>(null), passwordField = useRef<HTMLInputElement>(null);
 
-  useEffect(() => active ? flow.attach() : undefined, [flow, active]);
+  // A session generation change (identity replacement, access revocation, sign-out) ends the operation at once
+  // and starts a fresh ownership for the current identity; ordinary tab return does not change it.
+  const generation = useSyncExternalStore(controller.subscribe, () => controller.sessionGeneration);
+  useEffect(() => active ? flow.attach() : undefined, [flow, active, generation]);
   useEffect(() => {
     if (!active) return;
     const visible = () => { if (document.visibilityState === 'visible') flow.resume(); };
@@ -46,6 +50,13 @@ export function PhoneVerification({ controller, factory, active, onBusyChange }:
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [timed]);
+  // Entries belong to one operation. When it ends (success, cancellation, terminal failure, leaving Account or
+  // identity change all return to idle) nothing typed survives in the retained Account surface. Recoverable
+  // errors, number correction and tab visibility changes do not return to idle and keep the entries.
+  useLayoutEffect(() => {
+    if (s.stage !== 'idle') return;
+    setCountry('AR'); setArea(''); setLocal(''); setInternational(''); setCode(''); setPassword(''); setInputError('');
+  }, [s.stage]);
   // Codes belong to one SMS: a new send or a rejected code clears the field; passwords are never kept.
   useEffect(() => { setCode(''); }, [s.sentAt]);
   useEffect(() => { if (s.error?.field === 'code') setCode(''); if (s.stage !== 'reauth') setPassword(''); }, [s.error, s.stage]);
@@ -112,17 +123,17 @@ export function PhoneVerification({ controller, factory, active, onBusyChange }:
         </> : <div className="login-field"><input ref={firstField} id={`${id}-international`} type="tel" inputMode="tel" autoComplete="tel" placeholder=" " value={international}
           aria-invalid={!!fieldError} aria-describedby={fieldError ? errorId : undefined} onChange={event => { setInternational(event.target.value); setInputError(''); }}/><label htmlFor={`${id}-international`}>Número con código de país</label></div>}
         {fieldError && <p id={errorId} role="alert" className="login-error">{fieldError}</p>}
-        <div className="account-phone-actions">{cancel}<button type="submit" className="login-button login-primary" disabled={waiting}>Enviar código</button></div>
+        <div className="account-phone-actions">{cancel}<button type="submit" className="login-button login-primary" disabled={waiting || accountBusy}>Enviar código</button></div>
       </form>}
       {stage === 'reauth' && s.purpose && <div className="account-phone-form">
         <p>{reauthReason[s.purpose]}</p>
         {s.reauthMethod === 'google' ? <div className="account-phone-actions">{cancel}
-          <button type="button" className="login-button login-primary" disabled={s.reauthPending} onClick={() => flow.reauthenticate()}>{s.reauthPending ? 'Esperando a Google…' : 'Continuar con Google'}</button>
+          <button type="button" className="login-button login-primary" disabled={s.reauthPending || accountBusy} onClick={() => flow.reauthenticate()}>{s.reauthPending ? 'Esperando a Google…' : 'Continuar con Google'}</button>
         </div> : <form aria-label="Confirmar contraseña" noValidate onSubmit={event => { event.preventDefault(); const value = password; setPassword(''); flow.reauthenticate(value); }}>
           <div className="login-field"><input ref={passwordField} id={`${id}-password`} type="password" autoComplete="current-password" placeholder=" " value={password} disabled={s.reauthPending}
             aria-invalid={!!fieldError} aria-describedby={fieldError ? errorId : undefined} onChange={event => setPassword(event.target.value)}/><label htmlFor={`${id}-password`}>Contraseña de Reals</label></div>
           {fieldError && <p id={errorId} role="alert" className="login-error">{fieldError}</p>}
-          <div className="account-phone-actions">{cancel}<button type="submit" className="login-button login-primary" disabled={s.reauthPending}>{s.reauthPending ? 'Confirmando…' : 'Confirmar'}</button></div>
+          <div className="account-phone-actions">{cancel}<button type="submit" className="login-button login-primary" disabled={s.reauthPending || accountBusy}>{s.reauthPending ? 'Confirmando…' : 'Confirmar'}</button></div>
         </form>}
       </div>}
       {(stage === 'starting' || stage === 'sending' || stage === 'confirming' || stage === 'submitting' || stage === 'checking' || stage === 'removing') && <div className="account-phone-form">
@@ -154,12 +165,12 @@ export function PhoneVerification({ controller, factory, active, onBusyChange }:
       </form>}
       {stage === 'retry' && <div className="account-phone-actions">
         {cancel}
-        <button type="button" className="login-button login-primary" disabled={waiting} onClick={flow.retrySubmission}>{s.proofHeld ? 'Reintentar' : 'Continuar'}</button>
+        <button type="button" className="login-button login-primary" disabled={waiting || accountBusy} onClick={flow.retrySubmission}>{s.proofHeld ? 'Reintentar' : 'Continuar'}</button>
       </div>}
       {stage === 'unknown' && <div className="account-phone-actions">{cancel}<button type="button" className="login-button login-primary" onClick={flow.checkStatus}>Consultar estado</button></div>}
       {stage === 'confirmRemove' && <div className="account-phone-form">
         <p>¿Desvincular tu número verificado? Vas a poder verificar uno nuevo cuando quieras.</p>
-        <div className="account-phone-actions">{cancel}<button type="button" className="login-button login-primary" onClick={flow.confirmRemoval}>Desvincular número</button></div>
+        <div className="account-phone-actions">{cancel}<button type="button" className="login-button login-primary" disabled={accountBusy} onClick={flow.confirmRemoval}>Desvincular número</button></div>
       </div>}
     </>}
     {generalError && <p role="alert" className="login-error">{generalError}</p>}

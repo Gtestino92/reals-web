@@ -170,7 +170,7 @@ it.each([['PHONE_NUMBER_INVALID', 400, 'Revisá el número'], ['PHONE_NUMBER_UNS
   expect(screen.getByLabelText('Área')).toHaveValue('11');
   expect(factory).not.toHaveBeenCalled();
 });
-it('recovers from a reCAPTCHA failure on the same attempt without another backend attempt', async () => {
+it('recovers from a reCAPTCHA failure on the same attempt with a fresh secondary session and no other backend attempt', async () => {
   send = async () => { throw firebaseError('auth/captcha-check-failed'); };
   await mount();
   route('POST /me/phone-verification/attempts', value(attempt()));
@@ -182,7 +182,9 @@ it('recovers from a reCAPTCHA failure on the same attempt without another backen
   await settle();
   expect(screen.getByLabelText('Código de 6 dígitos')).toBeInTheDocument();
   expect(count('POST /me/phone-verification/attempts')).toBe(1);
-  expect(sessions).toHaveLength(1); expect(sessions[0]!.sendCode).toHaveBeenCalledTimes(2);
+  // The failed session is retired and never reused; the explicit retry uses a fresh one on the same attempt.
+  expect(sessions).toHaveLength(2); expect(sessions[0]!.dispose).toHaveBeenCalled();
+  expect(sessions[0]!.sendCode).toHaveBeenCalledOnce(); expect(sessions[1]!.sendCode).toHaveBeenCalledOnce();
 });
 it.each([
   ['auth/quota-exceeded', 'La verificación por SMS no está disponible temporalmente'],
@@ -593,4 +595,214 @@ it('locks Account navigation during its backend writes without disabling unrelat
   expect(screen.getByLabelText('Código de 6 dígitos')).toBeInTheDocument();
   expect(lock).toHaveBeenLastCalledWith(false);
   expect(button('Volver a Inicio')).toBeEnabled();
+});
+
+// Transient input (R1)
+const entries = () => ({ area: (screen.getByLabelText('Área') as HTMLInputElement).value, local: (screen.getByLabelText('Número') as HTMLInputElement).value });
+const typeNumber = (area = '11', local = '00000042') => {
+  fireEvent.change(screen.getByLabelText('Área'), { target: { value: area } });
+  fireEvent.change(screen.getByLabelText('Número'), { target: { value: local } });
+};
+it('clears typed entries when Account becomes inactive, while the Account DOM stays mounted', async () => {
+  vi.spyOn(controller, 'phoneVerification', 'get').mockReturnValue(factory);
+  route('GET /me/phone-verification', value(unverified), value(unverified));
+  const account = (active: boolean) => <AccountSection controller={controller} disabled={false} onBack={() => {}} phoneActive={active}/>;
+  const view = render(account(true));
+  await settle();
+  fireEvent.click(button('Verificar número'));
+  typeNumber();
+  view.rerender(account(false));
+  await settle();
+  expect(screen.getByRole('heading', { name: 'Verificación telefónica' })).toBeInTheDocument();
+  expect(screen.queryByDisplayValue('00000042')).toBeNull();
+  view.rerender(account(true));
+  await settle();
+  fireEvent.click(button('Verificar número'));
+  expect(entries()).toEqual({ area: '', local: '' });
+});
+it('clears entries on cancellation, after code entry and in a password prompt', async () => {
+  await mount(verified);
+  fireEvent.click(button('Cambiar número'));
+  typeNumber();
+  fireEvent.click(button('Cancelar'));
+  fireEvent.click(button('Cambiar número'));
+  expect(entries()).toEqual({ area: '', local: '' });
+  vi.mocked(controller.primaryAuthentication).mockImplementation(async () => ({ provider: 'password', authTime: now - 900_000 }));
+  typeNumber();
+  fireEvent.click(button('Enviar código'));
+  await settle();
+  fireEvent.change(screen.getByLabelText('Contraseña de Reals'), { target: { value: 'fixture-secret' } });
+  fireEvent.click(button('Cancelar'));
+  expect(screen.queryByDisplayValue('fixture-secret')).toBeNull();
+  fireEvent.click(button('Cambiar número'));
+  expect(entries()).toEqual({ area: '', local: '' });
+});
+it('clears entries after success and a subsequent verification starts empty and completes', async () => {
+  await reachCode();
+  route(completion, value(newStatus('42')), value(newStatus('43')));
+  await typeCode();
+  expect(screen.getByRole('status')).toHaveTextContent('Verificaste tu número.');
+  fireEvent.click(button('Cambiar número'));
+  expect(entries()).toEqual({ area: '', local: '' });
+  route('POST /me/phone-verification/attempts', value(attempt('+5491100000043')));
+  await enterNumber('11', '00000043');
+  expect(calls.filter(call => call.key === 'POST /me/phone-verification/attempts').map(call => call.body)).toEqual([{ phoneNumber: '+5491100000042' }, { phoneNumber: '+5491100000043' }]);
+  expect(screen.getByLabelText('Código de 6 dígitos')).toHaveValue('');
+  await typeCode();
+  expect(screen.getByText(/terminado en 43/)).toBeInTheDocument();
+  expect(sessions).toHaveLength(2);
+});
+it('clears entries after a terminal completion failure', async () => {
+  await reachCode();
+  route(completion, reject(failure(409, 'PHONE_NUMBER_ALREADY_ASSOCIATED')));
+  route('GET /me/phone-verification', value(unverified));
+  await typeCode();
+  expect(screen.getByRole('alert')).toHaveTextContent('Este número no se puede usar con esta cuenta.');
+  fireEvent.click(button('Verificar número'));
+  expect(entries()).toEqual({ area: '', local: '' });
+});
+it('keeps entries through a recoverable error, a number correction and a hidden tab', async () => {
+  await mount();
+  fireEvent.click(button('Verificar número'));
+  route('POST /me/phone-verification/attempts', reject(failure(422, 'PHONE_NUMBER_INVALID')), value(attempt()));
+  await enterNumber();
+  expect(screen.getByRole('alert')).toHaveTextContent('Revisá el número');
+  expect(entries()).toEqual({ area: '11', local: '00000042' });
+  fireEvent.click(button('Enviar código'));
+  await settle();
+  fireEvent.change(screen.getByLabelText('Código de 6 dígitos'), { target: { value: '4702' } });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  document.dispatchEvent(new Event('visibilitychange'));
+  await settle();
+  expect(screen.getByLabelText('Código de 6 dígitos')).toHaveValue('4702');
+  fireEvent.click(button('Cambiar número'));
+  expect(entries()).toEqual({ area: '11', local: '00000042' });
+});
+it('clears entries and restarts ownership for the new identity when the session generation changes', async () => {
+  await mount();
+  fireEvent.click(button('Verificar número'));
+  typeNumber();
+  route('GET /me/phone-verification', value(unverified));
+  generation = 2;
+  act(() => controller.installProfile(controller.snapshot.profile));
+  await settle();
+  expect(screen.queryByLabelText('Área')).toBeNull();
+  expect(count('GET /me/phone-verification')).toBe(2);
+  fireEvent.click(button('Verificar número'));
+  expect(entries()).toEqual({ area: '', local: '' });
+});
+
+// Account mutual exclusion (R3)
+function account(props: Partial<{ onNavigationBlockedChange: (blocked: boolean) => void }> = {}) {
+  vi.spyOn(controller, 'phoneVerification', 'get').mockReturnValue(factory);
+  return render(<AccountSection controller={controller} disabled={false} onBack={() => {}} phoneActive {...props}/>);
+}
+const pendingPassword = () => { const gate = deferred<void>(); vi.spyOn(controller, 'changePassword').mockImplementation(() => gate.promise); return gate; };
+function changePassword() {
+  fireEvent.click(button('Cambiar contraseña de Reals'));
+  const dialog = within(screen.getByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Contraseña actual'), { target: { value: 'fixture-current' } });
+  fireEvent.change(dialog.getByLabelText('Nueva contraseña'), { target: { value: 'fixture-next' } });
+  fireEvent.change(dialog.getByLabelText('Repetir nueva contraseña'), { target: { value: 'fixture-next' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Guardar contraseña' }));
+}
+it('keeps password change and deletion available during number and code entry, and excludes them only during phone writes', async () => {
+  route('GET /me/phone-verification', value(unverified));
+  account();
+  await settle();
+  fireEvent.click(button('Verificar número'));
+  expect(button('Cambiar contraseña de Reals')).toBeEnabled(); expect(button('Eliminar cuenta')).toBeEnabled();
+  const start = deferred<unknown>();
+  route('POST /me/phone-verification/attempts', pending(start));
+  await enterNumber();
+  expect(button('Cambiar contraseña de Reals')).toBeDisabled(); expect(button('Eliminar cuenta')).toBeDisabled();
+  expect(button('Notificaciones')).toBeEnabled(); expect(button('Cerrar sesión')).toBeEnabled();
+  start.resolve(attempt());
+  await settle();
+  expect(screen.getByLabelText('Código de 6 dígitos')).toBeInTheDocument();
+  expect(button('Cambiar contraseña de Reals')).toBeEnabled(); expect(button('Eliminar cuenta')).toBeEnabled();
+});
+it('refuses a password change submitted while a phone completion is pending', async () => {
+  route('GET /me/phone-verification', value(unverified));
+  account();
+  await settle();
+  route('POST /me/phone-verification/attempts', value(attempt()));
+  fireEvent.click(button('Verificar número'));
+  await enterNumber();
+  const proof = deferred<string>(), done = deferred<unknown>();
+  confirm = () => proof.promise;
+  route(completion, pending(done));
+  await typeCode();
+  const password = pendingPassword();
+  fireEvent.click(button('Cambiar contraseña de Reals'));
+  proof.resolve('secondary-token');
+  await settle();
+  changePassword();
+  await settle();
+  expect(controller.changePassword).not.toHaveBeenCalled();
+  expect(within(screen.getByRole('dialog')).getByRole('alert')).toHaveTextContent('Esperá a que termine la verificación telefónica');
+  done.resolve(newStatus('42'));
+  await settle();
+  changePassword();
+  await settle();
+  expect(controller.changePassword).toHaveBeenCalledOnce();
+  password.resolve();
+  await settle();
+});
+it('holds a confirmed proof while a password change is pending and completes it on explicit retry', async () => {
+  route('GET /me/phone-verification', value(unverified));
+  account();
+  await settle();
+  route('POST /me/phone-verification/attempts', value(attempt()));
+  fireEvent.click(button('Verificar número'));
+  await enterNumber();
+  const proof = deferred<string>();
+  confirm = () => proof.promise;
+  await typeCode();
+  const password = pendingPassword();
+  changePassword();
+  await settle();
+  proof.resolve('secondary-token');
+  await settle();
+  expect(count(completion)).toBe(0);
+  expect(screen.getByText('Esperá a que termine la otra operación de tu cuenta e intentá de nuevo.')).toBeInTheDocument();
+  expect(button('Reintentar')).toBeDisabled();
+  password.resolve();
+  await settle();
+  route(completion, value(newStatus('42')));
+  fireEvent.click(button('Reintentar'));
+  await settle();
+  expect(calls.filter(call => call.key === completion).map(call => call.body)).toEqual([{ idToken: 'secondary-token' }]);
+  expect(screen.getByText('Verificaste tu número.')).toBeInTheDocument();
+  expect(screen.getByText('Contraseña actualizada.')).toBeInTheDocument();
+});
+it('does not start phone reauthentication or removal while an account deletion is pending or uncertain', async () => {
+  vi.mocked(controller.primaryAuthentication).mockImplementation(async () => ({ provider: 'password', authTime: now - 900_000 }));
+  route('GET /me/phone-verification', value(verified));
+  account();
+  await settle();
+  fireEvent.click(button('Desvincular número'));
+  fireEvent.click(within(screen.getByRole('region', { name: 'Verificación telefónica' })).getByRole('button', { name: 'Desvincular número' }));
+  await settle();
+  fireEvent.change(screen.getByLabelText('Contraseña de Reals'), { target: { value: 'fixture-secret' } });
+  const deletion = deferred<unknown>();
+  route('DELETE /me', pending(deletion));
+  fireEvent.click(button('Eliminar cuenta'));
+  fireEvent.click(button('Programar eliminación'));
+  await settle();
+  expect(button('Confirmar')).toBeDisabled();
+  fireEvent.submit(screen.getByRole('form', { name: 'Confirmar contraseña' }));
+  await settle();
+  expect(controller.reauthenticatePrimary).not.toHaveBeenCalled();
+  deletion.reject(new ApiError('network'));
+  await settle();
+  expect(button('Consultar estado de la cuenta')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Contraseña de Reals'), { target: { value: 'fixture-secret' } });
+  fireEvent.submit(screen.getByRole('form', { name: 'Confirmar contraseña' }));
+  await settle();
+  expect(controller.reauthenticatePrimary).not.toHaveBeenCalled();
+  expect(screen.getByText('Esperá a que termine la otra operación de tu cuenta e intentá de nuevo.')).toBeInTheDocument();
+  expect(count('DELETE /me/phone-verification')).toBe(0);
 });

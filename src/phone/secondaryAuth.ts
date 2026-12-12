@@ -1,4 +1,4 @@
-import { deleteApp, initializeApp } from 'firebase/app';
+import { deleteApp, getApps, initializeApp } from 'firebase/app';
 import type { FirebaseApp, FirebaseOptions } from 'firebase/app';
 import { inMemoryPersistence, initializeAuth, RecaptchaVerifier, signInWithPhoneNumber, signOut } from 'firebase/auth';
 import type { Auth, ConfirmationResult } from 'firebase/auth';
@@ -14,6 +14,10 @@ import type { Auth, ConfirmationResult } from 'firebase/auth';
  *   after the previous app was signed out and deleted, so initialization and deletion never overlap.
  * - The secondary ID token is returned to the caller for the completion body only; it is never installed
  *   into the ordinary API client.
+ * - A partially initialized or incompletely retired instance is never reused: a failed Auth initialization
+ *   retires the session (deleting the owned app), and a new session refuses to start while an app with the
+ *   reserved name is still registered, because Firebase would silently return that existing app and Auth.
+ *   Only the reserved secondary name is ever deleted; the primary `[DEFAULT]` app is never touched.
  */
 export const phoneAppName = 'reals-phone-verification';
 
@@ -28,6 +32,8 @@ export interface PhoneAuthSession {
 export type PhoneAuthFactory = () => PhoneAuthSession;
 
 const stale = () => new DOMException('Verificación telefónica obsoleta', 'AbortError');
+const notRetired = () => Object.assign(new Error('Secondary phone app still registered'), { code: 'phone/secondary-not-retired' });
+const registered = () => getApps().find(app => app.name === phoneAppName);
 let retiring: Promise<void> = Promise.resolve();
 let live: SecondaryPhoneSession | null = null;
 
@@ -46,11 +52,24 @@ class SecondaryPhoneSession implements PhoneAuthSession {
     this.ready ??= (async () => {
       await retiring;
       this.check();
+      const leftover = registered();
+      if (leftover) {
+        // Retirement did not complete (or something else registered the name): discard, never reuse.
+        try { await deleteApp(leftover); } catch { /* checked below */ }
+        this.check();
+        if (registered()) throw notRetired();
+      }
       const app = initializeApp(this.options, phoneAppName);
       this.app = app;
-      const auth = initializeAuth(app, { persistence: inMemoryPersistence });
-      auth.languageCode = 'es';
-      return auth;
+      try {
+        const auth = initializeAuth(app, { persistence: inMemoryPersistence });
+        auth.languageCode = 'es';
+        return auth;
+      } catch (error) {
+        // The app exists without a usable in-memory Auth: retire this session, which deletes the app.
+        void this.dispose();
+        throw error;
+      }
     })();
     return this.ready;
   }
@@ -64,20 +83,21 @@ class SecondaryPhoneSession implements PhoneAuthSession {
     const auth = await this.open();
     this.check();
     this.confirmation = undefined;
-    if (!this.verifier) {
-      // A fresh child keeps the caller's container empty and lets a retry render a new widget.
-      const widget = document.createElement('div');
-      host.appendChild(widget);
-      this.widget = widget;
-      this.verifier = new RecaptchaVerifier(auth, widget, { size: 'invisible' });
-    }
     try {
+      if (!this.verifier) {
+        // A fresh child keeps the caller's container empty and lets a retry render a new widget. A
+        // constructor failure removes the child below.
+        const widget = document.createElement('div');
+        host.appendChild(widget);
+        this.widget = widget;
+        this.verifier = new RecaptchaVerifier(auth, widget, { size: 'invisible' });
+      }
       const confirmation = await signInWithPhoneNumber(auth, phoneNumber, this.verifier);
       this.check();
       this.confirmation = confirmation;
     } catch (error) {
-      this.check();
       this.clearVerifier();
+      this.check();
       throw error;
     }
   }
@@ -102,10 +122,12 @@ class SecondaryPhoneSession implements PhoneAuthSession {
     this.clearVerifier();
     this.done = retiring = retiring.then(async () => {
       if (!ready) return;
-      let auth: Auth;
-      try { auth = await ready; } catch { return; }
-      try { await signOut(auth); } catch { /* deletion below still discards the in-memory user */ }
-      try { if (this.app) await deleteApp(this.app); } catch { /* best effort; a later session waits for this */ }
+      // Settles even when initialization failed part-way: an app created before an Auth failure is still owned.
+      const auth = await ready.catch(() => undefined);
+      if (auth) { try { await signOut(auth); } catch { /* deletion below still discards the in-memory user */ } }
+      // deleteApp unregisters the name before its provider cleanup, so a rejection here cannot leave the app
+      // reusable; a later session still verifies the name is free before initializing.
+      if (this.app) { try { await deleteApp(this.app); } catch { /* checked by the next session */ } }
     });
     return this.done;
   }
