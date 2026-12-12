@@ -1,6 +1,8 @@
 import { appCheckTokens } from './appCheck';
 import type { AppCheckTokenProvider } from './appCheck';
-import { isLocalVite, missingFirebaseSettings, resolveEnvironment } from '../config/environment';
+import { isLocalVite, missingFirebaseSettings, phoneVerificationEnabled, resolveEnvironment } from '../config/environment';
+import { phoneAuthFactory } from '../phone/secondaryAuth';
+import type { PhoneAuthFactory } from '../phone/secondaryAuth';
 import type { TabOwnershipManager } from '../tabs/TabOwnershipManager';
 import { getApps, initializeApp } from 'firebase/app';
 import { browserLocalPersistence, browserSessionPersistence, setPersistence, browserPopupRedirectResolver, createUserWithEmailAndPassword, GoogleAuthProvider, initializeAuth, onAuthStateChanged, sendEmailVerification, signInWithEmailAndPassword, signInWithPopup, signOut, EmailAuthProvider, reauthenticateWithCredential, reauthenticateWithPopup, getIdTokenResult, updatePassword } from 'firebase/auth';
@@ -8,9 +10,16 @@ import type { User } from 'firebase/auth';
 
 export type Identity = Pick<User, 'uid' | 'emailVerified' | 'getIdToken' | 'reload'> & Partial<Pick<User, 'providerData'>>;
 export interface GoogleContext { provider: string | null; authTime: number }
+/** Primary sign-in method used to reauthenticate. Refreshing an ID token is never reauthentication. */
+export type PrimaryReauthentication = { method: 'google' } | { method: 'password'; password: string };
 export interface AuthService {
   googleContext?: (identity: Identity) => Promise<GoogleContext>;
   reauthenticateGoogle?: (identity: Identity) => Promise<void>;
+  /** Current primary token claims without forcing a refresh. */
+  authenticationContext?: (identity: Identity) => Promise<GoogleContext>;
+  reauthenticatePassword?: (identity: Identity, password: string) => Promise<void>;
+  /** Present only when DEV phone verification is enabled for this build. */
+  phoneVerification?: PhoneAuthFactory;
   appCheckToken?: AppCheckTokenProvider;
   observe: (next: (user: Identity | null) => void, error: (error: unknown) => void) => () => void;
   signIn: (email: string, password: string, keepSignedIn: boolean) => Promise<Identity>;
@@ -31,7 +40,9 @@ export function configureFirebase(env: ImportMetaEnv = import.meta.env, ownershi
     return { error: 'Firebase no está configurado. Completá .env.local con la configuración Web del proyecto local y reiniciá Vite. Consultá docs/local-development.md.' };
   }
   try {
-    const app = getApps()[0] ?? initializeApp({ apiKey: env.VITE_FIREBASE_API_KEY, authDomain: env.VITE_FIREBASE_AUTH_DOMAIN, projectId: env.VITE_FIREBASE_PROJECT_ID, appId: env.VITE_FIREBASE_APP_ID });
+    const options = { apiKey: env.VITE_FIREBASE_API_KEY, authDomain: env.VITE_FIREBASE_AUTH_DOMAIN, projectId: env.VITE_FIREBASE_PROJECT_ID, appId: env.VITE_FIREBASE_APP_ID };
+    // Only the default app is primary; the named phone-verification app is never reused here.
+    const app = getApps().find(candidate => candidate.name === '[DEFAULT]') ?? initializeApp(options);
     const auth = initializeAuth(app, { persistence: [browserSessionPersistence, browserLocalPersistence], popupRedirectResolver: browserPopupRedirectResolver });
     let googleSessionReady = false;
     let authRevision = 0;
@@ -66,6 +77,27 @@ export function configureFirebase(env: ImportMetaEnv = import.meta.env, ownershi
       localVerification: localVerificationEnabled(env, window.location.hostname),
       service: {
         appCheckToken: appCheckTokens(app, env),
+        ...(phoneVerificationEnabled(env) ? { phoneVerification: phoneAuthFactory(options) } : {}),
+        authenticationContext: async identity => {
+          const check = checkpoint(), user = auth.currentUser;
+          if (!user || user.uid !== identity.uid) throw new DOMException('Sesión obsoleta', 'AbortError');
+          const result = await getIdTokenResult(user);
+          check();
+          if (auth.currentUser !== user) throw new DOMException('Sesión obsoleta', 'AbortError');
+          return { provider: result.signInProvider, authTime: Date.parse(result.authTime) };
+        },
+        reauthenticatePassword: async (identity, password) => {
+          const check = checkpoint(), user = auth.currentUser;
+          const valid = () => auth.currentUser === user && user?.uid === identity.uid;
+          if (!user || !valid() || !user.email || !user.providerData.some(p => p.providerId === 'password')) throw new Error('Método de acceso no disponible.');
+          await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, password));
+          check();
+          if (!valid()) throw new DOMException('Sesión obsoleta', 'AbortError');
+          // Install the token carrying the new auth_time before any request uses it.
+          await user.getIdToken(true);
+          check();
+          if (!valid()) throw new DOMException('Sesión obsoleta', 'AbortError');
+        },
         googleContext: async identity => {
           const check = checkpoint(), user = auth.currentUser;
           if (!user || user.uid !== identity.uid) throw new DOMException('Sesión obsoleta', 'AbortError');

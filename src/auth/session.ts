@@ -7,7 +7,7 @@ import type { TabOwnershipManager } from '../tabs/TabOwnershipManager';
 import { ApiClient, ApiError, DeletedAccountError, object, parseUser } from './api';
 import type { BackendUser, Profile, HistoryAccessListener } from './api';
 import { errorCode, isRateLimitResponse, safeMessage, terminalCodes, verificationErrorMessage, verificationRateLimited } from './errors';
-import type { AuthService, Identity } from './firebase';
+import type { AuthService, GoogleContext, Identity, PrimaryReauthentication } from './firebase';
 import type { LoginErrorOwner } from './LoginScreen';
 
 type Phase = 'checking' | 'login' | 'authenticating' | 'loading' | 'ready' | 'restricted' | 'recoverable' | 'signingOut' | 'deletionRecovery' | 'temporarySuspension' | 'permanentAppeal';
@@ -247,6 +247,30 @@ export class SessionController {
       await this.auth.changePassword(user, current, next);
       if (!this.current(generation)) throw new DOMException('Sesión obsoleta', 'AbortError');
     } finally { if (this.current(generation)) this.locked = false; }
+  };
+  /** DEV phone verification factory; absent when the build does not enable the feature. */
+  get phoneVerification() { return this.auth.phoneVerification; }
+  /** Current primary sign-in provider and auth_time from the cached primary token (no refresh). */
+  primaryAuthentication = async (): Promise<GoogleContext> => {
+    const generation = this.generation, user = this.user;
+    if (!this.available() || !user || this.snapshot.phase !== 'ready' || !this.auth.authenticationContext) throw new DOMException('Sesión obsoleta', 'AbortError');
+    const context = await this.auth.authenticationContext(user);
+    if (!this.current(generation) || this.user !== user) throw new DOMException('Sesión obsoleta', 'AbortError');
+    return context;
+  };
+  /**
+   * Reauthenticates the current primary identity. Google opens its popup synchronously from the caller's
+   * click; nothing is awaited first. The password is used once and never retained.
+   */
+  reauthenticatePrimary = (credential: PrimaryReauthentication): Promise<void> => {
+    const generation = this.generation, user = this.user;
+    if (!this.available() || !user || this.snapshot.phase !== 'ready') return Promise.reject(new DOMException('Sesión obsoleta', 'AbortError'));
+    // Never overlaps a credential operation owned here (for example a password change).
+    if (this.locked) return Promise.reject(new Error('Hay otra operación de la cuenta en curso.'));
+    const pending = credential.method === 'google'
+      ? this.auth.reauthenticateGoogle?.(user) ?? Promise.reject(new Error('Google no está disponible.'))
+      : this.auth.reauthenticatePassword?.(user, credential.password) ?? Promise.reject(new Error('Método de acceso no disponible.'));
+    return pending.then(() => { if (!this.current(generation) || this.user !== user) throw new DOMException('Sesión obsoleta', 'AbortError'); });
   };
   installProfile = (profile: Profile | null) => { if (this.available() && this.snapshot.phase === 'ready') this.install({ profile }); };
   subscribe = (listener: () => void) => {

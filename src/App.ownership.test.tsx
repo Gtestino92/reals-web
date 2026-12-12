@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TabOwnershipManager } from './tabs/TabOwnershipManager';
 const sdk = vi.hoisted(() => ({
-  app: {}, apps: [] as object[], auth: { currentUser: null },
+  app: { name: '[DEFAULT]' }, apps: [] as object[], auth: { currentUser: null },
   initializeApp: vi.fn(), initializeAuth: vi.fn(), onAuthStateChanged: vi.fn(),
   setPersistence: vi.fn(), signInWithEmailAndPassword: vi.fn(), createUserWithEmailAndPassword: vi.fn(), signInWithPopup: vi.fn(),
 }));

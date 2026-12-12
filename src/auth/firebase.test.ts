@@ -3,12 +3,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Identity } from './firebase';
 const sdk = vi.hoisted(() => ({
   auth: { currentUser: null as Identity | null },
-  initializeApp: vi.fn(() => ({})), initializeAuth: vi.fn(), onAuthStateChanged: vi.fn(),
+  initializeApp: vi.fn(() => ({})), getApps: vi.fn((): { name: string }[] => []), initializeAuth: vi.fn(), onAuthStateChanged: vi.fn(),
   setPersistence: vi.fn<(_auth: unknown, persistence: string) => Promise<void>>(), signInWithEmailAndPassword: vi.fn(),
   createUserWithEmailAndPassword: vi.fn(), signInWithPopup: vi.fn(), sendEmailVerification: vi.fn(), signOut: vi.fn(),
   reauthenticateWithPopup: vi.fn(), getIdTokenResult: vi.fn(), reauthenticateWithCredential: vi.fn(), updatePassword: vi.fn(), EmailAuthProvider: { credential: vi.fn() },
 }));
-vi.mock('firebase/app', () => ({ getApps: () => [], initializeApp: sdk.initializeApp }));
+vi.mock('firebase/app', () => ({ getApps: sdk.getApps, initializeApp: sdk.initializeApp, deleteApp: vi.fn() }));
 vi.mock('firebase/auth', () => ({ ...sdk, browserLocalPersistence: 'local', browserSessionPersistence: 'session', browserPopupRedirectResolver: 'popup', GoogleAuthProvider: class {} }));
 import { configureFirebase, localVerificationEnabled } from './firebase';
 const env = { DEV: true, MODE: 'test', PROD: false, BASE_URL: '/', SSR: false, VITE_FIREBASE_API_KEY: 'fake-key', VITE_FIREBASE_AUTH_DOMAIN: 'fake.firebaseapp.com', VITE_FIREBASE_PROJECT_ID: 'fake', VITE_FIREBASE_APP_ID: 'fake-app' };
@@ -61,7 +61,7 @@ it.each(['failure', 'identity-switch'])('never updates password after reauthenti
   expect(sdk.updatePassword).not.toHaveBeenCalled();
 });
 beforeEach(() => {
-  vi.resetAllMocks(); sdk.auth.currentUser = null;
+  vi.resetAllMocks(); sdk.auth.currentUser = null; sdk.getApps.mockReturnValue([]);
   sdk.initializeAuth.mockReturnValue(sdk.auth);
   sdk.setPersistence.mockResolvedValue(undefined);
   sdk.onAuthStateChanged.mockImplementation((_auth, callback) => { observer = callback; return unsubscribe; });
@@ -244,4 +244,38 @@ it('discards obsolete observer deliveries after sign-out and after a subsequent 
   observer(user); observer(null); await flush();
   expect(next.mock.calls).toEqual([[null], [replacement]]);
   expect(sdk.signOut).toHaveBeenCalledOnce();
+});
+
+const passwordIdentity = () => ({ ...user, email: 'fixture@example.com', providerData: [{ providerId: 'password', uid: 'f', displayName: null, email: null, phoneNumber: null, photoURL: null }] });
+it('creates only the primary app at startup and exposes the phone factory only on explicit opt-in', () => {
+  expect(service().phoneVerification).toBeUndefined();
+  const setup = configureFirebase({ ...env, VITE_PHONE_VERIFICATION_ENABLED: 'true' });
+  if (!('service' in setup)) throw new Error('configuration');
+  expect(typeof setup.service.phoneVerification).toBe('function');
+  expect(sdk.initializeApp.mock.calls.every(call => (call as unknown[]).length === 1)).toBe(true);
+});
+it('keeps the default app as primary even when the named phone app exists', () => {
+  const primary = { name: '[DEFAULT]' };
+  sdk.getApps.mockReturnValue([{ name: 'reals-phone-verification' }, primary]);
+  service();
+  expect(sdk.initializeApp).not.toHaveBeenCalled();
+  expect(sdk.initializeAuth).toHaveBeenCalledWith(primary, expect.anything());
+});
+it('reads the primary sign-in context from the cached token without forcing a refresh', async () => {
+  sdk.auth.currentUser = user;
+  sdk.getIdTokenResult.mockResolvedValue({ signInProvider: 'password', authTime: 'Sat, 12 Dec 2026 10:00:00 GMT' });
+  await expect(service().authenticationContext!(user)).resolves.toEqual({ provider: 'password', authTime: Date.parse('2026-12-12T10:00:00Z') });
+  expect(sdk.getIdTokenResult).toHaveBeenCalledExactlyOnceWith(user);
+});
+it('reauthenticates the primary password identity, installs a fresh token and never changes the password', async () => {
+  const identity = passwordIdentity();
+  sdk.auth.currentUser = identity;
+  sdk.EmailAuthProvider.credential.mockReturnValue({ providerId: 'password' });
+  await service().reauthenticatePassword!(identity, 'fixture-secret');
+  expect(sdk.EmailAuthProvider.credential).toHaveBeenCalledExactlyOnceWith('fixture@example.com', 'fixture-secret');
+  expect(sdk.reauthenticateWithCredential).toHaveBeenCalledExactlyOnceWith(identity, { providerId: 'password' });
+  expect(user.getIdToken).toHaveBeenCalledWith(true);
+  expect(sdk.updatePassword).not.toHaveBeenCalled();
+  sdk.reauthenticateWithCredential.mockImplementationOnce(async () => { sdk.auth.currentUser = { ...user, uid: 'different' }; });
+  await expect(service().reauthenticatePassword!(identity, 'fixture-secret')).rejects.toMatchObject({ name: 'AbortError' });
 });

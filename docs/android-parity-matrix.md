@@ -34,6 +34,7 @@ Typecheck, build and mocked tests never establish physical parity. Android refer
 13. [Shared chat behavior: delivery, focus, layout and terminal navigation](#13-shared-chat-behavior-delivery-focus-layout-and-terminal-navigation)
 14. [Shared contacts (deliberate Web-first feature)](#14-shared-contacts-deliberate-web-first-feature)
 15. [Administrative backoffice](#15-administrative-backoffice)
+16. [Phone verification (deliberate Web-first feature)](#16-phone-verification-deliberate-web-first-feature)
 
 ## 1. Platform, build, environment and browser integration
 
@@ -757,3 +758,23 @@ Web-only administrative surface: Google-eligible operators pass backend TOTP to 
 - Live Firebase/backend admin flows, live signed photo media and appeal approvals: not verified. MFA device autofill and assistive technology: physical QA pending.
 
 **History:** [Administrative backoffice (2026-11-09)](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/android-parity-matrix.md#administrative-backoffice-2026-11-09), [Administrative MFA integration (Web-specific)](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/android-parity-matrix.md#administrative-mfa-integration-web-specific), [Reals / Admin mode switcher (confirmed retention policy)](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/android-parity-matrix.md#reals--admin-mode-switcher-confirmed-retention-policy), [Header entry, MFA modal, recovery controls and login continuity](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/android-parity-matrix.md#header-entry-mfa-modal-recovery-controls-and-login-continuity), [Foreground continuity, login bounds and OTP feedback (base `25950ae`)](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/android-parity-matrix.md#foreground-continuity-login-bounds-and-otp-feedback-base-25950ae).
+
+## 16. Phone verification (deliberate Web-first feature)
+
+Optional possession verification of one phone number from Cuenta (PHONE-01-W). Android has no phone verification (no phone, verification or Firebase phone-auth code in `../reals-app` at `68a0ab1`). Native Android implementation is deferred by product decision, so this is an explicit parity exception: rows record Web-first completeness, and Android was not modified. Backend contract: `reals-backend` `feature/phone-verification` at `279aa76` ([handoff](../../reals-backend/docs/phone-verification.md) section 11). Web: [src/phone/](../src/phone/) ([PhoneVerification](../src/phone/PhoneVerification.tsx), [flow](../src/phone/flow.ts), [secondaryAuth](../src/phone/secondaryAuth.ts), [contracts](../src/phone/contracts.ts)), [AccountSection](../src/home/AccountSection.tsx). Ownership and async matrix: [frontend-architecture.md](frontend-architecture.md#phone-verification-phone-01-w); configuration: [deployment.md](deployment.md#phone-verification-dev-only).
+
+| Behavior | Android reference | Web implementation | Parity | Evidence | Outstanding / exception |
+| --- | --- | --- | --- | --- | --- |
+| Status in Cuenta | None (`HomeAccountSection.kt` has no phone entry) | Masked status (country, last two digits), hidden when unavailable without an association, removal kept while unavailable | COMPLETE — Web-first, DEV-only | unit (`src/phone/PhoneVerification.test.tsx`) | Hosted DEV not verified |
+| Number entry and Firebase code | None | Argentine area code and number fields (other advertised countries: international field), backend-normalized E.164 passed to an in-memory secondary Firebase app, invisible reCAPTCHA, code entry with resend cooldown and attempt countdown | COMPLETE — Web-first | unit with mocked Firebase SDK (`secondaryAuth.test.ts`) and mocked sessions | Real reCAPTCHA, SMS/test-number delivery, OTP autofill and mobile keyboards not verified |
+| Replacement and removal with recent primary authentication | None | Password field or Google popup, one retry, association preserved on failure or cancellation | COMPLETE — Web-first | unit | Live Google/password reauthentication against DEV not verified |
+| Lifecycle and recovery | None | Cancellation without backend calls, cleanup on leaving Cuenta, unmount and identity change, lost acknowledgement reconciled from status, silent resume | COMPLETE — Web-first | unit | Physical background/resume and installed PWA not verified |
+
+**Deliberate browser exceptions**
+
+- The whole feature is Web-first with no Android counterpart (developer decision). The Google popup, reCAPTCHA challenge and SMS delivery are provider-owned.
+
+**Open items**
+
+- Production release gate: the feature is refused for `prod` builds until the backend production blockers are resolved ([pending work](pending-work.md#release-gates-and-hardening)).
+- Android implementation deferred (Android-owned).
