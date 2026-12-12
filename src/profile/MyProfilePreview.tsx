@@ -68,7 +68,7 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
     {!!identity && !visible && !error && <ProfilePlaceholder label="Cargando perfil…"/>}
     {visible && <>
       {visible.status !== 'ACTIVE' && <p className="home-description">Tu perfil está en borrador. Esta vista previa no lo activa.</p>}
-      <h3>{visible.profile.displayName}<PhoneVerificationBadge key={identity} owner phoneVerified={visible.profile.phoneVerified}/>, {visible.profile.age}</h3>
+      <h3>{visible.profile.displayName}, {visible.profile.age}<PhoneVerificationBadge key={identity} owner phoneVerified={visible.profile.phoneVerified}/></h3>
       <PublicProfileView profile={visible.profile} selected={selected} onSelect={setSelected} retryEpoch={visible.epoch} onRetry={() => setEpoch(e => e+1)}/>
     </>}
   </section>;
