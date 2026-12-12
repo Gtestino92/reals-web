@@ -1,19 +1,48 @@
-.phone-badge-name { display: flex; align-items: center; min-width: 0; }
-.phone-badge-name h2 { min-width: 0; }
+.phone-badge-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.phone-badge-name h2 {
+  min-width: 0;
+  margin: 0;
+}
+
 .phone-badge {
   flex: none;
   display: inline-grid;
   place-items: center;
   vertical-align: middle;
-  margin-inline-start: 2px;
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
+  border-radius: 999px;
   background: transparent;
   color: var(--color-primary);
+  opacity: .92;
   cursor: pointer;
 }
+
+.phone-badge svg {
+  display: block;
+  width: 18px;
+  height: 18px;
+}
+
+.phone-badge:hover,
+.phone-badge[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.phone-badge:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .phone-badge-info {
   position: fixed;
   z-index: 20;
@@ -28,4 +57,12 @@
   line-height: 1.4;
   box-shadow: 0 4px 16px #0003;
 }
-.phone-badge-info strong { display: block; }
+
+.phone-badge-info strong {
+  display: block;
+}
+
+.phone-badge,
+.first-chat button.phone-badge {
+  margin-inline-start: 8px;
+}
