@@ -1,4 +1,5 @@
 // Run with local Vite on port 5174. Exercise the actual Preferencias route.
+import { assertSwitchCentered } from './switch-geometry.mjs';
 import assert from 'node:assert/strict';
 import { withIdentityChrome } from './identity-chrome.mjs';
 
@@ -14,7 +15,7 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     throw Error(expression);
   };
   for (const width of [320, 1280]) for (const theme of ['light', 'dark']) {
-    await call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: width < 768 });
+    await call('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: width === 1280 ? 1.25 : 1, mobile: width < 768 });
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] });
     await call('Page.navigate', { url: base });
     await wait("document.readyState === 'complete' && !!document.querySelector('#root')");
@@ -46,9 +47,10 @@ await withIdentityChrome(async ({ call, evaluate }) => {
           case '/legal/documents/current': return {documents:[]};
           case '/me/home/snapshot': return {home,profile,statusBefore:{version:1,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()},nextRefreshAt:null,reconciled:true};
           case '/me/home': return home;
-          case '/me/phone-verification': return { available:true, verified:false, verifiedPhoneRankingBenefitAvailable:true,
-            provider:null, verifiedAt:null, countryCode:null, lastDigits:null, supportedCountries:['AR'],
+          case '/me/phone-verification': return { available:true, verified:!!window.verifiedAssociation, verifiedPhoneRankingBenefitAvailable:true,
+            ...(window.verifiedAssociation ? {provider:'FIREBASE', verifiedAt:'2026-01-01T00:00:00Z',countryCode:'AR',lastDigits:'12'} : {}), supportedCountries:['AR'],
             recentAuthenticationRequired:false, recentAuthenticationMaxAgeSeconds:300, attemptTtlSeconds:600 };
+          case '/me/profile/match-filters': Object.assign(profile, body); return profile;
           case '/me/profile': return profile;
           case '/me/matchmaking-preferences':
             if (body) preferVerifiedPhone = body.preferVerifiedPhone;
@@ -62,6 +64,20 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await wait('!!' + entry);
     await wait("[...document.querySelectorAll('button')].some(b => b.textContent === 'Buscar chat' && !b.disabled)");
     assert.equal(await evaluate("calls.some(([p])=>p.endsWith('/matchmaking-preferences'))"), false);
+    await evaluate('window.verifiedAssociation = ' + (theme === 'dark'));
+    await evaluate("document.querySelector('button[aria-label=Cuenta]').click()");
+    const phoneEntry = "document.querySelector('[data-phone-entry]')";
+    await wait(phoneEntry + '?.getClientRects().length');
+    const row = await evaluate(`(() => {
+      const button = ${phoneEntry}, label = button.firstElementChild.getBoundingClientRect();
+      const status = button.lastElementChild.getBoundingClientRect();
+      return { text:button.lastElementChild.innerText, horizontal:label.right <= status.left, fits:status.right <= innerWidth };
+    })()`);
+    assert.ok(row.fits && row.horizontal, JSON.stringify(row));
+    assert.ok(row.text.includes(theme === 'dark' ? 'Verificado' : 'Sin verificar'));
+    await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Volver a Inicio' && b.getClientRects().length).click()");
+    await wait('!!' + entry);
+    await evaluate('window.verifiedAssociation = false');
     await evaluate('window.held = {}; window.delayReads = true');
     await evaluate(entry + '.click()');
     await wait('Object.keys(held).length === 2');
@@ -79,6 +95,7 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await wait("[...document.forms].some(form => form.getClientRects().length && form.getAttribute('aria-label') === 'Preferencias de búsqueda')");
     await call('Input.dispatchKeyEvent', {type:'keyDown',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
     await call('Input.dispatchKeyEvent', {type:'keyUp',key:'Tab',code:'Tab',windowsVirtualKeyCode:9});
+    if (width === 1280) await evaluate("document.body.style.zoom = 1.25");
     const metrics = await evaluate(`(() => {
       const input = ${input};
       input.scrollIntoView({block:'center'});
@@ -88,7 +105,10 @@ await withIdentityChrome(async ({ call, evaluate }) => {
       return { w:target.width,h:target.height,hit:rect.height,align:copy.right <= target.left, fits:rect.right <= innerWidth,
         outline:style.outlineStyle, color:style.backgroundColor,x:target.x+target.width/2,y:target.y+target.height/2 };
     })()`);
-    assert.equal(metrics.w, 52); assert.equal(metrics.h, 32);
+    await assertSwitchCentered(call, '.search-preference input');
+    assert.ok(await evaluate("[...document.querySelectorAll('h3')].filter(h => h.getClientRects().length && h.textContent === 'Preferencias de búsqueda').length === 1"));
+    assert.ok(await evaluate("(() => { const h = document.querySelector('.onboarding > .home-heading'); return Math.abs(h.getBoundingClientRect().right - h.querySelector('button').getBoundingClientRect().right) < 1; })()"));
+    assert.equal(metrics.w, width === 1280 ? 65 : 52); assert.equal(metrics.h, width === 1280 ? 40 : 32);
     assert.ok(metrics.hit >= 48 && metrics.align && metrics.fits, JSON.stringify(metrics));
     assert.equal(metrics.outline, 'solid');
     if (width === 320) {
@@ -100,6 +120,7 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     }
     await wait(input + '.checked');
     await new Promise(resolve => setTimeout(resolve, 180));
+    await assertSwitchCentered(call, '.search-preference input');
     assert.notEqual(await evaluate('getComputedStyle('+input+').backgroundColor'), metrics.color);
     assert.equal(await evaluate("calls.filter(([,method])=>method==='PUT').length"), 1);
     await evaluate("[...document.querySelectorAll('button')].find(b => b.textContent === 'Volver a Inicio' && b.getClientRects().length).click()");
@@ -114,10 +135,12 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await evaluate('window.delayReads = false; window.unverified = true; document.dispatchEvent(new Event("visibilitychange"))');
     const verify = "document.querySelector('[data-verify-preference]')";
     await wait('!!' + verify);
+    await new Promise(resolve => setTimeout(resolve, 160));
+    await assertSwitchCentered(call, '.search-preference input');
     assert.ok(await evaluate(input + '.disabled && !' + input + '.checked'));
     assert.ok(await evaluate('Number(getComputedStyle(' + input + ').opacity) < 1'));
     assert.ok(await evaluate("document.querySelector('.search-preference .notification-description').getBoundingClientRect().right <= innerWidth"));
-    assert.ok(await evaluate("document.body.innerText.includes('Descartar preferencia guardada')"));
+    assert.ok(await evaluate("!document.body.innerText.includes('Descartar preferencia guardada')"));
     assert.ok(await evaluate(verify + '.getBoundingClientRect().height >= 44'));
     assert.ok(await evaluate("document.body.innerText.includes('Tu preferencia está guardada y volverá a aplicarse')"));
     const countReads = "calls.filter(([p])=>p.endsWith('/matchmaking-preferences')).length";
@@ -133,6 +156,15 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await evaluate('window.unverified = false; document.dispatchEvent(new Event("visibilitychange"))');
     await wait(input + '?.checked && !' + input + '.disabled');
     assert.ok(await evaluate('document.activeElement === ' + input));
+    await call('Emulation.setEmulatedMedia', { features:[{name:'forced-colors',value:'active'}, {name:'prefers-reduced-motion',value:'reduce'}] });
+    assert.equal(await evaluate('getComputedStyle(' + input + ', "::before").display'), 'none');
+    assert.equal(await evaluate('getComputedStyle(' + input + ').transitionDuration'), '0s');
+    const form = "document.querySelector('form[aria-label=\"Preferencias de búsqueda\"]')";
+    await evaluate(form + ".querySelector('input[type=checkbox]:not(:checked)').click()");
+    await evaluate(form + ".querySelector('select').selectedIndex = 1; " + form + ".querySelector('select').dispatchEvent(new Event('change', {bubbles:true}))");
+    await evaluate(form + ".querySelector('button[type=submit]').click()");
+    await wait("calls.some(([p,m]) => p === '/me/profile/match-filters' && m === 'PUT')");
+    assert.equal(await evaluate("calls.filter(([p,m]) => p === '/me/matchmaking-preferences' && m === 'PUT').length"), 1);
     console.log(width, theme, metrics);
   }
 });

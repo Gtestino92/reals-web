@@ -1,4 +1,5 @@
 // Start local Vite on 5174. Uses the real account flow and a synthetic API.
+import { assertSwitchCentered } from './switch-geometry.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { withIdentityChrome } from './identity-chrome.mjs';
@@ -77,6 +78,7 @@ await withIdentityChrome(async ({ call, evaluate }) => {
   const open = async () => {
     await button('Cuenta'); await button('Notificaciones');
     await wait("document.querySelectorAll('.account-notifications [role=switch]').length === 5", 'five Web switches');
+    await assertSwitchCentered(call, '.account-notifications [role=switch]');
   };
   const screenshot = async name => {
     const { data } = await call('Page.captureScreenshot', { format: 'png' });
@@ -110,7 +112,7 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await wait(`document.title === '(2) Reals' && document.querySelector('link[sizes="32x32"]').href.startsWith('data:image/png;')`, 'two unread and a favicon badge');
     const oldIcon = await evaluate(`document.querySelector('link[sizes="32x32"]').href`);
 
-    for (let i = 0; i < 3; i++) await press('Tab', 'Tab', 9);
+    for (let i = 0; i < 2; i++) await press('Tab', 'Tab', 9);
     assert.ok(await evaluate("document.activeElement.matches('[role=switch]:focus-visible') && document.activeElement.labels[0].textContent.includes('Revisión visual')"));
     await press(' ', 'Space', 32);
     await wait("document.title === '(1) Reals'", 'category filtered title');

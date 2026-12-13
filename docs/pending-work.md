@@ -8,6 +8,7 @@ Status vocabulary: **physical QA pending**, **open** (work or investigation not 
 
 | ID | Item | Status | Details |
 | --- | --- | --- | --- |
+| WEB-PHONE-UX-03 | Windows display scaling, Android touch layout and screen-reader review of Preferences, Account and Home invitation | Physical QA pending | [testing](testing.md#verified-phone-search-preference) |
 | M5–M10 | M6 Second Chat absolute-expiry warning, M7 available audio quota, M8 preview horizontal overflow, M9 composer focus (BUG-06), M10 landscape overflow menu (BUG-05). M5 exposes the compiled frontend revision in Cuenta ([PR #122](https://github.com/Gtestino92/reals-web/pull/122)). | Physical QA passed (developer-confirmed) | Parity matrix areas [6](android-parity-matrix.md#6-profile-editing-photos-questions-affinities-preview-and-declared-location), [11](android-parity-matrix.md#11-first-chat), [12](android-parity-matrix.md#12-second-chat), [13](android-parity-matrix.md#13-shared-chat-behavior-delivery-focus-layout-and-terminal-navigation) |
 | W8–W9 | Admin moderation workspace and evidence audio | Physical QA passed (developer-confirmed) | [admin security](admin-security.md) |
 | W7 | Activation from the DRAFT details editor | Failed physical QA (misunderstood requirements); superseded by W7-R | [history](https://github.com/Gtestino92/reals-web/blob/96169f3f5b16eda7879e13f6e96e5523be661881/docs/android-parity-matrix.md#w7--activation-from-the-draft-details-editor-bug-08) |

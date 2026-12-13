@@ -17,6 +17,7 @@ import { AffinityQuestionnaire } from '../profile/affinities/AffinityQuestionnai
 import { presentation as affinityPresentation } from '../profile/affinities/presentation';
 import { SignOutButton } from '../auth/SignOutButton';
 import { ContactHeader, ContactLoadError, ContactSkeleton } from '../contacts/ContactLoading';
+import { PhoneInvitation } from './PhoneInvitation';
 import { ContactInvitation } from '../contacts/ContactInvitation';
 import '../contacts/contacts.css';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -81,7 +82,7 @@ function ActivityCard({ item, accountId, onOpen, disabled: unsafe = false, retur
   </article>;
 }
 const Contacts = lazy(() => import('../contacts/Contacts').catch(() => ({ default: ContactLoadError })));
-type ManagementSurface = 'contacts' | 'profile' | 'preferences' | 'affinities' | 'account';
+type ManagementSurface = 'phone-verification' | 'contacts' | 'profile' | 'preferences' | 'affinities' | 'account';
 export function AdminEntry({ onClick, pending, disabled }: { onClick: () => void; pending: boolean; disabled: boolean }) {
   return <button className="login-button login-outlined home-admin-entry" aria-busy={pending} disabled={disabled || pending} onClick={onClick}>
     <svg aria-hidden="true" viewBox="0 0 24 24" width="20" height="20"><path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6Z" fill="none" stroke="currentColor" strokeWidth="1.8"/><path d="m8 12 3 3 5-6" fill="none" stroke="currentColor" strokeWidth="1.8"/></svg>Admin
@@ -205,6 +206,8 @@ export function Home({ active = true, controller, onCompleteProfile, onChatActiv
   const open = (next: ManagementSurface) => { homePosition.current = window.scrollY; retireNotice(); navigation.open(next); };
   const returnHome = () => navigation.backTo('home');
   const preferencesSaved = () => { setNotice('Preferencias guardadas'); returnHome(); };
+  const phoneParent = navigation.previousDestination === 'preferences' || navigation.previousDestination === 'home'
+    ? navigation.previousDestination : 'account';
   const focusSurface = profileActive ? 'profile' : surface;
   const previousFocusSurface = useRef(focusSurface);
   useLayoutEffect(() => {
@@ -229,7 +232,7 @@ export function Home({ active = true, controller, onCompleteProfile, onChatActiv
     {surface === 'visual-review' && !visualReturn && navigation.matchId && !actedVisuals.current.has(navigation.matchId) && active && <VisualReview key={navigation.matchId} controller={controller} matchId={navigation.matchId} navigation={navigation} onBlocked={reportVisualLock} onFinished={reason=>void finishVisual(navigation.matchId!,reason)} onBack={() => navigation.backTo(navigation.trailIncludesActivity ? 'activity' : 'home')} />}
 
     {surface === 'contacts' && active && controller.snapshot.profile?.status === 'ACTIVE' && <Suspense fallback={<section className="home-account contacts"><ContactHeader onBack={() => navigation.backTo('account')}/><ContactSkeleton/></section>}><Contacts registerContactDialog={navigation.registerContactDialog} key={controller.snapshot.account?.id} controller={controller} onBack={() => navigation.backTo('account')}/></Suspense>}
-    <div hidden={surface !== 'account' && surface !== 'notifications' && surface !== 'phone-verification'}><AccountSection controller={controller} disabled={false} phoneFromPreferences={navigation.previousDestination === 'preferences'} onBack={() => navigation.backTo(surface === 'phone-verification' && navigation.previousDestination === 'preferences' ? 'preferences' : surface === 'notifications' || surface === 'phone-verification' ? 'account' : 'home')} notificationsOpen={surface === 'notifications'} onNotificationsOpen={() => navigation.open('notifications')} onContactsOpen={() => navigation.open('contacts')} onNavigationBlockedChange={value => { accountLocked.current = value; reportNavigationLock(); }} phonePage={surface === 'phone-verification'} onPhonePage={() => navigation.open('phone-verification')} phoneActive={active && (surface === 'account' || surface === 'phone-verification')} /></div>
+    <div hidden={surface !== 'account' && surface !== 'notifications' && surface !== 'phone-verification'}><AccountSection controller={controller} disabled={false} phoneParent={phoneParent} onBack={() => navigation.backTo(surface === 'phone-verification' ? phoneParent : surface === 'notifications' ? 'account' : 'home')} notificationsOpen={surface === 'notifications'} onNotificationsOpen={() => navigation.open('notifications')} onContactsOpen={() => navigation.open('contacts')} onNavigationBlockedChange={value => { accountLocked.current = value; reportNavigationLock(); }} phonePage={surface === 'phone-verification'} onPhonePage={() => navigation.open('phone-verification')} phoneActive={active && (surface === 'account' || surface === 'phone-verification')} /></div>
     {retainedManagement.current && <div hidden={!managementActive}><Onboarding Home={Home} active={active && managementActive} onAdminNavigationBlockedChange={onAdminNavigationBlockedChange} controller={controller} management={retainedManagement.current} navigation={navigation} onBack={returnHome} onPreferencesSaved={preferencesSaved} onHomeInvalidated={() => { homeInvalidated.current = true; }} onNavigationBlockedChange={value => { locked.current = value; reportNavigationLock(); }} /></div>}
 
     <AffinityQuestionnaire model={affinities} navigation={navigation}/>
@@ -353,6 +356,8 @@ function HomeOverview({ nested = false, preparingFirst, preparationFailure, onAd
       </section>}
       {presentation?.hasActivity && <button className="home-card home-activity-entry" onClick={onActivity} aria-label="Ver Actividad" aria-describedby={unread ? unreadDescription : undefined}><span className="home-entry-title">Actividad{unread > 0 && <span className="activity-unread" id={unreadDescription}>{unread} {unread === 1 ? 'novedad' : 'novedades'}</span>}</span><span>{presentation?.required ? `${presentation.required} requieren tu acción` : 'Tus conversaciones y próximos pasos'}</span><span aria-hidden="true">Ver actividad →</span></button>}
       {offerInstallation && showsSummary && <InstallGuidance onDismiss={() => root.current?.querySelector('h2')?.focus({ preventScroll: true })} />}
+      {showsSummary && !adminPending && !chatOpen && !presentation?.hasActivity && !blocked && controller.phoneVerification && controller.snapshot.phase === 'ready' && controller.snapshot.account?.status === 'ACTIVE' &&
+        <PhoneInvitation key={JSON.stringify([controller.snapshot.account.id, controller.sessionGeneration])} account={controller.snapshot.account.id} controller={controller} disabled={busy || returnRead} open={() => onManage('phone-verification')}/>}
       {showsSummary && !adminPending && !chatOpen && !presentation?.hasActivity && <ContactInvitation disabled={busy || blocked || returnRead} key={controller.snapshot.account?.id} controller={controller} open={() => onManage('contacts')}/>}
       {home.profileStatus === 'ACTIVE' && <nav aria-label="Administrar tu perfil y cuenta" className="home-grid home-management">
         {managementEntries.map(([target, title, description]) => <button type="button" className={`home-card home-activity-entry ${target === 'affinities' ? 'affinity-home-card' : ''}`} key={target} aria-label={title} disabled={busy} onClick={() => onManage(target)}><span className="home-entry-title">{target === 'affinities' ? affinity?.complete ? 'Tus afinidades' : affinity?.answered ? 'Seguí construyendo tus afinidades' : 'Descubrí tus afinidades' : title}</span><span>{target === 'affinities' ? 'Tus respuestas son opcionales y privadas. Ayudan a Reals a encontrar afinidades compartidas y contexto para conversar sin mostrar tus respuestas exactas.' : description}</span>{target === 'affinities' && affinity && <span>{affinity.answered} de {affinity.total} respondidas</span>}{target === 'affinities' && affinities.busy && !affinities.catalog && <span>Cargando afinidades…</span>}<span aria-hidden="true">{target === 'affinities' ? affinity?.action ?? 'Empezar' : 'Abrir'} →</span></button>)}

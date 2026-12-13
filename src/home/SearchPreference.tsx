@@ -89,8 +89,7 @@ export function SearchPreference({ controller, active = true, onVerify, onSettle
 
   if (!active || (!confirmed && !error) || absent || (confirmed && !confirmed.verifiedPhonePreferenceAvailable && !confirmed.preferVerifiedPhone && !error)) return null;
   const suspended = confirmed?.verifiedPhonePreferenceAvailable && confirmed.ownerPhoneVerified !== true;
-  return <section className="search-preference" aria-labelledby={id}>
-    <h3 id={id}>Preferencias de búsqueda</h3>
+  return <div className="search-preference">
     {confirmed && (confirmed.verifiedPhonePreferenceAvailable || confirmed.preferVerifiedPhone) && <label className="notification-row">
       <span className="notification-copy">
         <span className="notification-title" id={id+'-title'}>Priorizar personas con teléfono verificado</span>
@@ -102,8 +101,8 @@ export function SearchPreference({ controller, active = true, onVerify, onSettle
       <span className="notification-switch-target"><input ref={preferenceSwitch} className="notification-switch" type="checkbox" role="switch" aria-labelledby={id+'-title'} aria-describedby={id+'-detail'} checked={!suspended && confirmed.preferVerifiedPhone} disabled={saving || suspended || (!confirmed.preferVerifiedPhone && !fresh)} onChange={event => { if (!suspended && (!event.target.checked || fresh)) void run(event.target.checked); }}/></span>
     </label>}
     {suspended && confirmed?.ownerPhoneVerified === false && onVerify && <button ref={verifyButton} data-verify-preference type="button" className="phone-link-button" onClick={onVerify}>Verificar mi número</button>}
-    {suspended && confirmed?.preferVerifiedPhone && <button type="button" className="phone-link-button" disabled={saving} onClick={() => void run(false)}>Descartar preferencia guardada</button>}
+    {suspended && confirmed?.ownerPhoneVerified === null && confirmed.preferVerifiedPhone && <button type="button" className="phone-link-button" disabled={saving} onClick={() => void run(false)}>Descartar preferencia guardada</button>}
     <div className="preference-status" role="status">{saving ? 'Guardando preferencia…' : error}</div>
     {error && <button className="login-button login-outlined" onClick={() => void run()}>Consultar preferencia</button>}
-  </section>;
+  </div>;
 }

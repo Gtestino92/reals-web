@@ -461,13 +461,14 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   const errorAlert = error && <p id={activationInline ? activationErrorId : undefined} role="alert">{error.message}</p>;
   const checkStatus = (error || blocked) && !busy && <button type="button" aria-describedby={activationInline ? activationErrorId : undefined} disabled={!!crop || ((creating || activationInline) && accountBusy) || (activationInline && (nestedHomeBlocked || nestedManagement))} onClick={() => void run()}>Consultar estado</button>;
   const questionsSection = ['DRAFT', 'ACTIVE'].includes(model?.profile?.status ?? '') && <section className="home-card profile-question-entry"><h3>Preguntas del perfil</h3><p>Son opcionales y públicas. Podés responder varias y elegir hasta tres para mostrar en tu perfil.</p><button ref={questionsEntry} type="button" className="login-button login-primary" disabled={disabled || !!crop || nestedHomeBlocked || nestedManagement} onClick={openQuestions}>Responder o editar</button></section>;
-  const editForm = (mode: 'details' | 'filters', profile: FullProfile) => (
-    <FormSection key={mode} title={mode === 'details' ? 'Datos del perfil' : 'Preferencias de búsqueda'}>
+  const profileForm = (mode: 'details' | 'filters', profile: FullProfile) => (
       <ProfileForm key={profile.id} profile={profile} mode={mode} catalog={catalog} countryError={countryError}
         retryCountries={() => { const r = owner.current; if (r) void loadCountries(r.abort.signal); }}
         saving={savingProfile === mode} saved={feedbackProfile === mode} onDirtyChange={reportFormDirty[mode]}
         busy={disabled || !!crop || (management === 'details' && mode === 'details' && loadingCountries) || (!management && !setupEditing)} submit={writeProfile}/>
-    </FormSection>
+  );
+  const editForm = (mode: 'details' | 'filters', profile: FullProfile) => (
+    <FormSection key={mode} title={mode === 'details' ? 'Datos del perfil' : 'Preferencias de búsqueda'}>{profileForm(mode, profile)}</FormSection>
   );
   const [detailsVisited, setDetailsVisited] = useState(management === 'details');
   if (management === 'details' && !detailsVisited) setDetailsVisited(true);
@@ -488,7 +489,10 @@ export function Onboarding({ Home, active = true, controller, management, naviga
     {management && <header className="home-heading"><h2>{management === 'details' ? 'Tu perfil' : 'Preferencias'}</h2><button type="button" className="login-button login-outlined" disabled={navigationLocked || !!crop || accountBusy || nestedHomeBlocked} onClick={onBack}>Volver a Inicio</button></header>}
     <div>
     <div hidden={managementSkeleton}>
-    {management && <SearchPreference key={preferenceOwner} controller={controller} active={active && management === 'filters'} onVerify={() => navigation.open('phone-verification')} onSettled={preferenceSettled}/>}
+    {management && <div hidden={management !== 'filters'}><FormSection title="Preferencias de búsqueda">
+      <SearchPreference key={preferenceOwner} controller={controller} active={active && management === 'filters'} onVerify={() => navigation.open('phone-verification')} onSettled={preferenceSettled}/>
+      {model?.profile && profileForm('filters', model.profile)}
+    </FormSection></div>}
     {!creating && !activationInline && errorAlert}{message && !feedbackProfile && <p role="status">{message}</p>}
     {busy && !activating && !managementSkeleton && <p className="home-loading-status" role="status">Actualizando estado…</p>}
     {!creating && !activationInline && checkStatus}
@@ -524,7 +528,6 @@ export function Onboarding({ Home, active = true, controller, management, naviga
         <button type="button" disabled={disabled || checkAt > now} onClick={() => verifyEmail(false)}>Ya verifiqué</button>
         {verificationFeedback ? <p role={verificationFeedback.error ? 'alert' : 'status'}>{verificationFeedback.message}</p> : initialDeliveryError && <p role="alert">{initialDeliveryError}</p>}
       </section>}
-      {management && <div hidden={management !== 'filters'}>{editForm('filters', model.profile)}</div>}
       {management && detailsVisited && <div hidden={management !== 'details'}>{editForm('details', model.profile)}{questionsSection}</div>}
       {(!management || detailsVisited) && <PhotoSection hidden={management === 'filters'}>{management && <p>Hasta nueve fotos. Los cambios pueden requerir una nueva revisión del perfil. Revisá los estados de validación y moderación de cada foto.</p>}
         {photoReadError && <p role="alert">{photoReadError} <button type="button" disabled={disabled || !!crop} onClick={retryManagementPhotos}>Reintentar fotos</button></p>}
