@@ -66,6 +66,13 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await evaluate('history.back()');
     await until("document.activeElement.matches('[data-phone-entry]')", 'Back focus');
     await evaluate("document.activeElement.click()");
+    await until("document.querySelector('.account-phone-back')?.getClientRects().length", 'phone Back button');
+    const backAlignment = await evaluate(`(()=>{
+      const button = document.querySelector('.account-phone-back');
+      const r = button.getBoundingClientRect(), header = button.parentElement.getBoundingClientRect();
+      return { rightAligned: Math.abs(r.right - header.right) <= 1, fits: r.left >= header.left - 1 && r.right <= innerWidth };
+    })()`);
+    assert.deepEqual(backAlignment, { rightAligned: true, fits: true }, `phone Back alignment: ${viewport.name}`);
     await clickText('Volver a Cuenta');
     await until("document.activeElement.matches('[data-phone-entry]')", 'explicit Back focus');
     await evaluate("document.activeElement.click()");
