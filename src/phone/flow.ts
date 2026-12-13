@@ -2,7 +2,7 @@ import { recordPhoneBenefits } from './invitationBenefits';
 import { ApiError } from '../auth/api';
 import { errorCode, safeMessage } from '../auth/errors';
 import type { SessionController } from '../auth/session';
-import { correlate, hasReturn, invalidateReturn, prepareRedirect, restartMessage, takeReturn, telegramAttempts, telegramOrigin } from './telegram';
+import { correlate, hasReturn, invalidateReturn, openTelegramWindow, preparePopup, prepareRedirect, restartMessage, takeReturn, telegramAttempts, telegramOrigin } from './telegram';
 import { startableProviders, type PhoneProvider, attemptsPath, completionPath, parseAttempt, parseStatus, removedStatus, statusPath } from './contracts';
 import type { PhoneAttempt, PhoneStatus } from './contracts';
 import type { PhoneAuthFactory, PhoneAuthSession } from './secondaryAuth';
@@ -23,7 +23,7 @@ import type { PhoneAuthFactory, PhoneAuthSession } from './secondaryAuth';
  *   (`AccountExclusion`) for exactly as long as they are pending, so they never overlap a password change or
  *   an account deletion. A refused claim leaves a recoverable state with the user's input intact.
  */
-export type Stage = 'idle' | 'editing' | 'reauth' | 'starting' | 'send' | 'sending' | 'code' | 'confirming' | 'submitting' | 'retry' | 'checking' | 'unknown' | 'confirmRemove' | 'removing';
+export type Stage = 'telegramWaiting' | 'telegramFallback' | 'idle' | 'editing' | 'reauth' | 'starting' | 'send' | 'sending' | 'code' | 'confirming' | 'submitting' | 'retry' | 'checking' | 'unknown' | 'confirmRemove' | 'removing';
 export type Purpose = 'restart' | 'start' | 'complete' | 'remove';
 export type ReauthMethod = 'google' | 'password';
 /** What the user opened: a first verification, a replacement of the current association or its removal. */
@@ -77,7 +77,7 @@ function telegramRejection(error: ApiError): string {
   if (error.kind === 'attestation') return safeMessage(error);
   if (error.status === 429) return 'Hay demasiados intentos.' + (wait(error.retryAfterSeconds) || ' Intentá más tarde.');
   switch (error.code) {
-    case 'PHONE_NUMBER_MISMATCH': return 'Empezá de nuevo e ingresá el número asociado a tu cuenta de Telegram.';
+    case 'PHONE_NUMBER_MISMATCH': return 'Revisá el número asociado a tu cuenta de Telegram y empezá de nuevo.';
     case 'PHONE_PROOF_INVALID': case 'PHONE_PROOF_IDENTITY_REJECTED':
       return 'No pudimos verificar tu número. Empezá de nuevo y autorizá a Telegram a compartir tu número verificado.';
     case 'PHONE_NUMBER_ALREADY_ASSOCIATED': return 'Este número no se puede usar con esta cuenta. Probá con otro número.';
@@ -134,6 +134,9 @@ export class PhoneVerificationFlow {
   private attempt: (PhoneAttempt & { deadline: number }) | null = null;
   private proof: { token: string; deadline: number } | null = null;
   private proofTimer: ReturnType<typeof setTimeout> | undefined;
+  private child: Window | null = null;
+  private fallbackRedirect: (() => void) | null = null;
+  private stopRelay: (() => void) | undefined;
   private pendingNumber: string | null = null;
   private uncertain = false;
   private method: ReauthMethod | null = null;
@@ -176,14 +179,22 @@ export class PhoneVerificationFlow {
     this.attached = true;
     this.generation = this.controller.sessionGeneration;
     this.writes = new AbortController();
+    window.addEventListener('pagehide', this.leavePopup);
     if (changed) { this.installed = this.issued; this.install({ ...initial }); }
     void this.refresh(this.snapshot.status !== null);
     return this.detach;
+  };
+  private leavePopup = () => {
+    if (this.child || this.snapshot.stage === 'telegramFallback') {
+      this.op++;
+      this.finish({ error: { field: null, message: restartMessage } });
+    }
   };
   /** Ends every operation and releases owned resources without any backend transition. */
   detach = () => {
     if (!this.attached) return;
     this.attached = false;
+    window.removeEventListener('pagehide', this.leavePopup);
     if (hasReturn()) queueMicrotask(() => { if (!this.attached) invalidateReturn(); });
     this.op++;
     this.discard();
@@ -230,8 +241,7 @@ export class PhoneVerificationFlow {
     return JSON.stringify([account, context.authTime]);
   }
 
-  private async completeReturn(status: PhoneStatus) {
-    const returned = takeReturn();
+  private async completeReturn(status: PhoneStatus, returned = takeReturn()) {
     if (!returned) return;
     const op = ++this.op;
     const owner = this.controller.snapshot.account?.id;
@@ -257,7 +267,7 @@ export class PhoneVerificationFlow {
       sending = true;
       const confirmed = parseStatus(await this.controller.request(exchange.path, AbortSignal.any([returned.signal, this.writes.signal]), 'POST', exchange.body));
       if (!this.alive(op)) return;
-      if (!confirmed.verified || confirmed.provider !== 'TELEGRAM') throw new ApiError('invalid');
+      if (!confirmed.verified) throw new ApiError('invalid');
       this.installStatus(confirmed, seq);
       this.finish({ notice: 'Tu número quedó verificado.' });
     } catch (error) {
@@ -284,7 +294,15 @@ export class PhoneVerificationFlow {
   }
   private dropProof() { clearTimeout(this.proofTimer); this.proofTimer = undefined; if (this.proof) { this.proof = null; this.install({ proofHeld: false }); } }
   private retireSession() { const session = this.session; this.session = null; void session?.dispose(); }
+  private closePopup() {
+    this.stopRelay?.();
+    this.stopRelay = undefined;
+    this.child?.close();
+    this.child = null;
+  }
   private discard() {
+    this.closePopup();
+    this.fallbackRedirect = null;
     this.dropProof();
     this.retireSession();
     this.attempt = null; this.pendingNumber = null; this.uncertain = false;
@@ -324,7 +342,29 @@ export class PhoneVerificationFlow {
   selectProvider = (provider: PhoneProvider) => {
     if (this.snapshot.stage === 'editing' && this.snapshot.status && startableProviders(this.snapshot.status).includes(provider)) this.install({ provider });
   };
+  submitTelegram = (sameTab = false) => {
+    const { provider, stage, sendAllowedAt, waitUntil } = this.snapshot;
+    if (provider !== 'TELEGRAM' || stage !== (sameTab ? 'telegramFallback' : 'editing') ||
+        this.now() < Math.max(sendAllowedAt, waitUntil ?? 0)) return;
+    if (window.location.origin !== telegramOrigin) {
+      this.install({ error: { field: null, message: 'Para verificar con Telegram, abrí Reals en reals-web.pages.dev y empezá allí.' } });
+      return;
+    }
+    if (sameTab && this.fallbackRedirect) {
+      try {
+        this.fallbackRedirect();
+        this.finish({ notice: 'Si saliste de Telegram, podés empezar de nuevo.' });
+      } catch { this.finish({ error: { field: null, message: restartMessage } }); }
+      return;
+    }
+    if (!sameTab) {
+      this.child = openTelegramWindow();
+      if (!this.child) { this.install({ stage: 'telegramFallback' }); return; }
+    }
+    void this.start(++this.op);
+  };
   submitNumber = (phoneNumber: string) => {
+    if (this.snapshot.provider !== 'FIREBASE') return;
     const { stage, waitUntil } = this.snapshot;
     if (stage !== 'editing' || this.now() < this.snapshot.sendAllowedAt || (waitUntil !== null && this.now() < waitUntil)) return;
     const op = ++this.op;
@@ -363,7 +403,7 @@ export class PhoneVerificationFlow {
       if (!this.alive(op) || this.snapshot.stage !== 'reauth') return;
       this.reauthed.add(purpose);
       this.install({ reauthPending: false });
-      if (purpose === 'restart') this.install({ stage: 'editing', purpose: null, error: null });
+      if (purpose === 'restart' || (purpose === 'start' && this.snapshot.provider === 'TELEGRAM')) this.install({ stage: 'editing', purpose: null, error: null });
       else if (purpose === 'start') void this.start(op);
       else if (purpose === 'complete') void this.submit(op);
       else void this.remove(op);
@@ -376,10 +416,13 @@ export class PhoneVerificationFlow {
 
   private async start(op: number) {
     const number = this.pendingNumber;
-    if (!number) return;
-    if (!this.claim()) { this.install({ stage: 'editing', error: { message: accountBusy, field: null } }); return; }
+    if (!number && this.snapshot.provider !== 'TELEGRAM') return;
+    if (!this.claim()) { this.closePopup(); this.install({ stage: 'editing', error: { message: accountBusy, field: null } }); return; }
     this.install({ stage: 'starting', error: null, notice: null, waitUntil: null });
-    if (this.snapshot.replacing && !(await this.recent(op)) && !this.reauthed.has('start')) { this.requireReauth(op, 'start'); return; }
+    if (this.snapshot.replacing && !(await this.recent(op)) && !this.reauthed.has('start')) {
+      if (this.alive(op)) { this.closePopup(); this.requireReauth(op, 'start'); }
+      return;
+    }
     if (!this.alive(op)) return;
     const status = this.snapshot.status;
     if (!status || !startableProviders(status).includes(this.snapshot.provider)) {
@@ -388,21 +431,39 @@ export class PhoneVerificationFlow {
     }
     this.claimStatus();
     if (this.snapshot.provider === 'TELEGRAM') {
-      if (window.location.origin !== telegramOrigin) {
-        this.install({ stage: 'editing', error: { field: null, message: 'Para verificar con Telegram, abrí Reals en reals-web.pages.dev y empezá allí.' } });
-        return;
-      }
       try {
         const owner = await this.telegramOwner();
         if (!this.alive(op)) return;
         const started = this.now();
-        const raw = await this.controller.request(telegramAttempts, this.writes.signal, 'POST', { phoneNumber: number });
+        const raw = await this.controller.request(telegramAttempts, this.writes.signal, 'POST', {});
         if (!this.alive(op)) return;
+        if (this.child) {
+          const popup = await preparePopup(raw, owner, started);
+          if (!this.alive(op) || !this.child) return;
+          let stop: () => void;
+          try { stop = popup.listen(this.child, this.writes.signal, returned => {
+            if (!this.alive(op) || this.snapshot.stage !== 'telegramWaiting') return;
+            this.child = null; // The callback closes itself after acknowledging delivery.
+            this.closePopup();
+            void this.completeReturn(status, returned);
+          }); } catch {
+            this.closePopup();
+            this.fallbackRedirect = popup.redirect;
+            this.install({ stage: 'telegramFallback' });
+            return;
+          }
+          const timer = setTimeout(() => {
+            if (this.alive(op)) this.finish({ error: { field: null, message: restartMessage } });
+          }, Math.max(0, popup.deadline - this.now()));
+          this.stopRelay = () => { clearTimeout(timer); stop(); };
+          this.install({ stage: 'telegramWaiting', waitUntil: popup.deadline });
+          return;
+        }
         const redirect = await prepareRedirect(raw, owner, started);
         if (!this.alive(op)) return;
         redirect();
         this.finish({ notice: 'Si saliste de Telegram, podés empezar de nuevo.' });
-      } catch (error) { if (this.alive(op)) this.startFailed(op, error); }
+      } catch (error) { if (this.alive(op)) { this.closePopup(); this.startFailed(op, error); } }
       return;
     }
     let attempt: PhoneAttempt;
@@ -421,7 +482,7 @@ export class PhoneVerificationFlow {
     const editing = (message: string, field: 'number' | null = null, waitUntil: number | null = null) => this.install({ stage: 'editing', error: { message, field }, waitUntil, sendAllowedAt: Math.max(this.snapshot.sendAllowedAt, waitUntil ?? 0) });
     switch (code) {
       case 'PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED':
-        if (!this.reauthed.has('start')) { this.requireReauth(op, 'start'); return; }
+        if (!this.reauthed.has('start')) { this.closePopup(); this.requireReauth(op, 'start'); return; }
         return editing('No pudimos confirmar que iniciaste sesión recientemente. Intentá de nuevo.');
       case 'PHONE_NUMBER_ALREADY_VERIFIED': return editing('Este número ya está verificado en tu cuenta.', 'number');
       case 'PHONE_NUMBER_INVALID': return editing('Revisá el número. Tiene que ser un celular válido.', 'number');

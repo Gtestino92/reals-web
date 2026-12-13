@@ -88,6 +88,8 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     if (methods || process.argv.includes('--telegram')) {
       assert.equal(methods, 'TELEGRAM');
       assert.equal(await evaluate("document.querySelector('.phone-dialog-primary').textContent"), 'Continuar con Telegram');
+      assert.equal(await evaluate("document.querySelectorAll('.phone-dialog input, .account-phone-country select:not(:first-child)').length > 1"), false);
+      assert.equal(await evaluate("document.querySelector('.phone-dialog input')"), null);
       await shot(viewport.name + '-telegram');
       await evaluate("const select = document.querySelector('.phone-dialog select'); select.value = 'FIREBASE'; select.dispatchEvent(new Event('change', { bubbles: true }))");
     }

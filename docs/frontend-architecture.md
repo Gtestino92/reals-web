@@ -298,12 +298,11 @@ Optional possession verification of one phone number, shown in Cuenta. The backe
 
 | Event | Owner and allowed installation |
 | --- | --- |
-| Start or replace | The existing flow holds the Account exclusion, checks primary reauthentication, validates the server authorization endpoint and saves the UUID, account and primary authentication time, local deadline and SHA-256 state digest in session storage. It rechecks the operation after each asynchronous step before same-tab navigation. |
-| Redirect return | The Pages HTML entry loads a parser-blocking capture under no-referrer and no-store. It replaces the history URL before app initialization. Bootstrap takes and removes the pending record. The active tab, legal gate and restored primary session precede Account's authoritative status read. |
-| Exchange | One in-memory consumer claims the callback. The flow checks account, primary authentication time, deadline and state digest before issuing a single authenticated POST. Operation retirement aborts the request. The returned full status updates the owner summary and benefits. |
-| Interrupted or rejected exchange | A status read reconciles an uncertain result. Failed reads expose an explicit status check. A recent-authentication rejection requires primary reauthentication and fresh number entry. Browser Back or missing tab context requires a fresh attempt. |
-
-Wire shapes and the 43-character base64url state match the [published Backend contract](https://github.com/Gtestino92/reals-backend/blob/a4b739c882d8b36f0542ff51060619595aaf946c/docs/commons/api.md#phone-number-verification).
+| Start or replace | Telegram starts with an empty JSON object. SMS retains country and number entry. A user gesture opens a blank child and severs its opener before external navigation. Primary reauthentication requires a fresh click. |
+| Popup return | The callback scrubs its URL before initialization. The child retains only a state digest in session storage. It relays the return over an ephemeral same-origin BroadcastChannel named for that digest, waits briefly for acknowledgment and closes when permitted. It does not initialize the application. |
+| Owner and cancellation | Account retains attempt ID, state digest, deadline and primary identity in memory. Cancel, departure, expiry and session retirement release the listener. A closed or isolated child can be abandoned from Account. |
+| Same-tab fallback | Explicit continuation after popup failure uses the validated authorization URL. If an attempt already exists it is reused. Only this path persists minimal owner metadata and restores through the normal session, legal and tab gates. |
+| Exchange | The owner validates account, authentication time, operation generation, deadline and state before one App Check protected completion. A rejected exchange preserves the association. An ambiguous result triggers authoritative status reconciliation. |
 
 The callback uses the existing management destination, outside the update coordinator's safe Home surface. The PWA has no caching service worker. Hosted response headers and physical browser handoffs require DEV QA. [Phone QA](testing.md#phone-verification-dev-qa-phone-01-w)
 

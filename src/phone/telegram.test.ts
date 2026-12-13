@@ -93,11 +93,14 @@ it.each([true, false])('guards live start by origin and preserves the associatio
   flow.attach();
   await vi.waitFor(() => expect(flow.snapshot.load).toBe('ready'));
   flow.begin();
-  flow.submitNumber('+5491100000042');
-  flow.submitNumber('+5491100000042');
+  vi.spyOn(window, 'open').mockReturnValue(null);
+  flow.submitTelegram();
+  if (hosted) expect(flow.snapshot.stage).toBe('telegramFallback');
+  flow.submitTelegram(true);
+  flow.submitTelegram(true);
   await vi.waitFor(() => expect(flow.snapshot.error).not.toBeNull());
   expect(request.mock.calls.filter(call => call[2] === 'POST')).toEqual(hosted ? [
-    [telegramAttempts, expect.any(AbortSignal), 'POST', { phoneNumber: '+5491100000042' }],
+    [telegramAttempts, expect.any(AbortSignal), 'POST', {}],
   ] : []);
   if (!hosted) expect(flow.snapshot.error?.message).toContain('reals-web.pages.dev');
   expect(flow.snapshot.status?.provider).toBe('FIREBASE');

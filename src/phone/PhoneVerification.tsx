@@ -8,7 +8,7 @@ import { PhoneDialog } from './PhoneDialog';
 import type { PhoneAuthFactory } from './secondaryAuth';
 import './phone.css';
 
-const ticking: ReadonlySet<Stage> = new Set(['editing', 'send', 'code', 'retry']);
+const ticking: ReadonlySet<Stage> = new Set(['telegramWaiting', 'editing', 'send', 'code', 'retry']);
 const reauthReason = { restart: 'Para empezar una verificación nueva, confirmá que sos vos.', start: 'Para cambiar tu número verificado, confirmá que sos vos.', complete: 'Para terminar de cambiar tu número verificado, confirmá que sos vos.', remove: 'Para desvincular tu número, confirmá que sos vos.' } as const;
 const titles = { verify: 'Verificar número', replace: 'Cambiar número verificado', remove: 'Desvincular número' } as const;
 function clock(ms: number): string {
@@ -22,9 +22,10 @@ const digitsOnly = (value: string) => value.replace(/\D/g, '').slice(0, 6);
  * never replaces the layout: only the status line and the primary action change. Presentation only; the flow
  * stage stays the single source of truth.
  */
-type View = 'number' | 'send' | 'code' | 'reauth' | 'status' | 'remove' | 'result';
+type View = 'telegramWaiting' | 'telegramFallback' | 'number' | 'send' | 'code' | 'reauth' | 'status' | 'remove' | 'result';
 function viewOf(s: PhoneSnapshot): View {
   switch (s.stage) {
+    case 'telegramWaiting': case 'telegramFallback': return s.stage;
     case 'editing': return 'number';
     case 'starting': return s.attempt ? (s.sentAt !== null ? 'code' : 'send') : 'number';
     case 'send': return 'send';
@@ -176,6 +177,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   const submitNumber = (event: FormEvent) => {
     event.preventDefault();
     if (busy || waiting || stage !== 'editing') return;
+    if (s.provider === 'TELEGRAM') { setInputError(''); flow.submitTelegram(); return; }
     const parsed = internationalNumber(country === 'AR' ? { country: 'AR', area, local } : { country, international });
     if (!parsed.ok) { setInputError(parsed.message); return; }
     setInputError('');
@@ -197,6 +199,8 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   // Primary action: one slot with a stable size; while a step is pending it keeps its place and announces the step.
   let primary: { label: string; pending?: boolean; disabled?: boolean; form?: string; onClick?: () => void };
   switch (view) {
+    case 'telegramWaiting': primary = { label: 'Esperando a Telegram…', pending: true }; break;
+    case 'telegramFallback': primary = { label: 'Continuar en esta pestaña', onClick: () => flow.submitTelegram(true) }; break;
     case 'number': primary = stage === 'starting' ? { label: 'Preparando…', pending: true } : { label: s.provider === 'TELEGRAM' ? 'Continuar con Telegram' : sendLabel, form: `${id}-number`, disabled: cooling || waiting || accountBusy }; break;
     case 'send': primary = stage === 'send' ? { label: sendLabel, disabled: cooling, onClick: flow.sendCode } : { label: stage === 'starting' ? 'Preparando…' : 'Enviando…', pending: true }; break;
     case 'code':
@@ -263,7 +267,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
             onChange={event => flow.selectProvider(event.target.value === 'TELEGRAM' ? 'TELEGRAM' : 'FIREBASE')}>
             <option value="TELEGRAM">Telegram (sin SMS)</option><option value="FIREBASE">SMS</option>
           </select></label>}
-          {supported.length > 1 && <label className="account-phone-country">País<select value={country} disabled={numberDisabled} onChange={event => { setCountry(event.target.value); setInputError(''); }}>
+          {s.provider === 'FIREBASE' && <>{supported.length > 1 && <label className="account-phone-country">País<select value={country} disabled={numberDisabled} onChange={event => { setCountry(event.target.value); setInputError(''); }}>
             {supported.map(item => <option key={item} value={item}>{countryName(item)}</option>)}
           </select></label>}
           {country === 'AR' ? <>
@@ -276,9 +280,11 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
             </div>
             <p id={hintId} className="phone-hint">Celular de {countryName('AR')}. Área sin el 0 inicial (por ejemplo, 11 o 351) y número sin el 15.</p>
           </> : <div className="login-field"><input ref={firstField} id={`${id}-international`} type="tel" inputMode="tel" autoComplete="tel" placeholder=" " value={international} disabled={numberDisabled}
-            aria-invalid={!!fieldError} aria-describedby={describe(!!fieldError && errorId)} onChange={event => { setInternational(event.target.value); setInputError(''); }}/><label htmlFor={`${id}-international`}>Número con código de país</label></div>}
+            aria-invalid={!!fieldError} aria-describedby={describe(!!fieldError && errorId)} onChange={event => { setInternational(event.target.value); setInputError(''); }}/><label htmlFor={`${id}-international`}>Número con código de país</label></div>}</>}
           {fieldError && <p id={errorId} role="alert" className="phone-field-error">{fieldError}</p>}
         </form>}
+        {view === 'telegramWaiting' && <p>Autorizá a Telegram a compartir tu número. Te quedan {clock((s.waitUntil ?? now) - now)}. Si cerraste la ventana, cancelá para empezar de nuevo.</p>}
+        {view === 'telegramFallback' && <p>No se pudo abrir otra ventana. Podés continuar en esta pestaña y volver a Reals después de autorizar.</p>}
         {view === 'send' && <div className="phone-dialog-form">
           <p>Vamos a enviar un código por SMS a <span className="account-phone-number-text">{shown}</span>.</p>
           {s.sentAt === null && <div className="phone-dialog-links"><button type="button" className="phone-link-button" disabled={stage !== 'send'} onClick={flow.edit}>Editar número</button></div>}
