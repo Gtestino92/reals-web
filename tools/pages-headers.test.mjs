@@ -43,6 +43,11 @@ it('defines the baseline on every host and the exact report-only policy on DEV',
     // The deployment marker is read on every update check; it must never come from an HTTP cache.
     '/version.json',
     '  Cache-Control: no-store',
+    '',
+    '/phone-verification/telegram/callback',
+    '  ! Referrer-Policy',
+    '  Referrer-Policy: no-referrer',
+    '  Cache-Control: no-store',
   ]);
 });
 
@@ -76,6 +81,9 @@ it('copies the Pages policy into dist and emits a version marker matching the co
       },
     });
     expect(readFileSync(join(dist, '_headers'))).toEqual(readFileSync(source));
+    const callback = readFileSync(join(dist, 'phone-verification/telegram/callback.html'), 'utf8');
+    expect(callback.indexOf('no-referrer')).toBeLessThan(callback.indexOf('/telegram-return.js'));
+    expect(callback.indexOf('/telegram-return.js')).toBeLessThan(callback.indexOf('type="module"'));
     const marker = JSON.parse(readFileSync(join(dist, 'version.json'), 'utf8'));
     expect(Object.keys(marker).sort()).toEqual(['build', 'environment', 'schema']);
     expect(marker).toMatchObject({ schema: 1, environment: 'dev' });

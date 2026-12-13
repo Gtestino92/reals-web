@@ -388,6 +388,10 @@ Focused jsdom tests cover these paths. Ordinary W3 queue QA was accepted by the 
 
 ### Phone verification DEV QA (PHONE-01-W)
 
+Telegram fixtures cover provider selection, return ownership, errors and one-shot exchange. With both phone flags set for a local Vite process on port 5193, run `node tools/phone-verification-browser.mjs --telegram` for synthetic callback capture, keyboard/touch layouts and SMS regression. Run the existing harness without flags for legacy SMS.
+
+Hosted DEV QA requires coordinated revisions and owner activation. Inspect the exact callback response for no-store and no-referrer, then exercise consent, refusal, Back, refresh, lost connectivity and switching accounts on Windows, Android and iPhone in browser and installed PWA. Confirm return to the original tab, fail-closed restart in a different context, retained prior association on failure and identical backend benefits on success. Keep callback query values out of screenshots, logs and QA reports.
+
 Prerequisites: backend DEV with `PHONE_VERIFICATION_ENABLED=true`, a Web DEV build with `VITE_PHONE_VERIFICATION_ENABLED=true`, Firebase console test numbers (never written in tickets or code) and disposable accounts. Mocked tests do not verify any of the following.
 
 Acceptance update (2026-12-12): developer confirmed DEV test-number association/removal in capacity and ranking QA and the final WEB-PHONE-UX-03 list (see [verified-phone preference](#verified-phone-search-preference)). The full numbered checklist below was not independently established case by case; real SMS, visible reCAPTCHA challenge, OTP autofill, iPhone and screen-reader coverage are not claimed. Do not repeat accepted ordinary QA solely for documentation reconciliation.

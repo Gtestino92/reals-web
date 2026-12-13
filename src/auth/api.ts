@@ -53,6 +53,11 @@ export class ApiClient {
     if (this.ownership) signal = AbortSignal.any([signal, this.ownership.signal]);
     const route = path.split('?', 1)[0] ?? '';
     const history = method === 'GET' && /^\/chats\/[^/]+\/messages(?:\/[^/]+\/audio-url)?$/.test(route ?? '');
+    const telegramStart = method === 'POST' && route === '/me/phone-verification/telegram/attempts';
+    const telegramExchange = method === 'POST' && /^\/me\/phone-verification\/telegram\/attempts\/[^/]+\/completion$/.test(route);
+    const telegram = telegramStart || telegramExchange;
+    if (telegram && !user) throw new ApiError('authorization', 401, 'INVALID_TOKEN');
+    if (telegram && !this.appCheckToken) throw new ApiError('attestation', 0, 'APP_CHECK_NOT_CONFIGURED');
     const sharedContacts = route === '/me/shared-contacts' || route?.startsWith('/me/shared-contacts/');
     const administrative = route === '/admin' || route === '/admin-auth' || path.startsWith('/admin/') || path.startsWith('/admin-auth/');
     const privateRead = method === 'GET' && (history ||
@@ -72,7 +77,7 @@ export class ApiClient {
       // unhandled rejection of the second promise when the first one fails.
       const identity = user ? abortable(user.getIdToken(attempt === 1), signal) : null;
       const appCheck = this.appCheckToken && path !== '/ping' && !path.startsWith('/local-dev/')
-        ? abortable(this.appCheckToken(administrative ? 'administrative' : 'ordinary'), signal) : null;
+        ? abortable(this.appCheckToken(administrative ? 'administrative' : telegram ? 'phone-verification' : 'ordinary'), signal) : null;
       identity?.catch(() => {}); appCheck?.catch(() => {});
       if (identity) {
         const token = await identity;
@@ -82,7 +87,7 @@ export class ApiClient {
       if (appCheck) {
         const attestation = await appCheck;
         if (attestation !== null && attestation.trim()) headers['X-Firebase-AppCheck'] = attestation;
-        else if (attestation !== null || administrative || this.environment.name !== 'local') throw new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, new AttestationDiagnostic('empty'));
+        else if (attestation !== null || administrative || telegram || this.environment.name !== 'local') throw new ApiError('attestation', 0, 'APP_CHECK_VERIFICATION_UNAVAILABLE', {}, undefined, new AttestationDiagnostic('empty'));
       }
       if (adminGrant && administrative) headers['X-Reals-Admin-Grant'] = adminGrant;
       signal.throwIfAborted();
@@ -94,7 +99,7 @@ export class ApiClient {
           method, signal, headers, credentials: 'omit',
           ...(body === undefined ? {} : { body: multipart ? body : JSON.stringify(body) }),
           ...(user || administrative || privateRead ? { cache: ordinaryRead ? 'default' : 'no-store' } : {}),
-          ...(administrative || sharedContacts || headers['X-Firebase-AppCheck'] ? { redirect: 'error' } : {}),
+          ...(administrative || telegram || sharedContacts || headers['X-Firebase-AppCheck'] ? { redirect: 'error' } : {}),
         });
       }
       catch { signal.throwIfAborted(); throw new ApiError('network'); }
@@ -105,7 +110,7 @@ export class ApiClient {
         try { raw = await response.json(); } catch { signal.throwIfAborted(); throw new ApiError('invalid', response.status, '', {}, retryAfter); }
         signal.throwIfAborted();
         if (!object(raw) || typeof raw.code !== 'string') throw new ApiError('invalid', response.status, '', {}, retryAfter);
-        if (response.status === 401 && raw.code === 'INVALID_TOKEN' && user && attempt === 0 && refreshInvalidToken && !administrative) continue;
+        if (response.status === 401 && raw.code === 'INVALID_TOKEN' && user && attempt === 0 && refreshInvalidToken && !administrative && !telegramExchange) continue;
         throw new ApiError(response.status === 401 || response.status === 403 ? 'authorization' : 'backend', response.status, raw.code, {
           ...(typeof raw.error === 'string' ? { error: raw.error } : {}),
           ...(typeof raw.message === 'string' ? { message: raw.message } : {}),
@@ -113,7 +118,7 @@ export class ApiClient {
         }, retryAfter);
       }
       if (history) onHistoryAccess?.(historyAudioAccess(response.headers));
-      const requiredStatus = route === '/me/matchmaking-preferences' ? 200 : expectedStatus;
+      const requiredStatus = telegramStart ? 201 : telegramExchange || route === '/me/matchmaking-preferences' ? 200 : expectedStatus;
       if (requiredStatus !== undefined && response.status !== requiredStatus) throw new ApiError('invalid', response.status);
       if ((method === 'DELETE' && path === '/me' && response.status === 200) || response.status === 202 || response.status === 204) return undefined;
       try { const result: unknown = await response.json(); signal.throwIfAborted(); return result; } catch { signal.throwIfAborted(); throw new ApiError('invalid', response.status); }

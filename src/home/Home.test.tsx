@@ -1,3 +1,6 @@
+import { StrictMode } from 'react';
+import { createHash } from 'node:crypto';
+import { captureReturn } from '../phone/telegram';
 import { bootstrapSample, snapshotSample } from '../test/startupSamples';
 import { withEmptyLegalCatalog } from '../test/emptyLegalCatalog';
 import { homeSecondFixture } from './secondHome.fixtures';
@@ -1276,6 +1279,36 @@ it('verifies and retains concurrent queue re-entry after an acknowledged cancell
   await confirmed();
   expect(fetcher.mock.calls.some(([url, options]) => url === '/api/matchmaking/queue' && options?.method === 'GET')).toBe(true);
   expect(writes()).toHaveLength(1);
+});
+
+it('routes a restored Telegram return through bootstrap and the Account loading boundary exactly once', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const state = 's'.repeat(43);
+  vi.stubEnv('VITE_PHONE_VERIFICATION_ENABLED', 'true');
+  vi.stubEnv('VITE_PHONE_TELEGRAM_ENABLED', 'true');
+  try {
+    sessionStorage.setItem('reals:telegram-attempt', JSON.stringify({ attemptId: id, owner: JSON.stringify(['u', 1000]),
+      deadline: Date.now() + 60000, stateHash: createHash('sha256').update(state).digest('hex') }));
+    window.realsTelegramReturn = '?code=synthetic&state=' + state;
+    captureReturn();
+    auth.phoneVerification = vi.fn();
+    auth.authenticationContext = async () => ({ provider: 'password', authTime: 1000 });
+    const base = fetcher.getMockImplementation()!;
+    const status = { available: true, availableProviders: ['TELEGRAM'], verified: false, supportedCountries: ['AR'], recentAuthenticationRequired: false,
+      recentAuthenticationMaxAgeSeconds: 300, attemptTtlSeconds: 600 };
+    const exchange = '/api/me/phone-verification/telegram/attempts/' + id + '/completion';
+    fetcher.mockImplementation(async (url, init) => {
+      if (url === '/api/me/phone-verification') return json(status);
+      if (url === exchange) return json({ ...status, verified: true, provider: 'TELEGRAM', verifiedAt: new Date().toISOString(), countryCode: 'AR', lastDigits: '42' });
+      return base(url, init);
+    });
+    const api = new ApiClient(withEmptyLegalCatalog(fetcher)).withAppCheck(async () => 'fixture');
+    render(<StrictMode><App firebase={{ service: auth, localVerification: false }} api={api}/></StrictMode>);
+    expect(await screen.findByText('Tu número quedó verificado.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Listo' }));
+    expect(screen.getByText('Número verificado')).toBeVisible();
+    expect(fetcher.mock.calls.filter(([url]) => url === exchange)).toHaveLength(1);
+  } finally { vi.unstubAllEnvs(); captureReturn(); }
 });
 
 it('shares the Account read with the phone destination and hands confirmed benefits back to Home', async () => {

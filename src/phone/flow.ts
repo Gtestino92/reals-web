@@ -2,7 +2,8 @@ import { recordPhoneBenefits } from './invitationBenefits';
 import { ApiError } from '../auth/api';
 import { errorCode, safeMessage } from '../auth/errors';
 import type { SessionController } from '../auth/session';
-import { attemptsPath, completionPath, parseAttempt, parseStatus, removedStatus, statusPath } from './contracts';
+import { correlate, hasReturn, invalidateReturn, prepareRedirect, restartMessage, takeReturn, telegramAttempts } from './telegram';
+import { startableProviders, type PhoneProvider, attemptsPath, completionPath, parseAttempt, parseStatus, removedStatus, statusPath } from './contracts';
 import type { PhoneAttempt, PhoneStatus } from './contracts';
 import type { PhoneAuthFactory, PhoneAuthSession } from './secondaryAuth';
 
@@ -23,11 +24,12 @@ import type { PhoneAuthFactory, PhoneAuthSession } from './secondaryAuth';
  *   an account deletion. A refused claim leaves a recoverable state with the user's input intact.
  */
 export type Stage = 'idle' | 'editing' | 'reauth' | 'starting' | 'send' | 'sending' | 'code' | 'confirming' | 'submitting' | 'retry' | 'checking' | 'unknown' | 'confirmRemove' | 'removing';
-export type Purpose = 'start' | 'complete' | 'remove';
+export type Purpose = 'restart' | 'start' | 'complete' | 'remove';
 export type ReauthMethod = 'google' | 'password';
 /** What the user opened: a first verification, a replacement of the current association or its removal. */
 export type Operation = 'verify' | 'replace' | 'remove';
 export interface PhoneSnapshot {
+  provider: PhoneProvider;
   load: 'loading' | 'ready' | 'absent' | 'failed';
   status: PhoneStatus | null;
   stage: Stage;
@@ -46,7 +48,7 @@ export interface PhoneSnapshot {
   /** The kind of the current (or last finished) operation; presentation only, never decides an outcome. */
   operation: Operation | null;
 }
-type Controller = Pick<SessionController, 'request' | 'primaryAuthentication' | 'reauthenticatePrimary' | 'sessionGeneration' | 'hasPasswordProvider'>;
+type Controller = Pick<SessionController, 'snapshot' | 'request' | 'primaryAuthentication' | 'reauthenticatePrimary' | 'sessionGeneration' | 'hasPasswordProvider'>;
 /** Account-wide mutual exclusion. `acquire` returns an idempotent release, or null while another operation holds it. */
 export interface AccountExclusion { acquire(): (() => void) | null }
 const unrestricted: AccountExclusion = { acquire: () => () => {} };
@@ -62,7 +64,7 @@ const busyStages: ReadonlySet<Stage> = new Set(['starting', 'submitting', 'remov
 const exclusiveStages: ReadonlySet<Stage> = new Set(['starting', 'submitting', 'removing']);
 const accountBusy = 'Esperá a que termine la otra operación de tu cuenta e intentá de nuevo.';
 const initial: PhoneSnapshot = {
-  load: 'loading', status: null, stage: 'idle', purpose: null, reauthMethod: null, reauthPending: false, attempt: null,
+  provider: 'FIREBASE', load: 'loading', status: null, stage: 'idle', purpose: null, reauthMethod: null, reauthPending: false, attempt: null,
   sendAllowedAt: 0, sentAt: null, error: null, notice: null, waitUntil: null, proofHeld: false, replacing: false, operation: null,
 };
 
@@ -167,6 +169,7 @@ export class PhoneVerificationFlow {
   detach = () => {
     if (!this.attached) return;
     this.attached = false;
+    if (hasReturn()) queueMicrotask(() => { if (!this.attached) invalidateReturn(); });
     this.op++;
     this.discard();
     this.read?.abort(); this.read = null;
@@ -187,9 +190,10 @@ export class PhoneVerificationFlow {
     if (!silent) this.install({ load: 'loading' });
     try {
       const status = parseStatus(await this.controller.request(statusPath, read.signal));
-      if (read.signal.aborted || !this.attached || seq <= this.installed) return null;
+      if (read.signal.aborted || !this.alive(this.op) || seq <= this.installed) return null;
       this.installed = seq;
       this.install({ status, load: 'ready' });
+      if (hasReturn() && this.snapshot.stage === 'idle') void this.completeReturn(status);
       return status;
     } catch (error) {
       // A failed background read keeps usable content; only the first load reports failure.
@@ -202,6 +206,59 @@ export class PhoneVerificationFlow {
     if (seq <= this.installed) return;
     this.installed = seq;
     this.install({ status, load: 'ready' });
+  }
+
+  private async telegramOwner() {
+    const account = this.controller.snapshot.account?.id;
+    const context = await this.controller.primaryAuthentication();
+    if (!account || !Number.isSafeInteger(context.authTime) || context.authTime <= 0) throw new ApiError('invalid');
+    return JSON.stringify([account, context.authTime]);
+  }
+
+  private async completeReturn(status: PhoneStatus) {
+    const returned = takeReturn();
+    if (!returned) return;
+    const op = ++this.op;
+    const owner = this.controller.snapshot.account?.id;
+    this.install({ operation: status.verified ? 'replace' : 'verify', provider: 'TELEGRAM', replacing: status.verified });
+    if (!this.claim()) {
+      this.finish({ error: { message: accountBusy, field: null } });
+      return;
+    }
+    const seq = this.claimStatus();
+    this.install({ stage: 'submitting', notice: null, error: null });
+    let sending = false;
+    try {
+      if (!startableProviders(status).includes('TELEGRAM')) throw new ApiError('invalid');
+      const identity = await this.telegramOwner();
+      const exchange = await correlate(returned, identity);
+      returned.signal.throwIfAborted();
+      if (!this.alive(op)) return;
+      if (this.controller.snapshot.phase !== 'ready' || this.controller.snapshot.account?.id !== owner) throw new ApiError('invalid');
+      if (!exchange) {
+        this.finish({ notice: 'Telegram no compartió tu número. Podés empezar de nuevo.' });
+        return;
+      }
+      sending = true;
+      const confirmed = parseStatus(await this.controller.request(exchange.path, AbortSignal.any([returned.signal, this.writes.signal]), 'POST', exchange.body));
+      if (!this.alive(op)) return;
+      if (!confirmed.verified || confirmed.provider !== 'TELEGRAM') throw new ApiError('invalid');
+      this.installStatus(confirmed, seq);
+      this.finish({ notice: 'Tu número quedó verificado.' });
+    } catch (error) {
+      if (!this.alive(op)) return;
+      if (sending && errorCode(error) === 'PHONE_VERIFICATION_RECENT_AUTHENTICATION_REQUIRED') {
+        await this.recent(op);
+        this.requireReauth(op, 'restart');
+        return;
+      }
+      if (sending && error instanceof ApiError && (error.kind === 'attestation' || (error.status >= 400 && error.status < 500))) {
+        const message = error.kind === 'attestation' ? safeMessage(error) : `No pudimos completar la verificación con Telegram.${error.status === 429 ? wait(error.retryAfterSeconds) || ' Intentá más tarde.' : ' Empezá de nuevo.'}`;
+        this.finish({ error: { field: null, message } });
+        void this.refresh(true);
+      } else if (sending) await this.reconcile(op);
+      else this.finish({ error: { field: null, message: restartMessage } });
+    }
   }
 
   private holdProof(token: string) {
@@ -228,9 +285,9 @@ export class PhoneVerificationFlow {
   /** Opens number entry for an initial verification or a replacement. */
   begin = () => {
     const { stage, status } = this.snapshot;
-    if (!this.attached || stage !== 'idle' || !status?.available) return;
+    if (!this.attached || stage !== 'idle' || !status || !startableProviders(status).length) return;
     this.op++; this.reauthed.clear(); this.method = null;
-    this.install({ stage: 'editing', replacing: status.verified, operation: status.verified ? 'replace' : 'verify', error: null, notice: null });
+    this.install({ stage: 'editing', provider: startableProviders(status).includes('TELEGRAM') ? 'TELEGRAM' : 'FIREBASE', replacing: status.verified, operation: status.verified ? 'replace' : 'verify', error: null, notice: null });
   };
   /** Cancels the local operation. There is no backend cancellation; an open attempt simply expires. */
   cancel = () => {
@@ -249,6 +306,9 @@ export class PhoneVerificationFlow {
     this.op++;
     this.discard();
     this.install({ stage: 'editing', error: null, waitUntil: null });
+  };
+  selectProvider = (provider: PhoneProvider) => {
+    if (this.snapshot.stage === 'editing' && this.snapshot.status && startableProviders(this.snapshot.status).includes(provider)) this.install({ provider });
   };
   submitNumber = (phoneNumber: string) => {
     const { stage, waitUntil } = this.snapshot;
@@ -289,7 +349,8 @@ export class PhoneVerificationFlow {
       if (!this.alive(op) || this.snapshot.stage !== 'reauth') return;
       this.reauthed.add(purpose);
       this.install({ reauthPending: false });
-      if (purpose === 'start') void this.start(op);
+      if (purpose === 'restart') this.install({ stage: 'editing', purpose: null, error: null });
+      else if (purpose === 'start') void this.start(op);
       else if (purpose === 'complete') void this.submit(op);
       else void this.remove(op);
     }, error => {
@@ -306,7 +367,26 @@ export class PhoneVerificationFlow {
     this.install({ stage: 'starting', error: null, notice: null, waitUntil: null });
     if (this.snapshot.replacing && !(await this.recent(op)) && !this.reauthed.has('start')) { this.requireReauth(op, 'start'); return; }
     if (!this.alive(op)) return;
+    const status = this.snapshot.status;
+    if (!status || !startableProviders(status).includes(this.snapshot.provider)) {
+      this.finish({ notice: unavailable });
+      return;
+    }
     this.claimStatus();
+    if (this.snapshot.provider === 'TELEGRAM') {
+      try {
+        const owner = await this.telegramOwner();
+        if (!this.alive(op)) return;
+        const started = this.now();
+        const raw = await this.controller.request(telegramAttempts, this.writes.signal, 'POST', { phoneNumber: number });
+        if (!this.alive(op)) return;
+        const redirect = await prepareRedirect(raw, owner, started);
+        if (!this.alive(op)) return;
+        redirect();
+        this.finish({ notice: 'Si saliste de Telegram, podés empezar de nuevo.' });
+      } catch (error) { if (this.alive(op)) this.startFailed(op, error); }
+      return;
+    }
     let attempt: PhoneAttempt;
     try { attempt = parseAttempt(await this.controller.request(attemptsPath, this.writes.signal, 'POST', { phoneNumber: number })); }
     catch (error) { if (this.alive(op)) this.startFailed(op, error); return; }

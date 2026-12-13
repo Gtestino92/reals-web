@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ClipboardEvent, FormEvent, RefObject } from 'react';
 import type { SessionController } from '../auth/session';
-import { countryName, displayNumber, internationalNumber } from './contracts';
+import { countryName, displayNumber, internationalNumber, startableProviders } from './contracts';
 import { PhoneVerificationFlow } from './flow';
 import type { AccountExclusion, PhoneSnapshot, Stage } from './flow';
 import { PhoneDialog } from './PhoneDialog';
@@ -9,7 +9,7 @@ import type { PhoneAuthFactory } from './secondaryAuth';
 import './phone.css';
 
 const ticking: ReadonlySet<Stage> = new Set(['editing', 'send', 'code', 'retry']);
-const reauthReason = { start: 'Para cambiar tu número verificado, confirmá que sos vos.', complete: 'Para terminar de cambiar tu número verificado, confirmá que sos vos.', remove: 'Para desvincular tu número, confirmá que sos vos.' } as const;
+const reauthReason = { restart: 'Para empezar una verificación nueva, confirmá que sos vos.', start: 'Para cambiar tu número verificado, confirmá que sos vos.', complete: 'Para terminar de cambiar tu número verificado, confirmá que sos vos.', remove: 'Para desvincular tu número, confirmá que sos vos.' } as const;
 const titles = { verify: 'Verificar número', replace: 'Cambiar número verificado', remove: 'Desvincular número' } as const;
 function clock(ms: number): string {
   const seconds = Math.max(0, Math.ceil(ms / 1000));
@@ -29,7 +29,8 @@ function viewOf(s: PhoneSnapshot): View {
     case 'starting': return s.attempt ? (s.sentAt !== null ? 'code' : 'send') : 'number';
     case 'send': return 'send';
     case 'sending': return s.sentAt !== null ? 'code' : 'send';
-    case 'code': case 'confirming': case 'submitting': case 'retry': return 'code';
+    case 'submitting': return s.provider === 'TELEGRAM' ? 'status' : 'code';
+    case 'code': case 'confirming': case 'retry': return 'code';
     case 'reauth': return 'reauth';
     case 'checking': case 'unknown': return s.operation === 'remove' ? 'remove' : 'status';
     case 'confirmRemove': case 'removing': return 'remove';
@@ -111,8 +112,12 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   const [result, setResult] = useState(false);
   const [seenGeneration, setSeenGeneration] = useState(generation);
   if (seenGeneration !== generation) { setSeenGeneration(generation); setResult(false); }
-  const [seenStage, setSeenStage] = useState(s.stage);
-  if (seenStage !== s.stage) { setSeenStage(s.stage); setResult(s.stage === 'idle' && active && !!(s.notice || s.error)); }
+  const feedback = s.stage === 'idle' ? s.error ?? s.notice : null;
+  const [previousFeedback, setPreviousFeedback] = useState(feedback);
+  if (previousFeedback !== feedback) {
+    setPreviousFeedback(feedback);
+    setResult(active && !!feedback);
+  }
   if (result && !active) setResult(false);
   const open = active && (s.stage !== 'idle' || result);
   useLayoutEffect(() => { onOpenChange?.(open); }, [open, onOpenChange]);
@@ -158,7 +163,8 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   }, [active, s.load, onSettled]);
   const { status, stage } = s;
   if (!status && s.load !== 'failed') return null;
-  if (status && !status.available && !status.verified && !open) return null;
+  const providers = status ? startableProviders(status) : [];
+  if (status && !providers.length && !status.verified && !open) return null;
   const waiting = s.waitUntil !== null && now < s.waitUntil;
   const fieldError = inputError || (s.error?.field ? s.error.message : '');
   const generalError = s.error && !s.error.field ? s.error.message : '';
@@ -191,7 +197,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   // Primary action: one slot with a stable size; while a step is pending it keeps its place and announces the step.
   let primary: { label: string; pending?: boolean; disabled?: boolean; form?: string; onClick?: () => void };
   switch (view) {
-    case 'number': primary = stage === 'starting' ? { label: 'Preparando…', pending: true } : { label: sendLabel, form: `${id}-number`, disabled: cooling || waiting || accountBusy }; break;
+    case 'number': primary = stage === 'starting' ? { label: 'Preparando…', pending: true } : { label: s.provider === 'TELEGRAM' ? 'Continuar con Telegram' : sendLabel, form: `${id}-number`, disabled: cooling || waiting || accountBusy }; break;
     case 'send': primary = stage === 'send' ? { label: sendLabel, disabled: cooling, onClick: flow.sendCode } : { label: stage === 'starting' ? 'Preparando…' : 'Enviando…', pending: true }; break;
     case 'code':
       primary = stage === 'retry' ? { label: s.proofHeld ? 'Reintentar' : 'Continuar', disabled: waiting || accountBusy, onClick: flow.retrySubmission }
@@ -210,7 +216,8 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   const operation = s.operation ?? (status?.verified ? 'replace' : 'verify');
   const privacy = 'Tu número nunca se muestra a otras personas.' +
     (status?.publicBadgeEnabled ? ' Las personas con acceso a tu perfil o primer chat pueden ver que lo verificaste.' : '') +
-    ' Firebase, un servicio de Google, procesa el número para enviarte el código por SMS.';
+    (providers.includes('TELEGRAM') ? ' Con Telegram compartís el número verificado de tu cuenta. Los beneficios son los mismos que con SMS.' : '') +
+    (providers.includes('FIREBASE') ? ' Firebase, un servicio de Google, procesa el número para enviarte el código por SMS.' : '');
   const dialogTitle = titles[operation];
 
   if (status && onEnter && !open) return <button type="button" data-phone-entry className="login-button login-outlined account-phone-entry" disabled={accountBusy} onClick={onEnter}>
@@ -237,9 +244,9 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
           {status.activeMatchBonusMax > 0 && <li>{status.activeMatchBonusMax === 1 ? 'Hasta un match activo adicional.' : `Hasta ${status.activeMatchBonusMax} matches activos adicionales.`} El límite de confiabilidad de tu cuenta puede reducir este beneficio.</li>}
         </ul>
         </div></div>}
-      {!status.available && <p className="account-phone-muted">Por ahora no se puede verificar un número nuevo.</p>}
+      {!providers.length && <p className="account-phone-muted">Por ahora no se puede verificar un número nuevo.</p>}
       <div className="account-phone-actions">
-        {status.available && <button type="button" className="login-button login-outlined" onClick={event => { opener.current = event.currentTarget; setInputError(''); flow.begin(); }}>{status.verified ? 'Cambiar número' : 'Verificar número'}</button>}
+        {providers.length > 0 && <button type="button" className="login-button login-outlined" onClick={event => { opener.current = event.currentTarget; setInputError(''); flow.begin(); }}>{status.verified ? 'Cambiar número' : 'Verificar número'}</button>}
         {status.verified && <button type="button" className="login-button login-outlined" onClick={event => { opener.current = event.currentTarget; flow.requestRemoval(); }}>Desvincular número</button>}
       </div>
     </>}
@@ -252,6 +259,10 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
       </header>
       <div className="phone-dialog-body">
         {view === 'number' && <form id={`${id}-number`} className="phone-dialog-form" aria-label="Número de celular" noValidate onSubmit={submitNumber}>
+          {providers.length > 1 && <label className="account-phone-country">Método de verificación<select value={s.provider} disabled={numberDisabled}
+            onChange={event => flow.selectProvider(event.target.value === 'TELEGRAM' ? 'TELEGRAM' : 'FIREBASE')}>
+            <option value="TELEGRAM">Telegram (sin SMS)</option><option value="FIREBASE">SMS</option>
+          </select></label>}
           {supported.length > 1 && <label className="account-phone-country">País<select value={country} disabled={numberDisabled} onChange={event => { setCountry(event.target.value); setInputError(''); }}>
             {supported.map(item => <option key={item} value={item}>{countryName(item)}</option>)}
           </select></label>}

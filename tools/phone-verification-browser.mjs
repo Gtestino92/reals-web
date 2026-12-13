@@ -36,6 +36,16 @@ await withIdentityChrome(async ({ call, evaluate }) => {
   const type = async (selector, text) => { await evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`); await call('Input.insertText', { text }); };
   const primary = () => evaluate(`(()=>{const r=document.querySelector('.phone-dialog-primary').getBoundingClientRect(),b=document.querySelector('.phone-dialog-body');return {x:Math.round(r.x),y:Math.round(r.y),w:Math.round(r.width),h:Math.round(r.height),content:Math.round([...b.children].reduce((sum,e)=>sum+e.getBoundingClientRect().height,0))};})()`);
   const overflow = () => evaluate(`(()=>{const p=document.querySelector('.phone-dialog');return {document:Math.max(0, document.documentElement.scrollWidth-document.documentElement.clientWidth),panel:p?p.scrollWidth-p.clientWidth:0};})()`);
+  if (process.argv.includes('--telegram')) {
+    // Inspect the parser-blocking capture in isolation, before any Firebase initialization.
+    await call('Network.enable');
+    await call('Network.setBlockedURLs', { urls: ['*/src/phone/callbackEntry.ts*', 'https://*'] });
+    await call('Page.navigate', { url: base + '/phone-verification/telegram/callback?code=fixture&state=test' });
+    await until("location.pathname === '/' && window.realsTelegramReturn === '?code=fixture&state=test'", 'scrubbed callback');
+    assert.equal(await evaluate("location.search + location.hash"), '');
+    assert.equal(await evaluate("document.querySelector('meta[name=referrer]').content"), 'no-referrer');
+    await call('Network.setBlockedURLs', { urls: ['https://*'] });
+  }
   for (const viewport of viewports) {
     await call('Emulation.setDeviceMetricsOverride', { width: viewport.width, height: viewport.height, deviceScaleFactor: 1, mobile: viewport.mobile });
     await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: viewport.scheme }] });
@@ -74,10 +84,17 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await shot(`${viewport.name}-summary`);
     await clickText('Verificar número');
     await until(`!!document.querySelector('[role=dialog][aria-modal=true]')`, 'modal');
+    const methods = await evaluate("document.querySelector('.phone-dialog select')?.value");
+    if (methods || process.argv.includes('--telegram')) {
+      assert.equal(methods, 'TELEGRAM');
+      assert.equal(await evaluate("document.querySelector('.phone-dialog-primary').textContent"), 'Continuar con Telegram');
+      await shot(viewport.name + '-telegram');
+      await evaluate("const select = document.querySelector('.phone-dialog select'); select.value = 'FIREBASE'; select.dispatchEvent(new Event('change', { bubbles: true }))");
+    }
     const inert = await evaluate(`document.getElementById('root').hasAttribute('inert')`);
     const number = await primary();
     const panelHeight = await evaluate("document.querySelector('.phone-dialog').getBoundingClientRect().height");
-    if (!viewport.mobile) assert.ok(panelHeight < 400, `compact desktop panel: ${panelHeight}px`);
+    if (!viewport.mobile) assert.ok(panelHeight < (methods ? 510 : 400), `compact desktop panel: ${panelHeight}px`);
     if (viewport.mobile) {
       await clickText('Enviar código');
       await until("!!document.querySelector('.phone-field-error')", 'validation error');

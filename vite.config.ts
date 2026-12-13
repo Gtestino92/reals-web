@@ -35,10 +35,24 @@ export default defineConfig({
         if (buildIdentity && markerEnvironment) this.emitFile({ type: 'asset', fileName: 'version.json', source: versionMarker(markerEnvironment, buildIdentity) });
       },
     },
+    {
+      name: 'telegram-callback-development',
+      configureServer(server) {
+        server.middlewares.use((request, response, next) => {
+          if (request.url?.split('?', 1)[0] === '/phone-verification/telegram/callback') {
+            response.setHeader('Referrer-Policy', 'no-referrer');
+            response.setHeader('Cache-Control', 'no-store');
+            request.url = '/phone-verification/telegram/callback.html';
+          }
+          next();
+        });
+      },
+    },
     devLegalFixtures(),
     react(),
     androidTunnelPlugin(),
   ],
+  build: { rolldownOptions: { input: ['index.html', 'phone-verification/telegram/callback.html'] } },
   server: {
     host: '127.0.0.1',
     port: 5173,
