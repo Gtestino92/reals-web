@@ -39,20 +39,67 @@ export function authorization(raw: unknown) {
   return { attemptId: raw.attemptId, ttl: expiresAt - serverTime, state, url };
 }
 
-async function digest(state: string) {
+export async function digest(state: string) {
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(state));
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
-export async function prepareRedirect(raw: unknown, owner: string, started: number) {
+async function prepare(raw: unknown, owner: string, started: number) {
   const { attemptId, ttl, state, url } = authorization(raw);
   if (!owner || owner.length > 256) throw invalid();
   const metadata = { attemptId, owner, deadline: started + ttl, stateHash: await digest(state) };
-  return (navigate: (url: string) => void = url => window.location.assign(url)) => {
+  return { metadata, url };
+}
+
+export async function prepareRedirect(raw: unknown, owner: string, started: number) {
+  const { metadata, url } = await prepare(raw, owner, started);
+  return (navigate?: (url: string) => void) => redirectInOwner(metadata, url, navigate);
+}
+
+function redirectInOwner(metadata: Awaited<ReturnType<typeof prepare>>['metadata'], url: URL,
+                         navigate: (url: string) => void = target => window.location.assign(target)) {
     if (Date.now() >= metadata.deadline) throw invalid();
     sessionStorage.setItem(storageKey, JSON.stringify(metadata));
     try { navigate(url.href); }
     catch (error) { sessionStorage.removeItem(storageKey); throw error; }
+}
+
+export const popupKey = 'reals:telegram-popup';
+export const channelName = (hash: string) => 'reals:telegram-return:' + hash;
+
+export function openTelegramWindow() {
+  let child: Window | null = null;
+  try {
+    if (typeof BroadcastChannel !== 'function') return null;
+    child = window.open('about:blank', '_blank');
+    if (!child) return null;
+    child.opener = null;
+    child.sessionStorage.clear(); // The initial about:blank inherits a copy of opener storage.
+    return child;
+  } catch { child?.close(); return null; }
+}
+
+export async function preparePopup(raw: unknown, owner: string, started: number) {
+  const { metadata, url } = await prepare(raw, owner, started);
+  return {
+    deadline: metadata.deadline,
+    redirect: () => redirectInOwner(metadata, url),
+    listen(child: Window, signal: AbortSignal, receive: (returned: Callback) => void) {
+      if (child.closed || Date.now() >= metadata.deadline) throw invalid();
+      child.sessionStorage.setItem(popupKey, metadata.stateHash);
+      const channel = new BroadcastChannel(channelName(metadata.stateHash));
+      try {
+        channel.onmessage = event => {
+          if (signal.aborted || event.origin !== telegramOrigin || typeof event.data !== 'string' ||
+              !event.data.startsWith('?') || event.data.length > 8192) return;
+          channel.postMessage('received');
+          channel.close();
+          receive({ query: event.data, metadata, signal });
+        };
+        child.location.replace(url.href);
+      } catch (error) { channel.close(); throw error; }
+      return () => channel.close();
+    },
   };
 }
 
