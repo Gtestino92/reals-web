@@ -58,6 +58,14 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await until("document.querySelector('[data-phone-entry]')?.getClientRects().length", 'phone entry');
     const entryBox = "JSON.stringify(document.querySelector('[data-phone-entry]').getBoundingClientRect())";
     const settledBox = await evaluate(entryBox);
+    if (viewport.width >= 768) {
+      const entryGeometry = await evaluate(`(()=>{
+        const button = document.querySelector('[data-phone-entry]');
+        const outer = button.getBoundingClientRect(), title = button.firstElementChild.getBoundingClientRect(), status = button.lastElementChild.getBoundingClientRect();
+        return { gap: status.left - title.right, offset: Math.abs((title.left + status.right - outer.left - outer.right) / 2) };
+      })()`);
+      assert.ok(entryGeometry.gap >= 0 && entryGeometry.gap <= 16 && entryGeometry.offset <= 1, JSON.stringify(entryGeometry));
+    }
     await evaluate("document.dispatchEvent(new Event('visibilitychange'))");
     await until("document.body.dataset.statusReads === '2'", 'background refresh');
     assert.equal(await evaluate(entryBox), settledBox);
@@ -77,13 +85,19 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     await until("document.activeElement.matches('[data-phone-entry]')", 'explicit Back focus');
     await evaluate("document.activeElement.click()");
     assert.equal(await evaluate('document.body.dataset.statusReads'), '2');
-    await evaluate("document.querySelector('[popovertarget]').focus()");
+    assert.ok(await evaluate("!!document.querySelector('.account-phone-actions .login-primary') && !!document.querySelector('.phone-benefits-trigger.phone-link-button:not(.login-outlined)')"));
+    await evaluate("document.querySelector('.phone-benefits-trigger').focus()");
     for (const type of ['keyDown','keyUp']) await call('Input.dispatchKeyEvent', {type,key:' ',code:'Space',windowsVirtualKeyCode:32,...(type === 'keyDown' ? {text:' '} : {})});
     await until("!!document.querySelector(':popover-open')", 'keyboard benefits activation');
     assert.ok(await evaluate(`(()=>{const r=document.querySelector(':popover-open').getBoundingClientRect(); return r.left>=0 && r.right<=innerWidth && r.bottom<=innerHeight && document.querySelector('[popovertarget]').getBoundingClientRect().height>=44})()`));
     await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
     await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
     await until("!document.querySelector(':popover-open')", 'benefits dismissed');
+    await clickText('Beneficios de verificar tu número');
+    await until("!!document.querySelector(':popover-open')", 'benefits reopened');
+    assert.ok(await evaluate(`(()=>{const panel=document.querySelector('.phone-benefits:popover-open'),r=panel.getBoundingClientRect(),title=panel.querySelector('h4').getBoundingClientRect(),list=panel.querySelector('ul').getBoundingClientRect();return r.left>=15&&r.right<=innerWidth-15&&list.top-title.bottom>=12&&panel.scrollWidth<=panel.clientWidth})()`));
+    await clickText('Cerrar');
+    await until("!document.querySelector(':popover-open')", 'explicit benefits close');
     await clickText('Verificar número');
     await until("!!document.querySelector('[role=dialog]')", 'dialog before browser Back');
     await evaluate('history.back()');

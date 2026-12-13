@@ -239,20 +239,23 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
         {masked && <span> · {masked}</span>}
       </p>
       <p className="account-phone-muted">Es opcional. {privacy}</p>
-      {(status.publicBadgeEnabled || status.activeMatchBonusMax > 0 || status.verifiedPhoneRankingBenefitAvailable) && <div>
-        <button className="login-button login-outlined" type="button" popoverTarget={id+'-benefits'}>{status.verified ? 'Beneficios de tu verificación' : 'Beneficios de verificar tu número'}</button>
-        <div className="phone-benefits" popover="auto" id={id+'-benefits'}>
-        <ul>
-          {status.publicBadgeEnabled && <li>Distintivo de teléfono verificado en tu perfil.</li>}
-          {status.verifiedPhoneRankingBenefitAvailable && <li>Posibilidad de priorizar personas con teléfono verificado.</li>}
-          {status.activeMatchBonusMax > 0 && <li>{status.activeMatchBonusMax === 1 ? 'Hasta un match activo adicional.' : `Hasta ${status.activeMatchBonusMax} matches activos adicionales.`} El límite de confiabilidad de tu cuenta puede reducir este beneficio.</li>}
-        </ul>
-        </div></div>}
       {!providers.length && <p className="account-phone-muted">Por ahora no se puede verificar un número nuevo.</p>}
       <div className="account-phone-actions">
-        {providers.length > 0 && <button type="button" className="login-button login-outlined" onClick={event => { opener.current = event.currentTarget; setInputError(''); flow.begin(); }}>{status.verified ? 'Cambiar número' : 'Verificar número'}</button>}
+        {providers.length > 0 && <button type="button" className={status.verified ? 'login-button login-outlined' : 'login-button login-primary'} onClick={event => { opener.current = event.currentTarget; setInputError(''); flow.begin(); }}>{status.verified ? 'Cambiar número' : 'Verificar número'}</button>}
         {status.verified && <button type="button" className="login-button login-outlined" onClick={event => { opener.current = event.currentTarget; flow.requestRemoval(); }}>Desvincular número</button>}
       </div>
+      {(status.publicBadgeEnabled || status.activeMatchBonusMax > 0 || status.verifiedPhoneRankingBenefitAvailable) && <div className="phone-benefits-info">
+        <button className="phone-link-button phone-benefits-trigger" type="button" popoverTarget={id+'-benefits'}><span className="phone-benefits-icon" aria-hidden="true"/><span>{status.verified ? 'Beneficios de tu verificación' : 'Beneficios de verificar tu número'}</span></button>
+        <div className="phone-benefits" popover="auto" id={id+'-benefits'} role="region" aria-labelledby={id+'-benefits-title'}>
+          <h4 id={id+'-benefits-title'}>Beneficios de la verificación</h4>
+          <ul>
+            {status.publicBadgeEnabled && <li>Distintivo de teléfono verificado en tu perfil.</li>}
+            {status.verifiedPhoneRankingBenefitAvailable && <li>Posibilidad de priorizar personas con teléfono verificado.</li>}
+            {status.activeMatchBonusMax > 0 && <li>{status.activeMatchBonusMax === 1 ? 'Hasta un match activo adicional.' : `Hasta ${status.activeMatchBonusMax} matches activos adicionales.`} El límite de confiabilidad de tu cuenta puede reducir este beneficio.</li>}
+          </ul>
+          <button className="phone-link-button phone-benefits-close" type="button" popoverTarget={id+'-benefits'} popoverTargetAction="hide">Cerrar</button>
+        </div>
+      </div>}
     </>}
     {open && <PhoneDialog labelledBy={`${id}-dialog-title`} describedBy={`${id}-dialog-description`} appRoot={section} returnFocus={opener} fallbackFocus={heading} onDismiss={dismiss} panel={panel}>
       <div className="phone-dialog-scroll">
