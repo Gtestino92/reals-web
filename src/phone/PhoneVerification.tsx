@@ -209,7 +209,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
         ? { label: s.reauthPending ? 'Esperando a Google…' : 'Continuar con Google', pending: s.reauthPending, disabled: accountBusy, onClick: () => flow.reauthenticate() }
         : { label: s.reauthPending ? 'Confirmando…' : 'Confirmar', pending: s.reauthPending, disabled: accountBusy, form: `${id}-password` };
       break;
-    case 'status': primary = stage === 'unknown' ? { label: 'Consultar estado', onClick: flow.checkStatus } : { label: 'Consultando…', pending: true }; break;
+    case 'status': primary = stage === 'unknown' ? { label: 'Consultar estado', onClick: flow.checkStatus } : { label: stage === 'submitting' ? 'Confirmando…' : 'Consultando…', pending: true }; break;
     case 'remove': primary = stage === 'confirmRemove' ? { label: 'Desvincular número', disabled: accountBusy, onClick: flow.confirmRemoval } : { label: stage === 'removing' ? 'Desvinculando…' : 'Consultando…', pending: true }; break;
     case 'result': primary = { label: 'Listo', onClick: () => setResult(false) }; break;
   }
@@ -304,7 +304,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
               {fieldError && <p id={errorId} role="alert" className="phone-field-error">{fieldError}</p>}
             </form>}
         </div>}
-        {view === 'status' && <div className="phone-dialog-form"><p>Consultamos en Reals si tu número quedó verificado. No se envía ningún código nuevo.</p></div>}
+        {view === 'status' && <div className="phone-dialog-form"><p>{stage === 'submitting' ? 'Confirmamos con Reals la verificación de Telegram.' : 'Consultamos en Reals si tu número quedó verificado. No se envía ningún código nuevo.'}</p></div>}
         {view === 'remove' && <div className="phone-dialog-form">
           <p>¿Desvincular tu número verificado{masked ? ` (${masked})` : ''}? Vas a poder verificar uno nuevo cuando quieras.</p>
         </div>}

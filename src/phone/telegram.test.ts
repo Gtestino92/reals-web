@@ -81,7 +81,8 @@ it('turns a bfcache return to the outbound page into an explicit restart', async
   await expect(correlate(takeReturn()!, owner)).rejects.toThrow();
 });
 
-it('starts the selected method once and leaves the previous association on a failed start', async () => {
+it.each([true, false])('guards live start by origin and preserves the association (hosted=%s)', async hosted => {
+  if (hosted) vi.stubGlobal('location', new URL('https://reals-web.pages.dev'));
   const controller = controllerFixture();
   vi.spyOn(controller, 'primaryAuthentication').mockImplementation(async () => ({ provider: 'password', authTime: Date.now() }));
   const request = vi.spyOn(controller, 'request').mockImplementation(async (_path, _signal, method) => {
@@ -95,9 +96,10 @@ it('starts the selected method once and leaves the previous association on a fai
   flow.submitNumber('+5491100000042');
   flow.submitNumber('+5491100000042');
   await vi.waitFor(() => expect(flow.snapshot.error).not.toBeNull());
-  expect(request.mock.calls.filter(call => call[2] === 'POST')).toEqual([
+  expect(request.mock.calls.filter(call => call[2] === 'POST')).toEqual(hosted ? [
     [telegramAttempts, expect.any(AbortSignal), 'POST', { phoneNumber: '+5491100000042' }],
-  ]);
+  ] : []);
+  if (!hosted) expect(flow.snapshot.error?.message).toContain('reals-web.pages.dev');
   expect(flow.snapshot.status?.provider).toBe('FIREBASE');
   expect(sessionStorage.length).toBe(0);
   flow.detach();
@@ -133,6 +135,29 @@ it('filters unknown providers, preserves disabled associations and refuses prod 
   expect(startableProviders(status)).toEqual([]);
   expect(startableProviders(parseStatus(original))).toEqual(['FIREBASE']);
   expect(() => resolveEnvironment({ VITE_REALS_ENVIRONMENT: 'prod', VITE_PHONE_TELEGRAM_ENABLED: 'true' }, true)).toThrow('VITE_PHONE_TELEGRAM_ENABLED');
+});
+
+it.each([
+  ['PHONE_NUMBER_MISMATCH', 'número asociado', 422],
+  ['PHONE_PROOF_INVALID', 'autorizá a Telegram', 422],
+  ['PHONE_NUMBER_ALREADY_ASSOCIATED', 'otro número', 409],
+  ['PHONE_VERIFICATION_ATTEMPT_EXPIRED', 'venció', 409],
+  ['PHONE_VERIFICATION_ATTEMPT_STALE', 'ya no es válido', 409],
+  ['PHONE_VERIFICATION_RATE_LIMITED', '2 minutos', 429],
+] as const)('explains %s and reconciles without replay', async (code, message, http) => {
+  await incoming();
+  const controller = controllerFixture();
+  vi.spyOn(controller, 'primaryAuthentication').mockResolvedValue({ provider: 'password', authTime: 1000 });
+  const request = vi.spyOn(controller, 'request').mockImplementation(async (_path, _signal, method) => {
+    if (method === 'POST') throw new ApiError('backend', http, code, {}, 120);
+    return original;
+  });
+  const flow = new PhoneVerificationFlow(controller, vi.fn(), () => null);
+  flow.attach();
+  await vi.waitFor(() => expect(flow.snapshot.error?.message).toContain(message));
+  expect(request.mock.calls.map(call => call[2] ?? 'GET')).toEqual(['GET', 'POST', 'GET']);
+  expect(flow.snapshot.status?.provider).toBe('FIREBASE');
+  flow.detach();
 });
 
 it.each(['success', 'network', 'attestation', 'reauth'] as const)('consumes one code across attach, resume and %s', async outcome => {

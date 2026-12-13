@@ -2,7 +2,7 @@ import { recordPhoneBenefits } from './invitationBenefits';
 import { ApiError } from '../auth/api';
 import { errorCode, safeMessage } from '../auth/errors';
 import type { SessionController } from '../auth/session';
-import { correlate, hasReturn, invalidateReturn, prepareRedirect, restartMessage, takeReturn, telegramAttempts } from './telegram';
+import { correlate, hasReturn, invalidateReturn, prepareRedirect, restartMessage, takeReturn, telegramAttempts, telegramOrigin } from './telegram';
 import { startableProviders, type PhoneProvider, attemptsPath, completionPath, parseAttempt, parseStatus, removedStatus, statusPath } from './contracts';
 import type { PhoneAttempt, PhoneStatus } from './contracts';
 import type { PhoneAuthFactory, PhoneAuthSession } from './secondaryAuth';
@@ -72,6 +72,21 @@ function wait(seconds: number | undefined): string {
   if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds <= 0) return '';
   const [amount, unit] = seconds < 3600 ? [Math.ceil(seconds / 60), 'minuto'] : [Math.ceil(seconds / 3600), 'hora'];
   return ` Podés volver a intentar en aproximadamente ${amount} ${unit}${amount === 1 ? '' : 's'}.`;
+}
+function telegramRejection(error: ApiError): string {
+  if (error.kind === 'attestation') return safeMessage(error);
+  if (error.status === 429) return 'Hay demasiados intentos.' + (wait(error.retryAfterSeconds) || ' Intentá más tarde.');
+  switch (error.code) {
+    case 'PHONE_NUMBER_MISMATCH': return 'Empezá de nuevo e ingresá el número asociado a tu cuenta de Telegram.';
+    case 'PHONE_PROOF_INVALID': case 'PHONE_PROOF_IDENTITY_REJECTED':
+      return 'No pudimos verificar tu número. Empezá de nuevo y autorizá a Telegram a compartir tu número verificado.';
+    case 'PHONE_NUMBER_ALREADY_ASSOCIATED': return 'Este número no se puede usar con esta cuenta. Probá con otro número.';
+    case 'PHONE_VERIFICATION_ATTEMPT_EXPIRED': case 'PHONE_PROOF_STALE':
+      return 'La verificación venció. Empezá un intento nuevo.';
+    case 'PHONE_VERIFICATION_ATTEMPT_STALE': case 'PHONE_VERIFICATION_ATTEMPT_NOT_FOUND': case 'PHONE_PROOF_ALREADY_USED':
+      return 'Este intento ya no es válido. Empezá uno nuevo.';
+    default: return 'No pudimos completar la verificación con Telegram. Empezá de nuevo.';
+  }
 }
 const unavailable = 'La verificación telefónica no está disponible por ahora. Intentá de nuevo más tarde.';
 const network = 'No pudimos conectar con Reals. Revisá tu conexión e intentá de nuevo.';
@@ -253,8 +268,7 @@ export class PhoneVerificationFlow {
         return;
       }
       if (sending && error instanceof ApiError && (error.kind === 'attestation' || (error.status >= 400 && error.status < 500))) {
-        const message = error.kind === 'attestation' ? safeMessage(error) : `No pudimos completar la verificación con Telegram.${error.status === 429 ? wait(error.retryAfterSeconds) || ' Intentá más tarde.' : ' Empezá de nuevo.'}`;
-        this.finish({ error: { field: null, message } });
+        this.finish({ error: { field: null, message: telegramRejection(error) } });
         void this.refresh(true);
       } else if (sending) await this.reconcile(op);
       else this.finish({ error: { field: null, message: restartMessage } });
@@ -374,6 +388,10 @@ export class PhoneVerificationFlow {
     }
     this.claimStatus();
     if (this.snapshot.provider === 'TELEGRAM') {
+      if (window.location.origin !== telegramOrigin) {
+        this.install({ stage: 'editing', error: { field: null, message: 'Para verificar con Telegram, abrí Reals en reals-web.pages.dev y empezá allí.' } });
+        return;
+      }
       try {
         const owner = await this.telegramOwner();
         if (!this.alive(op)) return;

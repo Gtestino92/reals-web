@@ -388,7 +388,7 @@ Focused jsdom tests cover these paths. Ordinary W3 queue QA was accepted by the 
 
 ### Phone verification DEV QA (PHONE-01-W)
 
-Telegram fixtures cover provider selection, return ownership, errors and one-shot exchange. With both phone flags set for a local Vite process on port 5193, run `node tools/phone-verification-browser.mjs --telegram` for synthetic callback capture, keyboard/touch layouts and SMS regression. Run the existing harness without flags for legacy SMS.
+Live Telegram authorization is supported only on hosted DEV at `https://reals-web.pages.dev`. Local validation is synthetic. Telegram fixtures cover provider selection, return ownership, errors and one-shot exchange. With both phone flags set for a local Vite process on port 5193, run `node tools/phone-verification-browser.mjs --telegram` for synthetic callback capture, keyboard/touch layouts and SMS regression. Run the existing harness without flags for legacy SMS.
 
 Hosted DEV QA requires coordinated revisions and owner activation. Inspect the exact callback response for no-store and no-referrer, then exercise consent, refusal, Back, refresh, lost connectivity and switching accounts on Windows, Android and iPhone in browser and installed PWA. Confirm return to the original tab, fail-closed restart in a different context, retained prior association on failure and identical backend benefits on success. Keep callback query values out of screenshots, logs and QA reports.
 

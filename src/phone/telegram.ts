@@ -6,7 +6,8 @@ declare global {
 }
 
 export const telegramAttempts = '/me/phone-verification/telegram/attempts';
-const callbackUri = 'https://reals-web.pages.dev/phone-verification/telegram/callback';
+export const telegramOrigin = 'https://reals-web.pages.dev';
+const callbackUri = telegramOrigin + '/phone-verification/telegram/callback';
 const storageKey = 'reals:telegram-attempt';
 export const restartMessage = 'Volvé a Verificación telefónica en la pestaña original y empezá de nuevo.';
 const invalid = () => new ApiError('invalid');
