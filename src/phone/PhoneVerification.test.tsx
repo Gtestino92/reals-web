@@ -871,11 +871,11 @@ it('shows a localized skeleton only while the first status is pending, without a
   await settle();
   expect(button('Eliminar cuenta')).toBeVisible();
   expect(screen.queryByText(/terminado en 81/)).toBeNull();
-  expect(button(/Verificación telefónica.*Número verificado/)).toBeVisible();
+  expect(button(/Verificación telefónica.*Verificado/)).toBeVisible();
   rerender(page(true));
   expect(screen.getByText(/terminado en 81/)).toBeVisible();
   rerender(page(false));
-  expect(button(/Verificación telefónica.*Número verificado/)).toHaveFocus();
+  expect(button(/Verificación telefónica.*Verificado/)).toHaveFocus();
   expect(count('GET /me/phone-verification')).toBe(1);
 });
 it('keeps the summary without a skeleton during silent revalidation on tab return', async () => {

@@ -36,15 +36,16 @@ it.each(['PHONE_VERIFICATION_REQUIRED', 'VERIFIED_PHONE_PREFERENCE_UNAVAILABLE']
     .mockResolvedValueOnce({ ...state(true), ownerPhoneVerified: false });
   mount();
   fireEvent.click(await toggle());
-  const discard = await screen.findByRole('button', { name: 'Descartar preferencia guardada' });
+  await screen.findByText(/Tu preferencia está guardada/);
+  expect(screen.queryByRole('button', { name: 'Descartar preferencia guardada' })).toBeNull();
   expect(await toggle()).toBeDisabled();
   expect(await toggle()).not.toBeChecked();
   fireEvent.click(await toggle());
   expect(request.mock.calls.map(([, , method]) => method ?? 'GET')).toEqual(['GET', 'PUT', 'GET']);
-  request.mockResolvedValueOnce({ ...state(false), ownerPhoneVerified: false });
-  fireEvent.click(discard);
-  await waitFor(() => expect(discard).not.toBeInTheDocument());
-  expect(request.mock.calls.at(-1)?.[3]).toEqual({ preferVerifiedPhone: false });
+  request.mockResolvedValueOnce(state(true));
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => expect(screen.getByRole('switch')).toBeChecked());
+  expect(request.mock.calls.filter(([, , method]) => method === 'PUT')).toHaveLength(1);
 });
 
 it('holds enable until the return read confirms eligibility', async () => {

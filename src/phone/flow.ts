@@ -1,3 +1,4 @@
+import { recordPhoneBenefits } from './invitationBenefits';
 import { ApiError } from '../auth/api';
 import { errorCode, safeMessage } from '../auth/errors';
 import type { SessionController } from '../auth/session';
@@ -133,6 +134,7 @@ export class PhoneVerificationFlow {
   getSnapshot = () => this.snapshot;
   get busy() { return busyStages.has(this.snapshot.stage) || this.snapshot.reauthPending; }
   private install(patch: Partial<PhoneSnapshot>) {
+    if (patch.status) recordPhoneBenefits(this.controller, this.generation, patch.status);
     this.snapshot = { ...this.snapshot, ...patch };
     // The exclusion is held exactly while a primary reauthentication or a write is pending.
     if (this.release && !exclusiveStages.has(this.snapshot.stage) && !this.snapshot.reauthPending) { const release = this.release; this.release = null; release(); }
@@ -181,6 +183,7 @@ export class PhoneVerificationFlow {
     this.read?.abort();
     const read = new AbortController(), seq = ++this.issued;
     this.read = read;
+    recordPhoneBenefits(this.controller, this.generation);
     if (!silent) this.install({ load: 'loading' });
     try {
       const status = parseStatus(await this.controller.request(statusPath, read.signal));
@@ -194,7 +197,7 @@ export class PhoneVerificationFlow {
       return null;
     } finally { if (this.read === read) this.read = null; }
   }
-  private claimStatus() { this.read?.abort(); this.read = null; return ++this.issued; }
+  private claimStatus() { recordPhoneBenefits(this.controller, this.generation); this.read?.abort(); this.read = null; return ++this.issued; }
   private installStatus(status: PhoneStatus, seq: number) {
     if (seq <= this.installed) return;
     this.installed = seq;

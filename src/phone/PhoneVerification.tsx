@@ -214,7 +214,7 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
   const dialogTitle = titles[operation];
 
   if (status && onEnter && !open) return <button type="button" data-phone-entry className="login-button login-outlined account-phone-entry" disabled={accountBusy} onClick={onEnter}>
-    Verificación telefónica <small>{status.verified ? 'Número verificado' : 'Número sin verificar'}</small>
+    <span>Verificación telefónica</span><small data-verified={status.verified}>{status.verified && <span aria-hidden="true">✓ </span>}{status.verified ? 'Verificado' : 'Sin verificar'}</small>
   </button>;
   return <section ref={section} className="account-phone" aria-label={subsection ? 'Estado de verificación' : undefined} aria-labelledby={subsection ? undefined : `${id}-title`} aria-busy={busy || s.load === 'loading'}>
     {!subsection && <h3 id={`${id}-title`} ref={heading} tabIndex={-1}>Verificación telefónica</h3>}
