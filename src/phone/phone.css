@@ -22,8 +22,43 @@
 .account-phone-entry small { margin-inline-start: auto; color: var(--color-error); }
 .account-phone-entry small[data-verified=true] { color: #226540; }
 @media (prefers-color-scheme: dark) { .account-phone-entry small[data-verified=true] { color: #90d8aa; } }
-.phone-benefits { box-sizing: border-box; max-width: min(28rem, calc(100vw - 2rem)); max-height: 80dvh; overflow: auto; padding: 1rem; border: 1px solid var(--color-outline); border-radius: var(--radius-card); background: var(--color-surface); color: var(--color-on-surface); }
-.phone-benefits ul { margin: 0; padding-inline-start: 1.25rem; }
+/* Preserve the compact left/right mobile row; center the label and status together on wide screens. */
+@media (min-width: 768px) {
+  .home-account .account-phone-entry { justify-content: center; }
+  .home-account .account-phone-entry small { margin-inline-start: 0; }
+}
+.account-phone-actions > .login-primary { font-weight: 600; }
+.phone-benefits-info { min-width: 0; }
+.phone-benefits-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  max-width: 100%;
+  text-align: start;
+}
+.phone-benefits-trigger > span:last-child { text-decoration: underline; text-underline-offset: .18em; }
+.phone-benefits-icon { display: inline-grid; place-items: center; width: 1.125rem; height: 1.125rem; flex: none; border: 1px solid currentColor; border-radius: 50%; font-size: .75rem; font-weight: 600; }
+.phone-benefits-icon::before { content: "i"; }
+.phone-benefits {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(28rem, calc(100vw - 2rem));
+  max-height: 80dvh;
+  overflow: auto;
+  padding: 1.25rem;
+  border: 1px solid var(--color-outline);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-on-surface);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 28%);
+}
+.phone-benefits::backdrop { background: rgb(0 0 0 / 16%); }
+.phone-benefits h4 { margin: 0 0 1rem; font-family: var(--font-display); font-size: var(--type-section-title-size); font-weight: var(--font-weight-display); line-height: var(--type-section-title-line-height); }
+.phone-benefits ul { margin: 0; padding-inline-start: 1.25rem; display: grid; gap: .75rem; text-align: start; line-height: 1.5; }
+.phone-benefits li::marker { color: var(--color-primary); }
+.phone-benefits .phone-benefits-close { display: block; margin: .75rem 0 0 auto; padding-inline: .75rem; }
 .phone-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* PHONE-UX-02: overlay, not a native top-layer dialog (see PhoneDialog.tsx). Its z-index stays far below

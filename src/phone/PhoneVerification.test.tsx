@@ -135,7 +135,22 @@ it('shows an unverified optional status with privacy copy and no removal', async
   expect(screen.getByText(/Es opcional\..*Tu número nunca se muestra a otras personas\..*Firebase, un servicio de Google, procesa el número/)).toBeInTheDocument();
   expect(screen.queryByText(/identidad|edad|contactos/i)).toBeNull();
   expect(button('Verificar número')).toBeEnabled();
+  expect(button('Verificar número')).toHaveClass('login-primary');
   expect(screen.queryByRole('button', { name: 'Desvincular número' })).toBeNull();
+  expect(calls).toEqual([{ key: 'GET /me/phone-verification', body: undefined }]);
+});
+it.each([false, true])('keeps benefits informational and verification actions distinct (verified=%s)', async isVerified => {
+  const { container } = await mount({ ...(isVerified ? verified : unverified), activeMatchBonusMax: 1 });
+  const action = button(isVerified ? 'Cambiar número' : 'Verificar número');
+  expect(action).toHaveClass(isVerified ? 'login-outlined' : 'login-primary');
+  const trigger = button(isVerified ? 'Beneficios de tu verificación' : 'Beneficios de verificar tu número');
+  expect(trigger).toHaveClass('phone-link-button');
+  expect(trigger).not.toHaveClass('login-outlined');
+  const panel = container.querySelector('.phone-benefits')!;
+  expect(trigger.getAttribute('popovertarget')).toBe(panel.id);
+  expect(panel).toHaveAttribute('popover', 'auto');
+  expect(panel).toHaveTextContent('Hasta un match activo adicional.');
+  expect(panel.querySelector('[popovertargetaction="hide"]')).toHaveTextContent('Cerrar');
   expect(calls).toEqual([{ key: 'GET /me/phone-verification', body: undefined }]);
 });
 it('shows only the masked verified status, country and last digits', async () => {
