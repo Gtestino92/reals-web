@@ -228,11 +228,12 @@ export function PhoneVerification({ controller, factory, active, onBusyChange, o
         {masked && <span> · {masked}</span>}
       </p>
       <p className="account-phone-muted">Es opcional. {privacy}</p>
-      {(status.publicBadgeEnabled || status.activeMatchBonusMax > 0) && <div>
+      {(status.publicBadgeEnabled || status.activeMatchBonusMax > 0 || status.verifiedPhoneRankingBenefitAvailable) && <div>
         <button className="login-button login-outlined" type="button" popoverTarget={id+'-benefits'}>{status.verified ? 'Beneficios de tu verificación' : 'Beneficios de verificar tu número'}</button>
         <div className="phone-benefits" popover="auto" id={id+'-benefits'}>
         <ul>
           {status.publicBadgeEnabled && <li>Distintivo de teléfono verificado en tu perfil.</li>}
+          {status.verifiedPhoneRankingBenefitAvailable && <li>Posibilidad de priorizar personas con teléfono verificado.</li>}
           {status.activeMatchBonusMax > 0 && <li>{status.activeMatchBonusMax === 1 ? 'Hasta un match activo adicional.' : `Hasta ${status.activeMatchBonusMax} matches activos adicionales.`} El límite de confiabilidad de tu cuenta puede reducir este beneficio.</li>}
         </ul>
         </div></div>}

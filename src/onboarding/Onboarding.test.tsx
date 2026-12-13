@@ -2035,7 +2035,7 @@ it.each(['Tu perfil', 'Preferencias'])('retires the whole %s admission batch on 
   fetcher.mockImplementation(async (path, options) => {
     if (path === '/api/me/bootstrap') return json(bootstrapSample({ id:'other',status:'ACTIVE' }, profile, { requirementsSatisfied:satisfied, documents:[document()] }, { documents:[document()] }));
     if (path === '/api/matchmaking/queue') return json({ userId: 'other', inQueue: false });
-    if (path === '/api/me/matchmaking-preferences') return json({ verifiedPhonePreferenceAvailable:true, preferVerifiedPhone:false });
+    if (path === '/api/me/matchmaking-preferences') return json({ ownerPhoneVerified:true, verifiedPhonePreferenceAvailable:true, preferVerifiedPhone:false });
     return base(path, options);
   });
   act(() => observer({ ...user, uid: 'other-firebase-user' }));
@@ -2046,7 +2046,7 @@ it.each(['Tu perfil', 'Preferencias'])('retires the whole %s admission batch on 
   else expect(await screen.findByLabelText('Ciudad')).toHaveValue('Mendoza');
   await act(async () => finishManagementReads(obsolete, oldProfile));
   if (surface === 'Preferencias') {
-    await act(async () => obsolete.get(path)!.finish(json({verifiedPhonePreferenceAvailable:true, preferVerifiedPhone:true})));
+    await act(async () => obsolete.get(path)!.finish(json({ownerPhoneVerified:true, verifiedPhonePreferenceAvailable:true, preferVerifiedPhone:true})));
     expect(screen.getByRole('switch')).not.toBeChecked();
   } else expect(screen.getByLabelText('Ciudad')).toHaveValue('Mendoza');
   expect(screen.queryByRole('alert')).toBeNull();
@@ -2650,7 +2650,7 @@ it.each(['profile first', 'preference first', 'missing', 'disabled', 'failed'])(
     expect(screen.queryByRole('form', {name:'Preferencias de búsqueda'})).toBeNull();
   };
   pending();
-  const answer = () => held.get(path)!.finish(json({verifiedPhonePreferenceAvailable:scenario !== 'disabled', preferVerifiedPhone:false}, scenario === 'missing' ? 404 : scenario === 'failed' ? 500 : 200));
+  const answer = () => held.get(path)!.finish(json({ownerPhoneVerified:true, verifiedPhonePreferenceAvailable:scenario !== 'disabled', preferVerifiedPhone:false}, scenario === 'missing' ? 404 : scenario === 'failed' ? 500 : 200));
   if (scenario === 'preference first') {
     await act(async () => answer());
     pending();
@@ -2665,8 +2665,9 @@ it.each(['profile first', 'preference first', 'missing', 'disabled', 'failed'])(
     const retry = holdManagementReads([path]);
     fireEvent.click(screen.getByRole('button', {name:'Consultar preferencia'}));
     await waitFor(() => expect(retry.has(path)).toBe(true));
+    expect(screen.getByRole('button', {name:'Consultar preferencia'})).toBeVisible();
     expect(screen.queryByText('Cargando preferencias…')).toBeNull();
-    await act(async () => retry.get(path)!.finish(json({verifiedPhonePreferenceAvailable:true,preferVerifiedPhone:true})));
+    await act(async () => retry.get(path)!.finish(json({ownerPhoneVerified:true, verifiedPhonePreferenceAvailable:true,preferVerifiedPhone:true})));
     expect(await screen.findByRole('switch')).toBeChecked();
   } else if (scenario === 'disabled' || scenario === 'missing') expect(window.document.querySelector('.search-preference')).toBeNull();
   else expect(await screen.findByRole('switch')).toBeEnabled();

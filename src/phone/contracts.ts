@@ -3,6 +3,7 @@ import { ApiError, object } from '../auth/api';
 /** `PhoneVerificationStatus` (backend `docs/commons/api.md#phone-number-verification`). */
 export interface PhoneStatus {
   publicBadgeEnabled: boolean;
+  verifiedPhoneRankingBenefitAvailable: boolean;
   activeMatchBonusMax: number;
   available: boolean;
   verified: boolean;
@@ -47,6 +48,7 @@ export function parseStatus(raw: unknown): PhoneStatus {
   const supportedCountries = raw.supportedCountries.filter((code): code is string => typeof code === 'string');
   const benefits = {
     publicBadgeEnabled: raw.publicBadgeEnabled === true,
+    verifiedPhoneRankingBenefitAvailable: raw.verifiedPhoneRankingBenefitAvailable === true,
     activeMatchBonusMax: positiveInteger(raw.activeMatchBonusMax) ? raw.activeMatchBonusMax : 0,
   };
   if (!raw.verified) {

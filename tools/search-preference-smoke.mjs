@@ -28,7 +28,7 @@ await withIdentityChrome(async ({ call, evaluate }) => {
       const { emptyHome } = await import('/src/home/fixtures.ts');
       const { ApiClient } = await import('/src/auth/api.ts');
       const { SessionController } = await import('/src/auth/session.ts');
-      const controller = new SessionController({ observe: () => () => {} }, new ApiClient(), false);
+      const controller = new SessionController({ observe: () => () => {}, phoneVerification: () => { throw Error("Unexpected SMS operation"); } }, new ApiClient(), false);
       const { defaults } = await import('/src/onboarding/contracts.ts');
       const profile = { ...defaults,birthDate:'1995-01-01',city:'Córdoba',authenticityVerificationStatus:'STALE', status:'ACTIVE', id:'p', userId:'u', displayName:'Ana', countryCode:'AR' };
       controller.snapshot = { ...controller.snapshot, phase:'ready', account:{status:'ACTIVE',id:'u'}, profile };
@@ -46,10 +46,13 @@ await withIdentityChrome(async ({ call, evaluate }) => {
           case '/legal/documents/current': return {documents:[]};
           case '/me/home/snapshot': return {home,profile,statusBefore:{version:1,dirty:false,nextRefreshAt:null,serverTime:new Date().toISOString()},nextRefreshAt:null,reconciled:true};
           case '/me/home': return home;
+          case '/me/phone-verification': return { available:true, verified:false, verifiedPhoneRankingBenefitAvailable:true,
+            provider:null, verifiedAt:null, countryCode:null, lastDigits:null, supportedCountries:['AR'],
+            recentAuthenticationRequired:false, recentAuthenticationMaxAgeSeconds:300, attemptTtlSeconds:600 };
           case '/me/profile': return profile;
           case '/me/matchmaking-preferences':
             if (body) preferVerifiedPhone = body.preferVerifiedPhone;
-            return {verifiedPhonePreferenceAvailable:true,preferVerifiedPhone};
+            return {ownerPhoneVerified:!window.unverified,verifiedPhonePreferenceAvailable:true,preferVerifiedPhone};
           default: return [];
         }
       };
@@ -108,6 +111,28 @@ await withIdentityChrome(async ({ call, evaluate }) => {
     assert.ok(await evaluate(input + '?.checked && ' + input + '.getClientRects().length'));
     await evaluate('Object.values(held).forEach(resolve => resolve())');
     assert.deepEqual(await evaluate("calls.filter(([p])=>p.endsWith('/matchmaking-preferences')).map(([,m])=>m)"), ['GET', 'PUT', 'GET']);
+    await evaluate('window.delayReads = false; window.unverified = true; document.dispatchEvent(new Event("visibilitychange"))');
+    const verify = "document.querySelector('[data-verify-preference]')";
+    await wait('!!' + verify);
+    assert.ok(await evaluate(input + '.disabled && !' + input + '.checked'));
+    assert.ok(await evaluate('Number(getComputedStyle(' + input + ').opacity) < 1'));
+    assert.ok(await evaluate("document.querySelector('.search-preference .notification-description').getBoundingClientRect().right <= innerWidth"));
+    assert.ok(await evaluate("document.body.innerText.includes('Descartar preferencia guardada')"));
+    assert.ok(await evaluate(verify + '.getBoundingClientRect().height >= 44'));
+    assert.ok(await evaluate("document.body.innerText.includes('Tu preferencia está guardada y volverá a aplicarse')"));
+    const countReads = "calls.filter(([p])=>p.endsWith('/matchmaking-preferences')).length";
+    const reads = await evaluate(countReads);
+    await evaluate(verify + '.click()');
+    const back = "[...document.querySelectorAll('button')].find(b => b.textContent === 'Volver a Preferencias' && b.getClientRects().length)";
+    await wait('!!' + back);
+    await wait("document.body.innerText.includes('Beneficios de verificar tu número')");
+    assert.equal(await evaluate(countReads), reads);
+    await evaluate(width === 320 ? back + '.click()' : 'history.back()');
+    await wait('document.activeElement === ' + verify + ' && !!' + verify);
+    await wait(countReads + ' === ' + (reads + 1));
+    await evaluate('window.unverified = false; document.dispatchEvent(new Event("visibilitychange"))');
+    await wait(input + '?.checked && !' + input + '.disabled');
+    assert.ok(await evaluate('document.activeElement === ' + input));
     console.log(width, theme, metrics);
   }
 });

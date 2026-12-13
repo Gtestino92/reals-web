@@ -97,6 +97,12 @@ async function typeCode(code = '470213') {
 }
 
 // Status and presentation
+it.each([true, false, undefined])('advertises the ranking benefit only when offered (%s)', async flag => {
+  await mount({ ...unverified, verifiedPhoneRankingBenefitAvailable: flag });
+  expect(!!screen.queryByText('Posibilidad de priorizar personas con teléfono verificado.')).toBe(flag === true);
+  expect(!!screen.queryByRole('button', { name: 'Beneficios de verificar tu número' })).toBe(flag === true);
+});
+
 it('shows an unverified optional status with privacy copy and no removal', async () => {
   await mount();
   expect(screen.getByRole('heading', { name: 'Verificación telefónica' })).toBeInTheDocument();
