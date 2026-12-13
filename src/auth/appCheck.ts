@@ -5,7 +5,7 @@ import { appCheckSettings, isLocalVite } from '../config/environment';
 import { AttestationDiagnostic, classifyAttestation } from './attestation';
 import { ApiError } from './api';
 
-export type AppCheckTokenProvider = (scope?: 'ordinary' | 'administrative') => Promise<string | null>;
+export type AppCheckTokenProvider = (scope?: 'ordinary' | 'administrative' | 'phone-verification') => Promise<string | null>;
 declare global {
   interface Window { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string }
 }

@@ -2,6 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from '
 import type { SessionController } from '../auth/session';
 import { errorCode } from '../auth/errors';
 import { AccountSection } from '../home/AccountSection';
+import { invalidateReturn } from '../phone/telegram';
 import { fingerprint, readRequirements } from './requirements';
 import type { LegalDocument } from '../onboarding/contracts';
 import { SessionLoading, useStartupDestination } from '../SessionLoading';
@@ -87,6 +88,7 @@ export function LegalSession({ controller, children }: { controller: SessionCont
       }
       const result = await readRequirements(controller, signal);
       signal.throwIfAborted();
+      if (!result.satisfied) invalidateReturn();
       setDocuments(result.documents); setError(notice);
       if (!openedFromAccount && result.satisfied) resume();
     } catch {
@@ -132,6 +134,7 @@ export function LegalSession({ controller, children }: { controller: SessionCont
         controller.retireLegalSample();
         setDocuments(sample.documents); setBusy(false);
         if (sample.satisfied) resume();
+        else invalidateReturn();
       } else void load(false);
     }
     return () => {

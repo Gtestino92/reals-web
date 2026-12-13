@@ -1,3 +1,4 @@
+import { hasReturn, invalidateReturn } from './phone/telegram';
 import { useAttestationWait } from './auth/useAttestationWait';
 import { LegalSession } from './legal/LegalSession';
 import { useHomeNavigation } from './home/useHomeNavigation';
@@ -55,9 +56,10 @@ function SessionDestination({ controller, state }: { controller: SessionControll
   const readyIdentity = useRef<ReadySessionIdentity | null>(null);
   readyIdentity.current = state.phase === 'ready' ? readySessionIdentity(readyIdentity.current, state.account?.id, state.profile?.id, controller.sessionGeneration) : null;
   useLayoutEffect(() => {
+    if (!restoring && state.phase !== 'ready') invalidateReturn();
     // An explicit login always starts in ordinary Reals, even after a direct /admin URL.
     if (state.phase === 'login' || state.phase === 'authenticating') window.history.replaceState(null, '', '/');
-  }, [state.phase]);
+  }, [state.phase, restoring]);
   if (state.phase === 'ready') return <LegalSession key={JSON.stringify([state.account?.id, controller.sessionGeneration])} controller={controller}><ReadySession key={readyIdentity.current?.key} controller={controller} /></LegalSession>;
   // Keep the manual login form mounted across a failed provider attempt.
   // Recovery screens take focus on mount, after the boundary becomes visible.
@@ -113,7 +115,10 @@ function ReadySession({ controller }: { controller: SessionController }) {
   const reportAdminBlocked = useCallback((value: boolean) => { adminBlocked.current = value; }, []);
   // Cancelling a direct /admin challenge reveals the already-visible Home context;
   // it does not navigate away from its forms, chats or pending reads.
-  const navigation = useHomeNavigation(target => (target === 'home' && challengeActive.current) || (!blocked.current && (target !== 'admin' || !adminBlocked.current)));
+  const phoneReturn = hasReturn() && state.profile?.status === 'ACTIVE' && !!controller.phoneVerification;
+  const navigation = useHomeNavigation(target => (target === 'home' && challengeActive.current) ||
+    (!blocked.current && (target !== 'admin' || !adminBlocked.current)), true, phoneReturn);
+  useLayoutEffect(() => { if (!phoneReturn && hasReturn()) invalidateReturn(); }, [phoneReturn]);
   const administrative = navigation.destination === 'admin';
   useStartupDestination(administrative);
   const [intent, setIntent] = useState(false), [entryBusy, setEntryBusy] = useState(false), [viewReady, setViewReady] = useState(false);

@@ -6,10 +6,10 @@ const unverified = { available: true, verified: false, provider: null, verifiedA
 const verified = { ...unverified, verified: true, provider: 'FIREBASE', verifiedAt: '2026-12-01T12:00:00Z', countryCode: 'AR', lastDigits: '42', recentAuthenticationRequired: true };
 
 it('accepts the canonical status shapes and rejects contradictory or malformed ones', () => {
-  expect(parseStatus(unverified)).toEqual({ ...unverified, verifiedPhoneRankingBenefitAvailable: false, publicBadgeEnabled: false, activeMatchBonusMax: 0 });
-  expect(parseStatus(verified)).toEqual({ ...verified, verifiedPhoneRankingBenefitAvailable: false, publicBadgeEnabled: false, activeMatchBonusMax: 0 });
+  expect(parseStatus(unverified)).toEqual({ ...unverified, availableProviders: ['FIREBASE'], verifiedPhoneRankingBenefitAvailable: false, publicBadgeEnabled: false, activeMatchBonusMax: 0 });
+  expect(parseStatus(verified)).toEqual({ ...verified, availableProviders: ['FIREBASE'], verifiedPhoneRankingBenefitAvailable: false, publicBadgeEnabled: false, activeMatchBonusMax: 0 });
   for (const malformed of [
-    { ...unverified, lastDigits: '42' }, { ...verified, lastDigits: '4' }, { ...verified, provider: 'TELEGRAM' }, { ...verified, verifiedAt: 'yesterday' },
+    { ...unverified, lastDigits: '42' }, { ...verified, lastDigits: '4' }, { ...verified, provider: 'UNKNOWN' }, { ...verified, verifiedAt: 'yesterday' },
     { ...unverified, supportedCountries: ['ar'] }, { ...unverified, attemptTtlSeconds: 0 }, { ...unverified, available: 'yes' }, null, [],
   ]) expect(() => parseStatus(malformed)).toThrow();
 });

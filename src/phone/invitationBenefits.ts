@@ -1,8 +1,8 @@
-import type { PhoneStatus } from './contracts';
+import { startableProviders, type PhoneStatus } from './contracts';
 
 export function invitationBenefits(status: PhoneStatus) {
   const benefits: string[] = [];
-  if (!status.available || status.verified) return benefits;
+  if (!startableProviders(status).length || status.verified) return benefits;
   if (status.publicBadgeEnabled) benefits.push('Mostrá un distintivo de teléfono verificado en tu perfil.');
   if (status.activeMatchBonusMax > 0) benefits.push('Podés acceder a más matches activos, según el límite de confiabilidad de tu cuenta.');
   if (status.verifiedPhoneRankingBenefitAvailable) benefits.push('Podés priorizar personas con teléfono verificado.');

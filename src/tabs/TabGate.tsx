@@ -1,11 +1,15 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { TabOwnershipManager } from './TabOwnershipManager';
+import { invalidateReturn } from '../phone/telegram';
 import { StartupLoading } from '../SessionLoading';
 export function TabGate({ children, manager: supplied }: { children: (manager: TabOwnershipManager) => ReactNode; manager?: TabOwnershipManager | undefined }) {
   const [manager] = useState(() => supplied ?? new TabOwnershipManager());
   const state = useSyncExternalStore(manager.subscribe, manager.getSnapshot);
   useEffect(() => { manager.start(); return manager.stop; }, [manager]);
+  useEffect(() => {
+    if (state !== 'initializing' && state !== 'active') invalidateReturn();
+  }, [state]);
   if (state === 'active') return children(manager);
   if (state === 'initializing') return <StartupLoading />;
   const pending = state === 'requesting-transfer';

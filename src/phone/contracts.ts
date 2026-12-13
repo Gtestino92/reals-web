@@ -1,4 +1,7 @@
 import { ApiError, object } from '../auth/api';
+import { telegramEnabled } from '../config/environment';
+
+export type PhoneProvider = 'FIREBASE' | 'TELEGRAM';
 
 /** `PhoneVerificationStatus` (backend `docs/commons/api.md#phone-number-verification`). */
 export interface PhoneStatus {
@@ -7,7 +10,8 @@ export interface PhoneStatus {
   activeMatchBonusMax: number;
   available: boolean;
   verified: boolean;
-  provider: 'FIREBASE' | null;
+  provider: PhoneProvider | null;
+  availableProviders: PhoneProvider[];
   verifiedAt: string | null;
   countryCode: string | null;
   lastDigits: string | null;
@@ -27,14 +31,14 @@ export interface PhoneAttempt {
 
 export const statusPath = '/me/phone-verification';
 export const attemptsPath = '/me/phone-verification/attempts';
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const completionPath = (attemptId: string) => {
   if (!uuid.test(attemptId)) throw new ApiError('invalid');
   return `/me/phone-verification/attempts/${attemptId}/completion`;
 };
 
 const region = /^[A-Z]{2}$/;
-const instant = (value: unknown): number | null => {
+export const instant = (value: unknown): number | null => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value)) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) ? parsed : null;
@@ -46,7 +50,11 @@ export function parseStatus(raw: unknown): PhoneStatus {
     || !Array.isArray(raw.supportedCountries) || !raw.supportedCountries.every(code => typeof code === 'string' && region.test(code))
     || !positiveInteger(raw.recentAuthenticationMaxAgeSeconds) || !positiveInteger(raw.attemptTtlSeconds)) throw new ApiError('invalid');
   const supportedCountries = raw.supportedCountries.filter((code): code is string => typeof code === 'string');
+  const advertised = Object.hasOwn(raw, 'availableProviders') ? raw.availableProviders : raw.available ? ['FIREBASE'] : [];
+  if (!Array.isArray(advertised)) throw new ApiError('invalid');
+  const availableProviders = [...new Set(advertised.filter((provider): provider is PhoneProvider => provider === 'FIREBASE' || provider === 'TELEGRAM'))];
   const benefits = {
+    availableProviders,
     publicBadgeEnabled: raw.publicBadgeEnabled === true,
     verifiedPhoneRankingBenefitAvailable: raw.verifiedPhoneRankingBenefitAvailable === true,
     activeMatchBonusMax: positiveInteger(raw.activeMatchBonusMax) ? raw.activeMatchBonusMax : 0,
@@ -56,10 +64,14 @@ export function parseStatus(raw: unknown): PhoneStatus {
     return { ...benefits, available: raw.available, verified: false, provider: null, verifiedAt: null, countryCode: null, lastDigits: null, supportedCountries,
       recentAuthenticationRequired: raw.recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds: raw.recentAuthenticationMaxAgeSeconds, attemptTtlSeconds: raw.attemptTtlSeconds };
   }
-  if (raw.provider !== 'FIREBASE' || typeof raw.verifiedAt !== 'string' || instant(raw.verifiedAt) === null
+  if ((raw.provider !== 'FIREBASE' && raw.provider !== 'TELEGRAM') || typeof raw.verifiedAt !== 'string' || instant(raw.verifiedAt) === null
     || typeof raw.countryCode !== 'string' || !region.test(raw.countryCode) || typeof raw.lastDigits !== 'string' || !/^\d{2}$/.test(raw.lastDigits)) throw new ApiError('invalid');
-  return { ...benefits, available: raw.available, verified: true, provider: 'FIREBASE', verifiedAt: raw.verifiedAt, countryCode: raw.countryCode, lastDigits: raw.lastDigits, supportedCountries,
+  return { ...benefits, available: raw.available, verified: true, provider: raw.provider, verifiedAt: raw.verifiedAt, countryCode: raw.countryCode, lastDigits: raw.lastDigits, supportedCountries,
     recentAuthenticationRequired: raw.recentAuthenticationRequired, recentAuthenticationMaxAgeSeconds: raw.recentAuthenticationMaxAgeSeconds, attemptTtlSeconds: raw.attemptTtlSeconds };
+}
+
+export function startableProviders(status: PhoneStatus) {
+  return status.available ? status.availableProviders.filter(provider => provider === 'FIREBASE' || telegramEnabled(import.meta.env)) : [];
 }
 
 export function parseAttempt(raw: unknown): PhoneAttempt {

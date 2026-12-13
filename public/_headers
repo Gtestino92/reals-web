@@ -9,3 +9,8 @@ https://reals-web.pages.dev/*
 
 /version.json
   Cache-Control: no-store
+
+/phone-verification/telegram/callback
+  ! Referrer-Policy
+  Referrer-Policy: no-referrer
+  Cache-Control: no-store

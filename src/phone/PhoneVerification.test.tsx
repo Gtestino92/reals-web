@@ -82,6 +82,31 @@ async function enterNumber(area = '11', local = '00000042') {
   fireEvent.click(button('Enviar código'));
   await settle();
 }
+it.each([
+  [['TELEGRAM', 'FIREBASE'], 'Continuar con Telegram', true],
+  [['TELEGRAM'], 'Continuar con Telegram', false],
+  [['FIREBASE'], 'Enviar código', false],
+  [[], '', false],
+] as const)('shows only the advertised methods %j', async (availableProviders, primary, selector) => {
+  vi.stubEnv('VITE_PHONE_VERIFICATION_ENABLED', 'true');
+  vi.stubEnv('VITE_PHONE_TELEGRAM_ENABLED', 'true');
+  try {
+    await mount({ ...verified, availableProviders, provider: 'TELEGRAM' });
+    expect(button('Desvincular número')).toBeEnabled();
+    if (!primary) {
+      expect(screen.queryByRole('button', { name: 'Cambiar número' })).toBeNull();
+      return;
+    }
+    fireEvent.click(button('Cambiar número'));
+    expect(button(primary)).toBeEnabled();
+    expect(Boolean(screen.queryByRole('combobox', { name: 'Método de verificación' }))).toBe(selector);
+    if (selector) {
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: 'FIREBASE' } });
+      expect(button('Enviar código')).toBeEnabled();
+    }
+  } finally { vi.unstubAllEnvs(); }
+});
+
 async function reachCode(status: unknown = unverified, phoneNumber?: string) {
   const view = await mount(status);
   route('POST /me/phone-verification/attempts', value(attempt(phoneNumber)));

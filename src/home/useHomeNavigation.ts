@@ -24,8 +24,8 @@ function entry(value: unknown): Entry | null {
 }
 
 // One authenticated Home owns its same-document entries, including nested Account.
-export function useHomeNavigation(canLeave: (target?: HomeDestination) => boolean, enabled = true) {
-  const [initial] = useState<Entry>(() => ({ owner: crypto.randomUUID(), trail: window.location.pathname === '/admin' ? ['home', 'admin'] : ['home'] }));
+export function useHomeNavigation(canLeave: (target?: HomeDestination) => boolean, enabled = true, phoneReturn = false) {
+  const [initial] = useState<Entry>(() => ({ owner: crypto.randomUUID(), trail: phoneReturn ? ['home', 'phone-verification'] : window.location.pathname === '/admin' ? ['home', 'admin'] : ['home'] }));
   const [state, setState] = useState(initial);
   const current = useRef(initial), guard = useRef(canLeave), moving = useRef(false);
   guard.current = canLeave;
@@ -70,7 +70,10 @@ export function useHomeNavigation(canLeave: (target?: HomeDestination) => boolea
   useLayoutEffect(() => {
     if (!enabled) return;
     alive.current=true;
-    window.history.replaceState(current.current, '', path(current.current));
+    if (initial.trail.at(-1) === 'phone-verification' && window.history.state?.owner !== initial.owner) {
+      window.history.replaceState({ owner: initial.owner, trail: ['home'] }, '', '/');
+      window.history.pushState(initial, '', '/');
+    } else window.history.replaceState(current.current, '', path(current.current));
     const pop = (event: PopStateEvent) => {
       const previous = current.current;
       let incoming = entry(event.state);

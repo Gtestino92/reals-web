@@ -7,7 +7,7 @@ export type RealsEnvironment = { readonly legalDocumentOrigin: string | null } &
 const firebaseKeys = ['VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_APP_ID'] as const;
 const localOnlyFlags = ['VITE_FIREBASE_APP_CHECK_DEBUG', 'VITE_LOCAL_FIREBASE_EMAIL_AUTO_VERIFICATION'] as const;
 // Production activation of these features needs an explicit, reviewed change.
-const nonProductionFlags = ['VITE_PHONE_VERIFICATION_ENABLED'] as const;
+const nonProductionFlags = ['VITE_PHONE_VERIFICATION_ENABLED', 'VITE_PHONE_TELEGRAM_ENABLED'] as const;
 
 export function isLocalVite(env: EnvironmentVariables): boolean {
   return env.DEV === true && env.PROD === false
@@ -62,6 +62,10 @@ function configured(value: unknown): value is string {
 export function phoneVerificationEnabled(env: EnvironmentVariables): boolean {
   if (env.VITE_PHONE_VERIFICATION_ENABLED !== 'true') return false;
   try { return resolveEnvironment(env).name !== 'prod'; } catch { return false; }
+}
+
+export function telegramEnabled(env: EnvironmentVariables): boolean {
+  return env.VITE_PHONE_TELEGRAM_ENABLED === 'true' && phoneVerificationEnabled(env);
 }
 
 export function missingFirebaseSettings(env: EnvironmentVariables) {

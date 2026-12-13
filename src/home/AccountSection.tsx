@@ -1,3 +1,4 @@
+import { useStartupDestination } from '../SessionLoading';
 import { DeletionConfirmation } from '../auth/DeletionConfirmation';
 import { SignOutButton } from '../auth/SignOutButton';
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -102,6 +103,7 @@ export function AccountSection({ controller, disabled, legalOnly = false, deleti
   }, [notificationsOpen]);
   const blocked = disabled || busy || deleteUncertain;
   const loading = phoneActive && !legalOnly && !setup && !!phoneFactory && settledOwner !== phoneOwner;
+  useStartupDestination(phonePage && phoneActive && !loading);
   return <>{notificationsOpen && <section className="home-account account-notifications" aria-label="Notificaciones">
     <header className="notification-heading">
       <div className="home-heading">

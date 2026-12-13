@@ -29,6 +29,27 @@ it.each([
   expect(fetcher.mock.calls[0]?.[0]).toBe('/api' + path);
   expect(fetcher.mock.calls[0]?.[1]?.redirect).toBe(redirect);
 });
+it('requires a primary session and an App Check token even for a local Telegram start', async () => {
+  const { api, user, fetcher, signal } = harness(response({}, 201));
+  const path = '/me/phone-verification/telegram/attempts';
+  await expect(api.request(path, signal, undefined, 'POST')).rejects.toMatchObject({ kind: 'authorization' });
+  await expect(api.request(path, signal, user, 'POST')).rejects.toMatchObject({ kind: 'attestation' });
+  await expect(api.withAppCheck(async () => null).request(path, signal, user, 'POST')).rejects.toMatchObject({ kind: 'attestation' });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('posts a Telegram exchange once with primary bearer, attestation and no-store', async () => {
+  const { api, user, fetcher, signal } = harness(failure(401, 'INVALID_TOKEN'), response(account));
+  const client = api.withAppCheck(async () => 'synthetic-check');
+  const path = '/me/phone-verification/telegram/attempts/00000000-0000-4000-8000-000000000001/completion';
+  const body = { code: 'synthetic-code', state: 'synthetic-state' };
+  await expect(client.request(path, signal, user, 'POST', body)).rejects.toMatchObject({ status: 401 });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(fetcher.mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify(body), cache: 'no-store', redirect: 'error',
+    headers: { Authorization: 'Bearer fake-token', 'X-Firebase-AppCheck': 'synthetic-check' } });
+  await expect(client.request('/me/phone-verification/telegram/attempts', signal, user, 'POST', { phoneNumber: '+5491100000042' })).rejects.toMatchObject({ kind: 'invalid' });
+});
+
 it('delivers only history access on success after token refresh and keeps the JSON return contract', async () => {
   const success = Response.json([], {headers:{'X-Reals-Counterpart-Audio-Access':'RESTRICTED'}});
   const {api, user, fetcher, signal} = harness(failure(401,'INVALID_TOKEN'),success,response(account));

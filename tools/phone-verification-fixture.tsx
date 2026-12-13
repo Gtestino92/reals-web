@@ -15,7 +15,7 @@ import '../src/styles/global.css';
 import '../src/auth/login.css';
 
 const verified = new URLSearchParams(location.search).has('verified');
-const base = { publicBadgeEnabled: new URLSearchParams(location.search).has('badge'), activeMatchBonusMax: 1, available: true, provider: null, verifiedAt: null, countryCode: null, lastDigits: null, supportedCountries: ['AR'], recentAuthenticationMaxAgeSeconds: 300, attemptTtlSeconds: 600 };
+const base = { availableProviders: ['FIREBASE', 'TELEGRAM'], publicBadgeEnabled: new URLSearchParams(location.search).has('badge'), activeMatchBonusMax: 1, available: true, provider: null, verifiedAt: null, countryCode: null, lastDigits: null, supportedCountries: ['AR'], recentAuthenticationMaxAgeSeconds: 300, attemptTtlSeconds: 600 };
 const unverifiedStatus = { ...base, verified: false, recentAuthenticationRequired: false };
 const verifiedStatus = (lastDigits: string) => ({ ...base, verified: true, provider: 'FIREBASE', verifiedAt: new Date().toISOString(), countryCode: 'AR', lastDigits, recentAuthenticationRequired: true });
 let status: unknown = verified ? verifiedStatus('81') : unverifiedStatus;

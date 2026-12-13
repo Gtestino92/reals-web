@@ -162,6 +162,7 @@ The public catalog omits the canonical SHA-256. The reader can check the destina
 | Setting | Effect |
 | --- | --- |
 | `VITE_PHONE_VERIFICATION_ENABLED=true` | Compiles the phone factory into the Firebase adapter for `local` and `dev`. Cuenta then shows Verificación telefónica when the backend status reports `available: true` or an existing association. Anything else, including unset, disables it. |
+| `VITE_PHONE_TELEGRAM_ENABLED=true` | Live Telegram OIDC requires the exact hosted DEV origin `https://reals-web.pages.dev`, the master phone flag and backend availability. Local validation uses synthetic fixtures because localhost and Pages have separate session storage. Defaults off. Production refuses this flag independently. The registered callback is `https://reals-web.pages.dev/phone-verification/telegram/callback`. Coordinate compatible Backend and Web revisions before hosted DEV activation. |
 | Same variable in a `prod` build | Refused at build and runtime environment validation (`Unset or set to false for prod`). Production activation needs a reviewed change after the backend production blockers ([phone verification](../../reals-backend/docs/phone-verification.md) section 8). |
 
 Backend availability is the second gate. While the backend flag is off, the status read returns `available: false` and the entry stays hidden, unless an association exists, in which case only its status and removal remain. The code ships in every bundle but is inert unless the flag compiles the factory. No secondary app, reCAPTCHA or request exists otherwise.
