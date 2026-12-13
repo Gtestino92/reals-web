@@ -152,7 +152,7 @@ Status of developer-confirmed physical QA: **M5–M10, W7-R, W8, W9, BUG-09, BUG
 
 ### WEB-FINAL-01/02 physical QA checklist
 
-One ordered pass for after WEB-FINAL-02 is merged and deployed to DEV. It combines the outstanding W2/W3 checks, B1-R/B1-W timing, WEB-FINAL-01 (login autofill, Contacts, onboarding, focus), audio duration and playback recovery, WEB-AUDIO-01 hold recording and WEB-UPDATE-01 updates. Approved items (M5–M10, W7-R, W8, W9, BUG-09, BUG-10) are not repeated unless this batch touches them.
+Historical consolidated checklist for WEB-FINAL-01/02. At the 2026-12-12 functional closure, the developer confirmed ordinary W3 queue, WEB-LINKS-01 and WEB-UPDATE-01 QA; do not repeat these accepted features just to reconcile documents. W2/W4 residuals are targeted regression references, not reported active defects or blockers. Individual adversarial cases (lost ACK, delayed response), unlisted device/accessibility coverage and the separate iPhone checklist are not thereby verified. Previously approved M5–M10, W7-R, W8, W9, BUG-09 and BUG-10 remain accepted.
 
 Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPhone-only items are in the separate list below. Tags mark setup needs: **[2 accounts]**, **[deadline]** (a controlled fixture or manipulated deadline), **[delay]** (delayed responses, e.g. DevTools throttling), **[2 builds]** (two deployed frontend versions). Automated and simulated results recorded in the [parity matrix](android-parity-matrix.md) do not count as physical QA.
 
@@ -257,6 +257,8 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Expect: the chat returns with its draft and scroll.
 
 **6. Delivery concurrency and interruption (W3)**
+
+Ordinary delivery-queue QA passed (developer-confirmed, 2026-12-12); individual interruption/ambiguity cases below are not all independently evidenced.
 1. *Rapid mix.*
    - Do: send text, a hold-recorded audio and text in quick succession.
    - Expect: order preserved, no duplicates, keyboard stays open.
@@ -271,6 +273,8 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Expect: the row resolves to sent, failed or uncertain with Reintentar, Editar borrador or Descartar envío available.
 
 **7. Automatic application updates** **[2 builds]**
+
+Ordinary safe-update QA passed (developer-confirmed, 2026-12-12); do not infer that every numbered case or iOS was tested.
 1. *Marker.*
    - Do: open `/version.json` on the Pages origin.
    - Expect: HTTP 200 JSON with `Cache-Control: no-store`, fields `schema`, `environment` and `build`, and `build` starting with the Cuenta revision.
@@ -293,6 +297,8 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Expect: it is detected and installed the same way.
 
 **8. Chat links and YouTube previews (WEB-LINKS-01)** **[2 accounts]**
+
+Ordinary links/preview QA passed (developer-confirmed, 2026-12-12); specific gestures and iPhone coverage are not independently established.
 1. *Links.*
    - Do: send «Mirá https://example.com/a?b=1#c, www.example.org y (https://es.wikipedia.org/wiki/Reals_(prueba)).» in First Chat and in Second Chat, then tap each link on the other account.
    - Expect: only the URLs are underlined (no trailing period, comma or parenthesis); each opens in a new browser tab with the exact destination; the chat stays open behind it with its draft and selected reply; nothing is sent; the virtual keyboard does not reopen on return.
@@ -358,7 +364,7 @@ Physical Android/iOS keyboards, assistive technology, real Firebase, hosted-back
 
 ### Chat delivery queue and W2/W4 refinements
 
-Focused jsdom tests cover these paths; paint timing, mobile keyboards and real network latency are not verified. On Chrome Android, Safari iOS and a desktop browser, against the DEV backend:
+Focused jsdom tests cover these paths. Ordinary W3 queue QA was accepted by the developer on 2026-12-12; exact physical lost-ACK and delayed-response scenarios are not established. W2/W4 residual scenarios are historical targeted regression references, not active defects or a mandatory repeat pass. Paint timing, individual keyboard/network cases and iOS coverage remain bounded by actual evidence. Use the following only for relevant future regression checks against DEV:
 
 - **Rapid sends.** Send several texts and audios in quick succession, in both chats. Order stays intact, there are no duplicates, the composer and keyboard stay open, and the scroll follows your own sends.
 - **Direct-send audio.** Stop a recording with direct send, then type text right away. The text appears after the audio.
@@ -383,6 +389,8 @@ Focused jsdom tests cover these paths; paint timing, mobile keyboards and real n
 ### Phone verification DEV QA (PHONE-01-W)
 
 Prerequisites: backend DEV with `PHONE_VERIFICATION_ENABLED=true`, a Web DEV build with `VITE_PHONE_VERIFICATION_ENABLED=true`, Firebase console test numbers (never written in tickets or code) and disposable accounts. Mocked tests do not verify any of the following.
+
+Acceptance update (2026-12-12): developer confirmed DEV test-number association/removal in capacity and ranking QA and the final WEB-PHONE-UX-03 list (see [verified-phone preference](#verified-phone-search-preference)). The full numbered checklist below was not independently established case by case; real SMS, visible reCAPTCHA challenge, OTP autofill, iPhone and screen-reader coverage are not claimed. Do not repeat accepted ordinary QA solely for documentation reconciliation.
 
 1. Cuenta shows a short skeleton, then the «Verificación telefónica» entry with «Número sin verificar». Open the subsection and verify a test number in the modal: start, invisible reCAPTCHA, code, «Verificaste tu número.» with «Listo», status shows Argentina and the last two digits.
    - reCAPTCHA over the modal: force a visible challenge (for example repeated attempts or a fresh browser profile). The challenge must appear above the dimmed modal and accept clicks and keyboard; the background Cuenta must not react to clicks or Tab.
@@ -422,7 +430,7 @@ An interrupted capture releases the source. Discard retires the current attempt,
 
 Run `npm run test:focused -- src/home/SearchPreference.test.tsx src/home/useHome.polling.test.tsx src/home/AccountSection.test.tsx`. With local Vite on port 5174, run `node tools/search-preference-smoke.mjs`. The synthetic controller opens the Home Preferencias route with verified eligibility, checks suspension, retention of the saved preference, verification navigation, Back focus and restoration after reverification, checks normal search access, toggles using touch or Space, and reopens settings. Chromium checks computed switch dimensions, checked color, focus outline, label target and text fit at 320 and 1280 CSS pixels in light and dark themes. The harness deliberately blocks the production app entry on each of the four page loads.
 
-Hosted QA should verify primary authentication and App Check with both Backend availability states, persistence after sign-out and account replacement, and the saved opt-out during disablement. Physical Android Chrome and assistive-technology validation remain open.
+Developer-confirmed QA (2026-12-12, WEB-PHONE-UX-03): Windows switch ON/OFF and Android Web; unified Preferences and persistence; right-aligned return button and horizontal Account phone status; Home invitation navigation and persistent dismissal; saved preference restored after reverification. Capacity QA confirmed unverified limit, verified additional capacity and restored limit after unlink. This is DEV test-number evidence, not real SMS or exhaustive provider/availability, screen-reader, iPhone or display-scale coverage. Exact served Cloudflare SHA not independently verified at closure.
 
 The Preferences integration cases in `src/onboarding/Onboarding.test.tsx` hold the real management requests and the optional preference GET independently. Exercise both completion orders, 404, inactive/false and failed-read retry. The Chromium search-preference smoke holds both reads again on return and checks that confirmed content remains visible. Run with Vite on 5174 as above.
 
