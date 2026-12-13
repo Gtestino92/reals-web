@@ -4,7 +4,7 @@ import { ApiError } from '../auth/api';
 import { controllerFixture } from '../chat/fixtures';
 import { parseSearchPreference, SearchPreference } from './SearchPreference';
 
-const state = (preferVerifiedPhone: boolean, verifiedPhonePreferenceAvailable = true) => ({ verifiedPhonePreferenceAvailable, preferVerifiedPhone });
+const state = (preferVerifiedPhone: boolean, verifiedPhonePreferenceAvailable = true) => ({ ownerPhoneVerified: true, verifiedPhonePreferenceAvailable, preferVerifiedPhone });
 const path = '/me/matchmaking-preferences';
 const title = 'Priorizar personas con teléfono verificado';
 const toggle = () => screen.findByRole('switch', { name: title });
@@ -25,9 +25,50 @@ it('requires both booleans independently', () => {
     expect(parseSearchPreference(state(saved, available))).toEqual(state(saved, available));
   }
   for (const raw of [[], null, {}, undefined, 'false', 1]) expect(() => parseSearchPreference(raw)).toThrow();
-  for (const field of Object.keys(state(true))) for (const bad of [undefined, null, 0, 'true']) {
+  for (const field of ['verifiedPhonePreferenceAvailable', 'preferVerifiedPhone']) for (const bad of [undefined, null, 0, 'true']) {
     expect(() => parseSearchPreference({ ...state(true), [field]: bad })).toThrow();
   }
+});
+
+it.each(['PHONE_VERIFICATION_REQUIRED', 'VERIFIED_PHONE_PREFERENCE_UNAVAILABLE'])('reconciles %s once', async code => {
+  const { request, mount } = fixture();
+  request.mockResolvedValueOnce(state(false)).mockRejectedValueOnce(new ApiError('backend', 409, code))
+    .mockResolvedValueOnce({ ...state(true), ownerPhoneVerified: false });
+  mount();
+  fireEvent.click(await toggle());
+  const discard = await screen.findByRole('button', { name: 'Descartar preferencia guardada' });
+  expect(await toggle()).toBeDisabled();
+  expect(await toggle()).not.toBeChecked();
+  fireEvent.click(await toggle());
+  expect(request.mock.calls.map(([, , method]) => method ?? 'GET')).toEqual(['GET', 'PUT', 'GET']);
+  request.mockResolvedValueOnce({ ...state(false), ownerPhoneVerified: false });
+  fireEvent.click(discard);
+  await waitFor(() => expect(discard).not.toBeInTheDocument());
+  expect(request.mock.calls.at(-1)?.[3]).toEqual({ preferVerifiedPhone: false });
+});
+
+it('holds enable until the return read confirms eligibility', async () => {
+  const controller = controllerFixture(), pending = deferred();
+  const request = vi.spyOn(controller, 'request').mockResolvedValueOnce(state(false)).mockReturnValueOnce(pending.promise);
+  const renderSurface = (active: boolean) => <SearchPreference controller={controller} active={active}/>;
+  const view = render(renderSurface(true));
+  expect(await toggle()).toBeEnabled();
+  view.rerender(renderSurface(false));
+  view.rerender(renderSurface(true));
+  expect(await toggle()).toBeDisabled();
+  fireEvent.click(await toggle());
+  await act(() => pending.resolve({ ...state(false), ownerPhoneVerified: false }));
+  expect(await toggle()).toBeDisabled();
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('keeps eligibility unknown for a legacy response', async () => {
+  const { request, mount } = fixture();
+  request.mockResolvedValue({ verifiedPhonePreferenceAvailable: true, preferVerifiedPhone: false });
+  mount();
+  expect(await toggle()).toBeDisabled();
+  expect(screen.getByText(/No pudimos confirmar si podés/)).toBeVisible();
+  expect(screen.queryByText(/Verificá tu número/)).toBeNull();
 });
 
 it('waits for GET, submits one exact PUT and reconciles both response fields', async () => {

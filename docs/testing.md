@@ -420,7 +420,7 @@ An interrupted capture releases the source. Discard retires the current attempt,
 
 ### Verified-phone search preference
 
-Run `npm run test:focused -- src/home/SearchPreference.test.tsx src/home/useHome.polling.test.tsx src/home/AccountSection.test.tsx`. With local Vite on port 5174, run `node tools/search-preference-smoke.mjs`. The synthetic controller opens the Home Preferencias route with no phone association, checks normal search access, toggles using touch or Space, and reopens settings. Chromium checks computed switch dimensions, checked color, focus outline, label target and text fit at 320 and 1280 CSS pixels in light and dark themes. The harness deliberately blocks the production app entry on each of the four page loads.
+Run `npm run test:focused -- src/home/SearchPreference.test.tsx src/home/useHome.polling.test.tsx src/home/AccountSection.test.tsx`. With local Vite on port 5174, run `node tools/search-preference-smoke.mjs`. The synthetic controller opens the Home Preferencias route with verified eligibility, checks suspension, discard visibility, verification navigation, Back focus and restoration after reverification, checks normal search access, toggles using touch or Space, and reopens settings. Chromium checks computed switch dimensions, checked color, focus outline, label target and text fit at 320 and 1280 CSS pixels in light and dark themes. The harness deliberately blocks the production app entry on each of the four page loads.
 
 Hosted QA should verify primary authentication and App Check with both Backend availability states, persistence after sign-out and account replacement, and the saved opt-out during disablement. Physical Android Chrome and assistive-technology validation remain open.
 

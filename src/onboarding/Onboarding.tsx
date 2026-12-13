@@ -488,7 +488,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
     {management && <header className="home-heading"><h2>{management === 'details' ? 'Tu perfil' : 'Preferencias'}</h2><button type="button" className="login-button login-outlined" disabled={navigationLocked || !!crop || accountBusy || nestedHomeBlocked} onClick={onBack}>Volver a Inicio</button></header>}
     <div>
     <div hidden={managementSkeleton}>
-    {management && <SearchPreference key={preferenceOwner} controller={controller} active={active && management === 'filters'} onSettled={preferenceSettled}/>}
+    {management && <SearchPreference key={preferenceOwner} controller={controller} active={active && management === 'filters'} onVerify={() => navigation.open('phone-verification')} onSettled={preferenceSettled}/>}
     {!creating && !activationInline && errorAlert}{message && !feedbackProfile && <p role="status">{message}</p>}
     {busy && !activating && !managementSkeleton && <p className="home-loading-status" role="status">Actualizando estado…</p>}
     {!creating && !activationInline && checkStatus}
