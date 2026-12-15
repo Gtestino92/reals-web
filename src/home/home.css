@@ -81,6 +81,10 @@ html:has(.home) { scrollbar-gutter: stable; }
 .onboarding > .home-heading .login-button { margin: 0; margin-inline-start: auto; min-height: var(--control-min-height); padding: 10px 24px; background: transparent; font-size: .875rem; font-weight: 600; }
 .onboarding:has(.first-chat) > .home-account { display: none; }
 .home-account #account-options, .home-account form { display: grid; gap: 12px; }
+/* Keep the optional support subsection compact instead of inheriting Home text margins. */
+.home-account .account-support { display: grid; gap: 8px; padding-block: 8px; border-block: 1px solid var(--color-outline-variant); min-width: 0; }
+.home-account .account-support > h3, .home-account .account-support > p { margin: 0; }
+.home-account .account-support > .account-support-link { display: grid; place-items: center; width: 100%; min-width: 0; text-align: center; text-decoration: none; overflow-wrap: anywhere; }
 .home-account label { display: grid; gap: 8px; }
 .home-account input[type=checkbox] { width: 22px; height: 22px; }
 .home-account input[type=password] { width: 100%; min-height: 48px; }

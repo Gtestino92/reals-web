@@ -44,7 +44,7 @@ export function OperationalApp({ firebase, api, ownership }: AppProps) {
 }
 function SessionApp({ controller }: { controller: SessionController }) {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
-  return <StartupBoundary attempt={controller.startupAttempt} slowRecovery={(state.phase === 'loading' || state.phase === 'ready') && <><p>La preparación está tardando más de lo habitual.</p><SignOutButton onConfirm={controller.signOut}/></>}>
+  return <StartupBoundary attempt={controller.startupAttempt} slowRecovery={(state.phase === 'loading' || state.phase === 'ready') && <div className="session-slow-recovery"><p>La preparación está tardando más de lo habitual.</p><SignOutButton onConfirm={controller.signOut}/></div>}>
     <SessionDestination state={state} controller={controller} />
   </StartupBoundary>;
 }
@@ -77,7 +77,7 @@ function SessionDestination({ controller, state }: { controller: SessionControll
     onSignIn={(email, password, keepSignedIn) => controller.authenticate('signIn', email, password, keepSignedIn)}
     onSignUp={(email, password, keepSignedIn) => controller.authenticate('signUp', email, password, keepSignedIn)}
     onGoogleSignIn={() => controller.authenticate('google')} onPasswordReset={controller.reset} />;
-  return <main className="login-page"><section className="login-panel" aria-labelledby="session-heading">
+  return <main className="login-page"><section className={state.phase === 'recoverable' || state.phase === 'restricted' ? 'login-panel session-recovery-panel' : 'login-panel'} aria-labelledby="session-heading">
     <header className="login-header"><div className="login-brand">
       <img className="login-seal" src={seal} alt="" width="54" height="54" />
       <h1 id="session-heading">Reals</h1>
