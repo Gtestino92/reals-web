@@ -65,6 +65,15 @@
 @keyframes startup-spin { to { transform: rotate(1turn); } }
 .session-actions { margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--color-outline-variant); }
 .session-actions .login-button { width: 100%; }
+/* Recovery controls share the login panel's width and spacing, including slow startup. */
+.session-recovery-panel { display: grid; gap: 12px; }
+.session-recovery-panel > p, .session-slow-recovery > p { margin: 0; text-align: center; overflow-wrap: anywhere; }
+.session-recovery-panel > .login-button,
+.session-recovery-panel > .session-actions > .login-button,
+.session-slow-recovery > .login-button { width: 100%; min-width: 0; }
+.session-recovery-panel > .session-actions { margin: 0; padding: 0; border: 0; }
+.session-slow-recovery { display: grid; gap: 12px; margin-block-start: 16px; }
+.session-slow-recovery > p { color: var(--color-on-surface-variant); font-size: .875rem; }
 .login-form { display: flex; flex-direction: column; gap: 10px; }
 .login-field { position: relative; }
 .login-field input {

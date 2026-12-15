@@ -31,6 +31,8 @@ try {
     // Records only the submitted email and the password length; synthetic values only.
     window.renderLogin=(busy=false)=>{root??=ReactDOM.createRoot(el);root.render(React.createElement(LoginScreen,{passwordResetLoading:busy,onSignIn:(email,password)=>signIns.push({email,passwordLength:password.length}),onSignUp:()=>{},onGoogleSignIn:()=>{},onPasswordReset:()=>{}}));};
     window.renderAccount=()=>{root?.unmount();root=ReactDOM.createRoot(el);window.passwordWrites=0;const controller=new SessionController({observe:()=>()=>{},signOut:async()=>{}},new ApiClient(),false);Object.defineProperty(controller,'hasPasswordProvider',{get:()=>true});controller.changePassword=async()=>{passwordWrites++;await new Promise(resolve=>window.finishPassword=resolve)};root.render(React.createElement('main',{className:'login-page'},React.createElement('section',{className:'login-panel'},React.createElement('div',{className:'home'},React.createElement(AccountSection,{controller,disabled:false})))));};
+    const {OperationalApp}=await import('/src/App.tsx');
+    window.renderRecovery=()=>{root?.unmount();root=ReactDOM.createRoot(el);const identity={uid:'synthetic',emailVerified:true,getIdToken:async()=> 'synthetic',reload:async()=>{}};const service={observe:next=>{next(identity);return()=>{}},signOut:async()=>{}};root.render(React.createElement(OperationalApp,{firebase:{service,localVerification:false},api:new ApiClient(async()=>{throw new TypeError('Synthetic offline')})}));};
     renderLogin();
   })()`);
   await mkdir('artifacts/auth-controls',{recursive:true});
@@ -103,7 +105,15 @@ try {
     await evaluate('finishPassword()');await wait("!document.querySelector('.password-dialog')",'successful write closes modal');
     await button('Cambiar contrase\u00f1a de Reals');await wait("!!document.querySelector('.password-dialog[open]')",'reopen');check(await evaluate("Array.from(document.querySelectorAll('.password-dialog input')).every(n=>n.value==='')"),'reopen clears passwords');
     await key('Escape','Escape',27);await wait("!document.querySelector('.password-dialog')",'idle Escape closes');
-    results.push({width,theme,row,geometry,passed:true});
+    const support = await evaluate(`(()=>{const s=document.querySelector('.account-support');if(!s)return null;const h=s.querySelector('h3'),p=s.querySelector('p'),a=s.querySelector('a'),sr=s.getBoundingClientRect(),ar=a.getBoundingClientRect();return {fits:Math.abs(ar.left-sr.left)<=1&&Math.abs(ar.right-sr.right)<=1,compact:Math.abs(p.getBoundingClientRect().top-h.getBoundingClientRect().bottom-8)<=1&&Math.abs(ar.top-p.getBoundingClientRect().bottom-8)<=1,height:ar.height}})()`);
+    if(support) { check(support.fits&&support.compact&&support.height>=48,'compact Cafecito spacing '+width+' '+theme);await screenshot(`cafecito-${width}-${theme}`); }
+    await evaluate('renderRecovery()');await wait("!!document.querySelector('.session-recovery-panel > .login-error')",'synthetic backend failure');
+    const recovery=await evaluate(`(()=>{const s=document.querySelector('.session-recovery-panel'),p=s.querySelector('.login-error'),a=s.querySelector(':scope > button'),b=s.querySelector(':scope > .session-actions > button'),r=s.getBoundingClientRect(),pr=p.getBoundingClientRect(),ar=a.getBoundingClientRect(),br=b.getBoundingClientRect();return {aligned:[ar,br].every(x=>Math.abs(x.left-r.left)<=1&&Math.abs(x.right-r.right)<=1&&x.height>=48),gaps:Math.abs(ar.top-pr.bottom-12)<=1&&Math.abs(br.top-ar.bottom-12)<=1,fits:r.left>=0&&r.right<=innerWidth}})()`);
+    check(recovery.aligned&&recovery.gaps&&recovery.fits,'recovery actions aligned '+width+' '+theme);
+    await screenshot(`backend-recovery-${width}-${theme}`);
+    results.push({width,theme,row,geometry,support,recovery,passed:true});
+    // OperationalApp is a different mount; discard it before returning to Login.
+    await evaluate('renderAccount()');
     // Switch away from Account before the next login render.
     await evaluate('renderLogin(false)');
   }

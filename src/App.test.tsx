@@ -207,7 +207,10 @@ it('sign out cancels pending fetch and rejects its late response', async () => {
 });
 it('transient backend failure preserves Firebase and retry recovers existing profile', async () => {
   fetcher.mockRejectedValueOnce(new TypeError()).mockResolvedValueOnce(json({ ...sample, profile: { id: 'p', userId: 'u', status: 'ACTIVE', countryCode: 'AR' } }));
-  mount(); act(() => observer(user)); await screen.findByRole('alert'); expect(auth.signOut).not.toHaveBeenCalled();
+  mount(); act(() => observer(user)); const alert = await screen.findByRole('alert'); expect(auth.signOut).not.toHaveBeenCalled();
+  const panel = alert.closest('.session-recovery-panel');
+  expect(panel).toContainElement(screen.getByRole('button', { name: 'Reintentar' }));
+  expect(panel).toContainElement(screen.getByRole('button', { name: 'Cerrar sesión' }));
   fireEvent.click(screen.getByRole('button', { name: 'Reintentar' })); await screen.findByRole('heading', { name: 'Inicio' });
 });
 it('keeps a restored identity on App Check failure and retries bootstrap after attestation recovers', async () => {
@@ -460,6 +463,9 @@ it.each(['signIn', 'signUp', 'google'] as const)('offers slow-start sign-out onl
     expect(screen.queryByRole('button', { name: 'Cerrar sesión' })).toBeNull();
     await act(async () => authenticate(user));
     expect(completeRead).toBeDefined();
+    const slow = screen.getByText('La preparación está tardando más de lo habitual.').closest('.session-slow-recovery');
+    expect(slow).toContainElement(screen.getByRole('button', { name: 'Cerrar sesión' }));
+    expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull();
     confirmSignOut();
     await act(async () => {});
     expect(screen.getByRole('button', { name: 'Ingresar' })).toBeEnabled();
