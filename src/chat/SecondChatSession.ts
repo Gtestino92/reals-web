@@ -81,7 +81,7 @@ export class SecondChatSession {
     this.install({
       blocked: true, recovering: false,
       transientReadFailure: !this.state.blocked || this.state.transientReadFailure,
-      connectionError: 'Sin conexión. Volvé a conectarte para enviar mensajes.',
+      connectionError: 'Sin conexiÃ³n. VolvÃ© a conectarte para enviar mensajes.',
     });
     void this.pump();
   };
@@ -102,8 +102,8 @@ export class SecondChatSession {
   private reconcileDue: 'text' | 'audio' | null = null;
   /** Chat whose next reconciliation may reuse validated lifecycle metadata (post-acknowledgement only). */
   private fastReconcile: string | null = null;
-  /** Most recent confirmation of this lifetime: a terminal sample reports a confirmed audio as saved. */
-  private lastConfirmed: Delivery | null = null;
+  /** An audio ACK awaits its first authoritative post-send lifecycle sample. */
+  private acknowledgedAudio: { scope: string; id: string } | null = null;
   private consumption = new AudioConsumption();
   private preparations = new AudioPreparations({
     queue: this.queue, revoked: () => this.revoked,
@@ -121,6 +121,7 @@ export class SecondChatSession {
   private retiredUnsent = 0;
   /** Revocation stops ordinary dispatch at once: intents that cannot have reached the server are retired. */
   private retireRevoked() {
+    this.acknowledgedAudio = null;
     const retired = this.queue.retireUnsent();
     if (!retired.length || this.lifetime.signal.aborted) return;
     if (!this.queue.list.length) this.offlineHold = false;
@@ -163,7 +164,7 @@ export class SecondChatSession {
   }
   start() { if (this.retired || !this.identityCurrent()) return; if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.generation++; this.read = null; this.writing = false; this.entering = false; this.delivering = null; this.drain = null; this.install({ partnerName: this.homePartnerName }); } }
   /** Retires reads, writes and every private payload. In-memory intents never survive the session. */
-  dispose() { this.safetyOpening++; this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.history.clear(); this.queue.clear(); this.audioRejected.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = null; this.fastReconcile = null; this.lastConfirmed = null; this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, recovering: false, retrying: false, reactions: {}, returnHome: null, terminalEvidence: null, status: null, partnerId: '', partnerName: '', deliveries: [], messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
+  dispose() { this.safetyOpening++; this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.history.clear(); this.queue.clear(); this.audioRejected.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = null; this.fastReconcile = null; this.acknowledgedAudio = null; this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, recovering: false, retrying: false, reactions: {}, returnHome: null, terminalEvidence: null, status: null, partnerId: '', partnerName: '', deliveries: [], messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
   get now() { return this.state.status ? Date.parse(this.state.status.serverTime) + Math.max(0, Date.now() - this.state.receivedAt) : Date.now(); }
   get rules() {
     const status = this.state.status;
@@ -245,6 +246,7 @@ export class SecondChatSession {
     return readable;
   }
   private async load(signal: AbortSignal, g: number, full = false, reconciling: string | null = null, joinedStatus?: SecondStatus) {
+    const priorAck = this.acknowledgedAudio;
     const entryRead = !!joinedStatus || (!this.state.status && !this.writing);
     let speculative: AbortController | undefined;
     let stage: ReadStage = 'match';
@@ -275,6 +277,7 @@ export class SecondChatSession {
           if (!this.unconfirmedDispatch && this.finishCompleted(snapshot)) { completed = true; return false; }
           completing = snapshot;
         }
+        if (!terminal(snapshot) && this.acknowledgedAudio === priorAck) this.acknowledgedAudio = null;
         this.attendanceUncertain = false;
         const readable = this.installStatus(snapshot,receivedAt,partnerId,policySample);
         if (!readable) {
@@ -282,7 +285,7 @@ export class SecondChatSession {
           // History is unreadable, so nothing can confirm these intents any more. They stay visible until
           // the user explicitly leaves; the view warns and carries the outcome to Home.
           const outcome = terminal(snapshot) ? unresolvedNotice(this.queue.list) : '';
-          this.install({ blocked: false, ...(outcome ? { notice: `El segundo chat terminó. ${outcome}`, error: '' } : {}) });
+          this.install({ blocked: false, ...(outcome ? { notice: `El segundo chat terminÃ³. ${outcome}`, error: '' } : {}) });
         }
         return readable;
       };
@@ -336,7 +339,7 @@ export class SecondChatSession {
       }
       stage = 'messages';
       const audioPending = this.queue.list.some(item => item.kind === 'audio');
-      const terminalAudio = terminal(status) && (audioPending || this.lastConfirmed?.kind === 'audio');
+      const terminalAudio = terminal(status) && (audioPending || (!!this.acknowledgedAudio && this.acknowledgedAudio.scope === status.chatId));
       this.alternate = !this.alternate;
       // A reconciliation that could not take the fast path reads full history, never an incremental page.
       let cursor = firstPage ? firstCursor : full || terminalAudio || (completing && audioPending) || (!!reconciling && !sameChat) ? undefined : this.history.cursor(this.alternate);
@@ -371,7 +374,6 @@ export class SecondChatSession {
       // Polling may confirm an intent before (or instead of) its acknowledgement: confirm by identity only.
       const confirmed = this.queue.confirmFrom(messages, this.me);
       for (const item of confirmed) if (item.kind === 'audio') this.consumption.confirm(item.clientMessageId);
-      if (confirmed.length) this.lastConfirmed = confirmed.at(-1) ?? null;
       const versions = confirmed.length ? { confirmationVersion: this.state.confirmationVersion + confirmed.length, textConfirmationVersion: this.state.textConfirmationVersion + confirmed.filter(item => item.kind === 'text').length } : {};
       if (completing) {
         this.install({ messages, deliveries: this.queue.list, ...versions });
@@ -381,10 +383,10 @@ export class SecondChatSession {
       let outcome = '';
       if (terminal(status) && (this.queue.list.length || terminalAudio)) {
         const remaining = this.queue.list;
-        const confirmedAudio = confirmed.some(item => item.kind === 'audio') || (this.lastConfirmed?.kind === 'audio' && !remaining.some(item => item.kind === 'audio'));
+        const confirmedAudio = confirmed.some(item => item.kind === 'audio') || ((!!this.acknowledgedAudio && this.acknowledgedAudio.scope === status.chatId) && !remaining.some(item => item.kind === 'audio'));
         outcome = this.terminalOutcome(remaining, confirmedAudio, limited);
         // A limited read keeps a dispatched audio unresolved for an explicit full verification.
-        if (!(limited && remaining.some(item => item.kind === 'audio' && item.dispatched))) { this.queue.clear(); this.audioRejected.clear(); this.lastConfirmed = null; }
+        if (!(limited && remaining.some(item => item.kind === 'audio' && item.dispatched))) { this.queue.clear(); this.audioRejected.clear(); this.acknowledgedAudio = null; }
       }
       this.install({ messages, historyReady: true, blocked: false, historyLimited: limited, deliveries: this.queue.list,
         reactions: this.settledReactions(messages), ...versions,
@@ -437,7 +439,7 @@ export class SecondChatSession {
       if (this.current(g,signal) && !this.withdrawDeniedHistory(error)) {
         const failure = diagnostic(error);
         const transientReadFailure = failure.kind === 'network' || failure.kind === 'attestation' || failure.httpStatus >= 500 || failure.httpStatus === 429 || failure.httpStatus === 408;
-        this.install({ blocked: true, transientReadFailure, diagnostic: failure, connectionError: failure.attestation ? attestationMessage(failure.attestation) : 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar.' });
+        this.install({ blocked: true, transientReadFailure, diagnostic: failure, connectionError: failure.attestation ? attestationMessage(failure.attestation) : 'No pudimos actualizar el chat. RevisÃ¡ tu conexiÃ³n y usÃ¡ Reintentar.' });
       }
     }
     finally { if (g === this.generation) { this.read = null; this.readTask = null; if (!this.retired) this.install({ recovering: false }); } }
@@ -452,7 +454,7 @@ export class SecondChatSession {
       // Keep polls suspended when the probe confirms the browser is still offline.
       if (this.network === 'reconnecting' && navigator.onLine === false) {
         this.network = 'offline';
-        this.install({ connectionError: 'Sin conexión. Volvé a conectarte para enviar mensajes.' });
+        this.install({ connectionError: 'Sin conexiÃ³n. VolvÃ© a conectarte para enviar mensajes.' });
       }
     };
   }
@@ -507,7 +509,7 @@ export class SecondChatSession {
             : object(result) && object(result.chat) && result.chat.id === this.state.status?.chatId && result.chat.status === 'CANCELLED';
           if (!valid) throw new ApiError('invalid');
           const cancelledChat = !path.endsWith('/block') && object(result) && object(result.chat) && typeof result.chat.id === 'string' ? result.chat.id : null;
-          this.returnToHome(path.endsWith('/block') ? 'La persona quedó bloqueada.' : 'Recibimos tu reporte y cerramos el chat por seguridad. Será revisado.',
+          this.returnToHome(path.endsWith('/block') ? 'La persona quedÃ³ bloqueada.' : 'Recibimos tu reporte y cerramos el chat por seguridad. SerÃ¡ revisado.',
             cancelledChat ? { connectionId: this.connectionId, matchId: this.matchId, chatId: cancelledChat, account: this.me } : null);
           return;
         }
@@ -515,16 +517,16 @@ export class SecondChatSession {
         if (!this.current(g,signal)) return;
         if (pairBlocked(e)) this.observeAccess('RESTRICTED');
         this.install({ diagnostic: diagnostic(e) });
-        errorText = 'No pudimos confirmar la acción. Actualizamos el estado antes de permitir otro intento.';
+        errorText = 'No pudimos confirmar la acciÃ³n. Actualizamos el estado antes de permitir otro intento.';
       }
       try {
         const read = new AbortController();
         this.postWriteRead = read;
         await this.load(AbortSignal.any([signal,read.signal]),g,false,null,joinedStatus);
-        if (safety && this.current(g,signal) && ['CANCELLED','CLOSED'].includes(this.state.status?.chatStatus ?? '')) this.returnToHome('La interacción ya no está disponible. Actualizamos Inicio.');
+        if (safety && this.current(g,signal) && ['CANCELLED','CLOSED'].includes(this.state.status?.chatStatus ?? '')) this.returnToHome('La interacciÃ³n ya no estÃ¡ disponible. Actualizamos Inicio.');
       }
       catch (error) {
-        if (this.current(g,signal) && !this.withdrawDeniedHistory(error,safety)) this.install({ blocked: true, diagnostic: diagnostic(error), connectionError: 'No pudimos reconciliar la acción. Usá Reintentar antes de continuar.' });
+        if (this.current(g,signal) && !this.withdrawDeniedHistory(error,safety)) this.install({ blocked: true, diagnostic: diagnostic(error), connectionError: 'No pudimos reconciliar la acciÃ³n. UsÃ¡ Reintentar antes de continuar.' });
       }
     } finally {
       if (this.current(g,signal)) { this.postWriteRead = null; this.writing = false; this.install({ busy: false, pendingAction: null, error: terminal(this.state.status) && this.state.notice ? '' : errorText }); }
@@ -533,7 +535,7 @@ export class SecondChatSession {
   }
   private withdrawDeniedHistory(error: unknown, safety = false) {
     if (!(safety || this.state.status?.chatId) || ![403,404].includes(diagnostic(error).httpStatus)) return false;
-    this.returnToHome('La interacción no está accesible. Consultá Inicio para actualizar el estado.');
+    this.returnToHome('La interacciÃ³n no estÃ¡ accesible. ConsultÃ¡ Inicio para actualizar el estado.');
     return true;
   }
   private returnToHome(message: string, evidence: SecondChatTerminal | null = null) {
@@ -547,7 +549,7 @@ export class SecondChatSession {
     if (this.retired || !this.identityCurrent()) return;
     if (this.rules.active && this.rules.expired) this.expiryPending = true;
     // Only a request in flight defers the return; its outcome is otherwise reported as unconfirmed.
-    if (this.expiryPending && !this.delivering && !this.state.busy) this.returnToHome('El segundo chat venció.');
+    if (this.expiryPending && !this.delivering && !this.state.busy) this.returnToHome('El segundo chat venciÃ³.');
   };
   /** The user dismissed the dialog that presented a lifecycle failure; connection errors stay visible. */
   dismissMutationError() { if (!this.writing && this.mutationError) this.install({ error: '' }); }
@@ -633,7 +635,6 @@ export class SecondChatSession {
       if (file.type !== 'audio/mp4' || !this.canAdmitAudio(file.size)) return;
     } else if (!this.canSendText || !chatMessageText(content)) return;
     if (!this.replyAvailable(replyTo)) return;
-    this.lastConfirmed = null;
     this.queue.admit({ kind: file ? 'audio' : 'text', scope: chatId, content: file ? null : content, file, durationMillis, replyTo: deliveryText(replyTo), quote: replyTo, phase: 'queued' });
     this.install({ deliveries: this.queue.list, notice: '' });
     return this.pump() ?? this.drain ?? Promise.resolve();
@@ -642,7 +643,6 @@ export class SecondChatSession {
   reserveAudio(replyTo: ReplyPresentation | null): AudioReservation | null {
     const chatId = this.state.status?.chatId;
     if (!chatId || !this.canAdmitAudio() || !this.replyAvailable(replyTo)) return null;
-    this.lastConfirmed = null;
     const { clientMessageId } = this.queue.admit({ kind: 'audio', scope: chatId, content: null, file: null, durationMillis: null, replyTo: deliveryText(replyTo), quote: replyTo, phase: 'preparing' });
     this.install({ deliveries: this.queue.list, notice: '' });
     const lifetime = this.lifetime;
@@ -718,7 +718,7 @@ export class SecondChatSession {
       // The acknowledged bubble replaces its optimistic row in the same installation. An acknowledgement
       // never installs lifecycle state: a newer status snapshot is never overwritten by it.
       const confirmed = this.queue.remove(id);
-      if (confirmed) this.lastConfirmed = confirmed;
+      if (!this.revoked && confirmed?.kind === 'audio') this.acknowledgedAudio = { scope: chatId, id };
       if (intent.kind === 'audio') this.consumption.confirm(id);
       this.reconcileDue = intent.kind === 'audio' || this.reconcileDue === 'audio' ? 'audio' : 'text';
       // An unreadable or replaced chat never gets history back from a late acknowledgement.

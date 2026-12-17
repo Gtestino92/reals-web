@@ -13,19 +13,6 @@ export const PERMISSION_LABEL: Readonly<Record<MicrophonePermission, string>> = 
 const known = (state: unknown): MicrophonePermission =>
   state === 'granted' || state === 'denied' || state === 'prompt' ? state : 'unknown';
 
-/** Media devices objects (one per document) whose microphone was acquired in this document. */
-const acquired = new WeakSet<object>();
-
-/** Record that this document acquired the microphone once: later hold presses need no prompt. */
-export function noteMicrophoneAcquired() {
-  if (navigator.mediaDevices) acquired.add(navigator.mediaDevices);
-}
-
-/** Whether this document already acquired the microphone (a fact about the past, not a stream). */
-export function microphoneAcquiredHere() {
-  return !!navigator.mediaDevices && acquired.has(navigator.mediaDevices);
-}
-
 async function status(): Promise<PermissionStatus | null> {
   try {
     const permissions = (navigator as Navigator & { permissions?: Permissions }).permissions;

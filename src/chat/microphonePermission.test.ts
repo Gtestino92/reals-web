@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { microphoneAcquiredHere, noteMicrophoneAcquired, readMicrophonePermission, watchMicrophonePermission } from './microphonePermission';
+import { readMicrophonePermission, watchMicrophonePermission } from './microphonePermission';
 
 class Status extends EventTarget { constructor(public state: string) { super(); } }
 const install = (query: unknown) => Object.defineProperty(navigator, 'permissions', { configurable: true, value: query === undefined ? undefined : { query } });
@@ -37,13 +37,4 @@ it('a cleanup before the first read reports nothing', async () => {
   const onChange = vi.fn(); watchMicrophonePermission(onChange)();
   await Promise.resolve(); await Promise.resolve();
   expect(onChange).not.toHaveBeenCalled();
-});
-
-it('remembers an acquisition for its own document only, as a fact rather than a stream', () => {
-  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn() } });
-  expect(microphoneAcquiredHere()).toBe(false);
-  noteMicrophoneAcquired(); expect(microphoneAcquiredHere()).toBe(true);
-  // Another document (a new media devices object) starts without it.
-  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: vi.fn() } });
-  expect(microphoneAcquiredHere()).toBe(false);
 });
