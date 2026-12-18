@@ -28,6 +28,12 @@ it('confirms a successful upload while active',async()=>{
  const h=harness();await h.session.refresh();await h.session.send('',null,file());
  expect(h.session.getSnapshot()).toMatchObject({deliveries:[],error:'',messages:[{messageType:'AUDIO'}]});
 });
+it('ends normally after an earlier settled audio and no new send', async () => {
+ const h = harness(); await h.session.refresh(); await h.session.send('', null, file());
+ end(h); await h.session.refresh();
+ expect(h.session.getSnapshot().notice).not.toContain('guardado');
+ expect(h.session.getSnapshot().messages[0]?.messageType).toBe('AUDIO');
+});
 it.each(['SECOND_CHAT_CONVERSATION_ALREADY_RESOLVED','CHAT_NOT_AVAILABLE'])('reconciles %s before dropping the terminal uncommitted audio and Blob',async code=>{
  const h=harness();h.messages.push(messageFixture('1'));await h.session.refresh();const base=h.request.getMockImplementation()!;
  let release!:()=>void;

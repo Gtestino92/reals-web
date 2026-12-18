@@ -23,7 +23,13 @@ class Recorder {
 type Handoff = { fulfil: ReturnType<typeof vi.fn<(file: Blob, duration: number) => ReservationOutcome>>; abandon: ReturnType<typeof vi.fn<() => void>> };
 let trackStop: ReturnType<typeof vi.fn>, getUserMedia: ReturnType<typeof vi.fn>, send: ReturnType<typeof vi.fn<(file: Blob, duration: number) => boolean>>;
 let handoffs: Handoff[], reserve: ReturnType<typeof vi.fn<() => Handoff | null>>;
-const stream = () => ({ getTracks: () => [{ stop: trackStop }] });
+const stream = () => {
+  const track = { stop: trackStop, readyState: 'live' };
+  return {
+    getTracks: () => [track],
+    getAudioTracks: () => [track],
+  };
+};
 /** Fake Permissions API: `unsupported` makes `query` reject as browsers without the `microphone` name do. */
 let permissionState: PermissionState | 'unsupported';
 class PermissionStatusFake extends EventTarget { get state() { return permissionState; } }
@@ -385,7 +391,61 @@ describe('hold ownership and lifecycle', () => {
 });
 
 describe('microphone permission and hold', () => {
-  it.each([['prompt'], ['unsupported']] as const)('with permission %s a long press records nothing and offers explicit enabling, which releases its stream', async state => {
+  it('does not record or request again when a prepared track has ended', async () => {
+    permissionState = 'prompt';
+    const prepared = stream();
+    getUserMedia.mockResolvedValueOnce(prepared);
+    mount(); await hold(); up(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+    prepared.getAudioTracks()[0]!.readyState = 'ended';
+    permissionChanges('granted');
+    await hold(); up();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(trackStop).toHaveBeenCalledTimes(1);
+    expect(Recorder.instances).toHaveLength(0);
+    expect(screen.getByText(HOLD_COPY.enableNeeded)).toBeVisible();
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it('rejects a prepared stream past its deadline even before its cleanup timer runs', async () => {
+    permissionState = 'prompt';
+    mount(); await hold(); up(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+    permissionChanges('granted');
+    const expired = performance.now() + 10001;
+    vi.spyOn(performance, 'now').mockReturnValue(expired);
+    await hold(); up();
+    expect(getUserMedia).toHaveBeenCalledTimes(1);
+    expect(trackStop).toHaveBeenCalledTimes(1);
+    expect(Recorder.instances).toHaveLength(0);
+    expect(screen.getByText(HOLD_COPY.enableNeeded)).toBeVisible();
+    expect(reserve).not.toHaveBeenCalled();
+  });
+
+  it('recovers ordinary granted holds after a successful explicitly prepared recording', async () => {
+    let grant: ((value: unknown) => void) | undefined;
+    getUserMedia.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+    mount(); await hold(); up(); await flush();
+    await act(async () => { grant?.(stream()); }); await flush();
+    await afterClickWindow();
+
+    await hold(); up(); await afterClickWindow();
+    expect(screen.getByText(HOLD_COPY.enableNeeded)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+
+    await hold(); await flush(1600); up(); await settleFulfil();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(reserve).toHaveBeenCalledTimes(1);
+
+    await afterClickWindow();
+    await hold();
+    expect(getUserMedia).toHaveBeenCalledTimes(3);
+    expect(Recorder.instances).toHaveLength(2);
+    await flush(1600); up(); await settleFulfil();
+    expect(reserve).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([['prompt'], ['unsupported']] as const)('with permission %s a long press records nothing and offers explicit enabling, which prepares one stream for the next gesture', async state => {
     permissionState = state;
     mount(); await hold();
     expect(getUserMedia).not.toHaveBeenCalled(); expect(screen.queryByRole('timer')).toBeNull();
@@ -394,18 +454,29 @@ describe('microphone permission and hold', () => {
     up(); compatibilityClick(); await flush(100);
     expect(getUserMedia).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
     await afterClickWindow(); fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
-    expect(getUserMedia).toHaveBeenCalledTimes(1); expect(trackStop).toHaveBeenCalledTimes(1); expect(Recorder.instances).toHaveLength(0);
+    expect(getUserMedia).toHaveBeenCalledTimes(1); expect(trackStop).not.toHaveBeenCalled(); expect(Recorder.instances).toHaveLength(0);
     expect(screen.getByText(HOLD_COPY.enabled)).toBeVisible();
     // Access is now known for this document: a hold records and sends normally, without another prompt-time request.
     await hold(); await flush(1600); up(); await settleFulfil();
-    expect(getUserMedia).toHaveBeenCalledTimes(2); expect(handoffs[0]!.fulfil).toHaveBeenCalledWith(expect.any(Blob), 1500);
+    expect(getUserMedia).toHaveBeenCalledTimes(1); expect(handoffs[0]!.fulfil).toHaveBeenCalledWith(expect.any(Blob), 1500);
   });
-  it('an ordinary tap still requests the microphone while permission is undecided, and then enables holds', async () => {
+  it.each(['timeout', 'pagehide', 'close'])('releases the unused prepared microphone on %s', async reason => {
+    permissionState = 'prompt';
+    mount(); await hold(); up(); await afterClickWindow();
+    fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+    if (reason === 'timeout') await flush(10000);
+    if (reason === 'pagehide') fireEvent(window, new Event('pagehide'));
+    if (reason === 'close') fireEvent.click(screen.getByRole('button', { name: 'Cerrar micrófono' }));
+    expect(trackStop).toHaveBeenCalledTimes(1);
+    expect(Recorder.instances).toHaveLength(0);
+    expect(screen.queryByText(HOLD_COPY.enabled)).toBeNull();
+  });
+  it('an ordinary tap still requests the microphone while permission is undecided, without treating past access as a durable grant', async () => {
     permissionState = 'prompt';
     mount(); fireEvent.click(mic(), { detail: 1 }); await flush();
     expect(getUserMedia).toHaveBeenCalledTimes(1); expect(screen.getByRole('button', { name: 'Detener' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar grabación' }));
-    await hold(); expect(screen.getByRole('timer')).toBeVisible(); expect(getUserMedia).toHaveBeenCalledTimes(2); up();
+    await hold(); expect(screen.getByText(HOLD_COPY.enableNeeded)).toBeVisible(); expect(getUserMedia).toHaveBeenCalledTimes(1); up();
   });
   it('a blocked permission is never requested by a hold, a tap or enabling', async () => {
     permissionState = 'denied';

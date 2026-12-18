@@ -3,7 +3,7 @@ import type { CSSProperties, ReactNode, RefObject } from 'react';
 import type { AudioPolicy } from './contracts';
 import { detectContainer, prepareRecording } from './audio';
 import { admissionDetail, AUDIO_FAILURE_COPY, AudioFailure, errorName, failureKind, type AdmissionContext, type AudioFailureKind } from './audioFailure';
-import { microphoneAcquiredHere, noteMicrophoneAcquired, PERMISSION_LABEL, readMicrophonePermission, watchMicrophonePermission, type MicrophonePermission } from './microphonePermission';
+import { PERMISSION_LABEL, readMicrophonePermission, watchMicrophonePermission, type MicrophonePermission } from './microphonePermission';
 import { microphoneFailure, recorderCandidates, recordingCapability, startRecorder, type RecorderCandidate } from './recording';
 import { ChatIcon } from './ChatIcon';
 import { preserveTextDraftFocus } from './ChatControls';
@@ -45,10 +45,10 @@ export const HOLD_COPY = {
   locked: 'Grabación bloqueada: podés soltar. Detener la revisa, Enviar audio la envía y Cancelar grabación la descarta.',
   tooShort: 'El audio fue demasiado corto. No se envió.',
   permissionReleased: 'Soltaste antes de habilitar el micrófono. No se grabó audio: mantené presionado de nuevo o tocá para grabar.',
-  enableNeeded: 'Para grabar manteniendo presionado, primero habilitá el micrófono.',
+  enableNeeded: 'Para grabar manteniendo presionado, primero abrí el micrófono por 10 segundos.',
   enable: 'Habilitar micrófono',
   enabling: 'Esperando permiso de micrófono…',
-  enabled: 'Micrófono habilitado. Mantené presionado para grabar y soltá para enviar.',
+  enabled: 'Micrófono abierto por 10 segundos. Mantené presionado para grabar y soltá para enviar.',
   interrupted: 'La grabación se interrumpió. No se envió: volvé a intentar.',
 } as const;
 type Draft = {
@@ -133,6 +133,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     r.stream?.getTracks().forEach(track => track.stop()); r.stream = null;
   };
   const cancel = () => {
+    cancelEnable();
     const r = owner.current; r.generation++;
     const recorder = r.recorder; r.recorder = null;
     try { if (recorder && recorder.state !== 'inactive') recorder.stop(); }
@@ -168,11 +169,12 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     window.addEventListener('pagehide', leave);
     return () => { r.alive = false; r.life++; cancel(); if (r.url) URL.revokeObjectURL(r.url); document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', leave); if (holdExit.current !== null) clearTimeout(holdExit.current); };
   }, []);
-  useEffect(() => watchMicrophonePermission(state => { permission.current = state; }), []);
+  useEffect(() => watchMicrophonePermission(state => { permission.current = state; if (state === 'denied') cancel(); }), []);
   useEffect(() => { if (disabled || !policy?.enabled || policy.remainingMessages === 0) { cancel(); pausePreview(); } }, [disabled, policy?.enabled, policy?.remainingMessages]);
   useEffect(() => {
+    if (writeUnverified || !capacity) cancelEnable();
     if (writeUnverified && owner.current.phase === 'permission') cancel();
-  }, [writeUnverified]);
+  }, [writeUnverified, capacity]);
   const keepPreview = (file: Blob, duration: number) => {
     const r = owner.current;
     if (r.url) URL.revokeObjectURL(r.url);
@@ -243,37 +245,72 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   };
   /** An explicit enabling request in flight (the composer stays idle meanwhile). */
   const enabling = useRef(false), enableEpoch = useRef(0);
-  /**
-   * Explicit enabling for hold recording: one request from a click, whose stream is released at once. It only
-   * proves access, so later hold presses need no prompt; it never records and never keeps the microphone open.
-   */
+  const prepared = useRef<MediaStream | null>(null);
+  const preparationTimer = useRef<number | undefined>(undefined);
+  const prepareNextHold = useRef(false);
+  const preparedUntil = useRef(0);
+  const preparedIsUsable = () =>
+    !!prepared.current &&
+    performance.now() < preparedUntil.current &&
+    prepared.current.getAudioTracks().some(track => track.readyState === 'live');
+  const takePrepared = () => {
+    clearTimeout(preparationTimer.current);
+    const stream = prepared.current;
+    prepared.current = null;
+    preparedUntil.current = 0;
+    return stream;
+  };
+  const cancelEnable = () => {
+    enableEpoch.current++;
+    enabling.current = false;
+    takePrepared()?.getTracks().forEach(track => track.stop());
+    setEnablePanel(null);
+  };
   const enableMicrophone = async () => {
     const r = owner.current;
     if (!startable()) return;
     if (permission.current === 'denied') { setEnablePanel(null); acquisitionFailed('blocked', 'no se solicitó'); return; }
     const epoch = ++enableEpoch.current; enabling.current = true; setEnablePanel('busy'); setError(''); setAnnouncement('');
+    preparationTimer.current = window.setTimeout(() => {
+      cancelEnable();
+      setError('El permiso de micrófono sigue sin respuesta. Podés volver a solicitarlo.');
+    }, 30000);
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      stream.getTracks().forEach(track => track.stop());
-      noteMicrophoneAcquired();
-      if (r.alive && epoch === enableEpoch.current) setEnablePanel('done');
+      if (!r.alive || epoch !== enableEpoch.current || document.visibilityState !== 'visible') {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      clearTimeout(preparationTimer.current);
+      prepared.current = stream;
+      preparedUntil.current = performance.now() + 10000;
+      preparationTimer.current = window.setTimeout(cancelEnable, 10000);
+      setEnablePanel('done');
     } catch (failure) {
+      if (epoch !== enableEpoch.current) return;
       const state = await deniedState(failure);
-      if (r.alive && epoch === enableEpoch.current) { setEnablePanel(null); acquisitionFailed(microphoneFailure(failure, state), errorName(failure), state); }
+      if (r.alive && epoch === enableEpoch.current) { cancelEnable(); acquisitionFailed(microphoneFailure(failure, state), errorName(failure), state); }
     } finally { if (epoch === enableEpoch.current) enabling.current = false; }
   };
-  /** Abandons a pending enabling request; a late grant is released by the request itself. */
-  const cancelEnable = () => { enableEpoch.current++; enabling.current = false; setEnablePanel(null); };
   const start = async (mode: 'ordinary' | 'hold' = 'ordinary') => {
     const r = owner.current;
     if (!startable()) return;
     // A denied permission is not requested again: the browser would refuse without asking.
     if (permission.current === 'denied') { setAnnouncement(''); setEnablePanel(null); acquisitionFailed('blocked', 'no se solicitó'); return; }
+    if (prepared.current && !preparedIsUsable()) {
+      cancelEnable();
+      prepareNextHold.current = true;
+      if (mode === 'hold') {
+        setEnablePanel('needed');
+        showHold(null);
+        return;
+      }
+    }
     const generation = ++r.generation; changePhase('permission'); setError(''); setDiagnostic(null); setAnnouncement(''); setEnablePanel(null);
     r.holdGeneration = mode === 'hold' ? generation : -1;
     stopAudioWithin(document);
     let stream: MediaStream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
+    try { stream = takePrepared() ?? await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
     catch (failure) {
       if (!r.alive || generation !== r.generation) return;
       // The attempt stays owned (phase `permission`) while the state is read: a release meanwhile still cancels it.
@@ -281,7 +318,6 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       if (r.alive && generation === r.generation) { cancel(); acquisitionFailed(microphoneFailure(failure, state), errorName(failure), state); }
       return;
     }
-    noteMicrophoneAcquired();
     // Eligibility and ownership may have changed while the permission prompt was open.
     const s = settings.current, current = r.alive && generation === r.generation;
     if (!current || s.disabled || !s.capacity || !s.policy?.enabled || s.policy.remainingMessages === 0) {
@@ -289,6 +325,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       if (current) cancel();
       return;
     }
+    if (permission.current === 'granted') prepareNextHold.current = false;
     r.stream = stream;
     let started = 0;
     /** Installed on each candidate before start(); only the recorder that becomes `r.recorder` is ever owned. */
@@ -415,6 +452,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const r = owner.current;
     const owned = r.holdGeneration === r.generation && (r.phase === 'permission' || r.phase === 'recording');
     if (!owned) { if (holdViewRef.current === 'active') retireHoldView(null); return; }
+    if (r.phase === 'permission') prepareNextHold.current = true;
     retireHoldView(reason === 'cancel' ? 'discard' : null);
     cancel();
     if (reason === 'cancel') setAnnouncement(HOLD_COPY.discarded); else setError(HOLD_COPY.interrupted);
@@ -448,7 +486,11 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       if (permission.current === 'denied') { setAnnouncement(''); acquisitionFailed('blocked', 'no se solicitó'); return; }
       // A first prompt shown under a held finger can be dismissed by the press itself (or never shown), so a hold
       // records only once access is known: otherwise it offers explicit enabling and records nothing.
-      if (permission.current !== 'granted' && !microphoneAcquiredHere()) { setError(''); setAnnouncement(''); setEnablePanel('needed'); return; }
+      if (prepared.current && !preparedIsUsable()) {
+        cancelEnable();
+        prepareNextHold.current = true;
+      }
+      if (!prepared.current && (permission.current !== 'granted' || prepareNextHold.current)) { setError(''); setAnnouncement(''); setEnablePanel('needed'); return; }
       // An earlier exit animation never finishes over this attempt, and its strip restarts from rest.
       if (holdExit.current !== null) { clearTimeout(holdExit.current); holdExit.current = null; }
       followHold({ x: 0, y: 0 });
@@ -466,7 +508,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       // An attempt that already ended (sent at the limit, failed, cancelled) is not the release's to end.
       if (r.holdGeneration !== r.generation) { if (holdViewRef.current === 'active') retireHoldView(null); return; }
       // Released while the permission prompt was open: never let a late grant record unattended.
-      if (r.phase === 'permission') { retireHoldView(null); cancel(); setError(HOLD_COPY.permissionReleased); return; }
+      if (r.phase === 'permission') { retireHoldView(null); cancel(); prepareNextHold.current = true; setError(HOLD_COPY.permissionReleased); return; }
       if (r.phase !== 'recording' || !r.recorder) { if (holdViewRef.current === 'active') retireHoldView(null); return; }
       if (performance.now() - r.started < HOLD_MINIMUM_MS - HOLD_EARLY_DISCARD_MARGIN_MS) { retireHoldView('discard'); cancel(); setError(HOLD_COPY.tooShort); return; }
       // The queue reservation happens now; the return animation runs alongside it.
@@ -571,7 +613,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       <span role="status">{enablePanel === 'needed' ? HOLD_COPY.enableNeeded : enablePanel === 'busy' ? HOLD_COPY.enabling : HOLD_COPY.enabled}</span>
       {enablePanel === 'needed' && <button type="button" className="chat-text-action" onClick={() => void enableMicrophone()}>{HOLD_COPY.enable}</button>}
       {enablePanel === 'busy' && <button type="button" className="chat-text-action" onClick={cancelEnable}>Cancelar solicitud</button>}
-      {enablePanel === 'done' && <button type="button" className="chat-icon-button" aria-label="Ocultar aviso de micrófono" onClick={() => setEnablePanel(null)}><ChatIcon name="close"/></button>}
+      {enablePanel === 'done' && <button type="button" className="chat-icon-button" aria-label="Cerrar micrófono" onClick={cancelEnable}><ChatIcon name="close"/></button>}
     </div>}
     {/* An active hold keeps the ordinary composer row mounted (draft, geometry, stable gesture surface) under its strip;
         an exit animation never delays what follows (the ordinary row, a check or a recoverable preview). */}

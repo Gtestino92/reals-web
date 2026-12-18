@@ -102,8 +102,8 @@ export class SecondChatSession {
   private reconcileDue: 'text' | 'audio' | null = null;
   /** Chat whose next reconciliation may reuse validated lifecycle metadata (post-acknowledgement only). */
   private fastReconcile: string | null = null;
-  /** Most recent confirmation of this lifetime: a terminal sample reports a confirmed audio as saved. */
-  private lastConfirmed: Delivery | null = null;
+  /** An audio ACK awaits its first authoritative post-send lifecycle sample. */
+  private acknowledgedAudio: { scope: string; id: string } | null = null;
   private consumption = new AudioConsumption();
   private preparations = new AudioPreparations({
     queue: this.queue, revoked: () => this.revoked,
@@ -121,6 +121,7 @@ export class SecondChatSession {
   private retiredUnsent = 0;
   /** Revocation stops ordinary dispatch at once: intents that cannot have reached the server are retired. */
   private retireRevoked() {
+    this.acknowledgedAudio = null;
     const retired = this.queue.retireUnsent();
     if (!retired.length || this.lifetime.signal.aborted) return;
     if (!this.queue.list.length) this.offlineHold = false;
@@ -163,7 +164,7 @@ export class SecondChatSession {
   }
   start() { if (this.retired || !this.identityCurrent()) return; if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.generation++; this.read = null; this.writing = false; this.entering = false; this.delivering = null; this.drain = null; this.install({ partnerName: this.homePartnerName }); } }
   /** Retires reads, writes and every private payload. In-memory intents never survive the session. */
-  dispose() { this.safetyOpening++; this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.history.clear(); this.queue.clear(); this.audioRejected.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = null; this.fastReconcile = null; this.lastConfirmed = null; this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, recovering: false, retrying: false, reactions: {}, returnHome: null, terminalEvidence: null, status: null, partnerId: '', partnerName: '', deliveries: [], messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
+  dispose() { this.safetyOpening++; this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.history.clear(); this.queue.clear(); this.audioRejected.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = null; this.fastReconcile = null; this.acknowledgedAudio = null; this.lifetime.abort(); this.read?.abort(); this.generation++; this.state = { ...this.state, recovering: false, retrying: false, reactions: {}, returnHome: null, terminalEvidence: null, status: null, partnerId: '', partnerName: '', deliveries: [], messages: [], busy: false, blocked: true, historyReady: false, entryPending: false, pendingAction: null }; this.listeners.forEach(f => f()); }
   get now() { return this.state.status ? Date.parse(this.state.status.serverTime) + Math.max(0, Date.now() - this.state.receivedAt) : Date.now(); }
   get rules() {
     const status = this.state.status;
@@ -245,6 +246,7 @@ export class SecondChatSession {
     return readable;
   }
   private async load(signal: AbortSignal, g: number, full = false, reconciling: string | null = null, joinedStatus?: SecondStatus) {
+    const priorAck = this.acknowledgedAudio;
     const entryRead = !!joinedStatus || (!this.state.status && !this.writing);
     let speculative: AbortController | undefined;
     let stage: ReadStage = 'match';
@@ -275,6 +277,7 @@ export class SecondChatSession {
           if (!this.unconfirmedDispatch && this.finishCompleted(snapshot)) { completed = true; return false; }
           completing = snapshot;
         }
+        if (!terminal(snapshot) && this.acknowledgedAudio === priorAck) this.acknowledgedAudio = null;
         this.attendanceUncertain = false;
         const readable = this.installStatus(snapshot,receivedAt,partnerId,policySample);
         if (!readable) {
@@ -336,7 +339,7 @@ export class SecondChatSession {
       }
       stage = 'messages';
       const audioPending = this.queue.list.some(item => item.kind === 'audio');
-      const terminalAudio = terminal(status) && (audioPending || this.lastConfirmed?.kind === 'audio');
+      const terminalAudio = terminal(status) && (audioPending || (!!this.acknowledgedAudio && this.acknowledgedAudio.scope === status.chatId));
       this.alternate = !this.alternate;
       // A reconciliation that could not take the fast path reads full history, never an incremental page.
       let cursor = firstPage ? firstCursor : full || terminalAudio || (completing && audioPending) || (!!reconciling && !sameChat) ? undefined : this.history.cursor(this.alternate);
@@ -371,7 +374,6 @@ export class SecondChatSession {
       // Polling may confirm an intent before (or instead of) its acknowledgement: confirm by identity only.
       const confirmed = this.queue.confirmFrom(messages, this.me);
       for (const item of confirmed) if (item.kind === 'audio') this.consumption.confirm(item.clientMessageId);
-      if (confirmed.length) this.lastConfirmed = confirmed.at(-1) ?? null;
       const versions = confirmed.length ? { confirmationVersion: this.state.confirmationVersion + confirmed.length, textConfirmationVersion: this.state.textConfirmationVersion + confirmed.filter(item => item.kind === 'text').length } : {};
       if (completing) {
         this.install({ messages, deliveries: this.queue.list, ...versions });
@@ -381,10 +383,10 @@ export class SecondChatSession {
       let outcome = '';
       if (terminal(status) && (this.queue.list.length || terminalAudio)) {
         const remaining = this.queue.list;
-        const confirmedAudio = confirmed.some(item => item.kind === 'audio') || (this.lastConfirmed?.kind === 'audio' && !remaining.some(item => item.kind === 'audio'));
+        const confirmedAudio = confirmed.some(item => item.kind === 'audio') || ((!!this.acknowledgedAudio && this.acknowledgedAudio.scope === status.chatId) && !remaining.some(item => item.kind === 'audio'));
         outcome = this.terminalOutcome(remaining, confirmedAudio, limited);
         // A limited read keeps a dispatched audio unresolved for an explicit full verification.
-        if (!(limited && remaining.some(item => item.kind === 'audio' && item.dispatched))) { this.queue.clear(); this.audioRejected.clear(); this.lastConfirmed = null; }
+        if (!(limited && remaining.some(item => item.kind === 'audio' && item.dispatched))) { this.queue.clear(); this.audioRejected.clear(); this.acknowledgedAudio = null; }
       }
       this.install({ messages, historyReady: true, blocked: false, historyLimited: limited, deliveries: this.queue.list,
         reactions: this.settledReactions(messages), ...versions,
@@ -633,7 +635,6 @@ export class SecondChatSession {
       if (file.type !== 'audio/mp4' || !this.canAdmitAudio(file.size)) return;
     } else if (!this.canSendText || !chatMessageText(content)) return;
     if (!this.replyAvailable(replyTo)) return;
-    this.lastConfirmed = null;
     this.queue.admit({ kind: file ? 'audio' : 'text', scope: chatId, content: file ? null : content, file, durationMillis, replyTo: deliveryText(replyTo), quote: replyTo, phase: 'queued' });
     this.install({ deliveries: this.queue.list, notice: '' });
     return this.pump() ?? this.drain ?? Promise.resolve();
@@ -642,7 +643,6 @@ export class SecondChatSession {
   reserveAudio(replyTo: ReplyPresentation | null): AudioReservation | null {
     const chatId = this.state.status?.chatId;
     if (!chatId || !this.canAdmitAudio() || !this.replyAvailable(replyTo)) return null;
-    this.lastConfirmed = null;
     const { clientMessageId } = this.queue.admit({ kind: 'audio', scope: chatId, content: null, file: null, durationMillis: null, replyTo: deliveryText(replyTo), quote: replyTo, phase: 'preparing' });
     this.install({ deliveries: this.queue.list, notice: '' });
     const lifetime = this.lifetime;
@@ -718,7 +718,7 @@ export class SecondChatSession {
       // The acknowledged bubble replaces its optimistic row in the same installation. An acknowledgement
       // never installs lifecycle state: a newer status snapshot is never overwritten by it.
       const confirmed = this.queue.remove(id);
-      if (confirmed) this.lastConfirmed = confirmed;
+      if (!this.revoked && confirmed?.kind === 'audio') this.acknowledgedAudio = { scope: chatId, id };
       if (intent.kind === 'audio') this.consumption.confirm(id);
       this.reconcileDue = intent.kind === 'audio' || this.reconcileDue === 'audio' ? 'audio' : 'text';
       // An unreadable or replaced chat never gets history back from a late acknowledgement.

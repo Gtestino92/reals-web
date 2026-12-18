@@ -199,7 +199,7 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Expect: «El audio fue demasiado corto. No se envió.», no bubble, quota unchanged.
 3. *Slide to cancel.*
    - Do: hold, then slide left about 2 cm.
-   - Expect: the circle and its hint follow the finger together and moving back reverses it; past halfway «Seguí deslizando para cancelar» turns red and the dot becomes a trash can; on cancel the circle drops into the trash and the ordinary composer returns with no visible notice (WEB-AUDIO-02), nothing sent and the draft kept. Hold again at once: the circle is centered on the mic, not displaced downward (also right after a «demasiado corto» error and after «Micrófono habilitado»). Check light and dark themes, a narrow phone and landscape.
+   - Expect: the circle and its hint follow the finger together and moving back reverses it; past halfway «Seguí deslizando para cancelar» turns red and the dot becomes a trash can; on cancel the circle drops into the trash and the ordinary composer returns with no visible notice (WEB-AUDIO-02), nothing sent and the draft kept. Hold again at once: the circle is centered on the mic, not displaced downward (also right after a «demasiado corto» error and after «Micrófono abierto»). Check light and dark themes, a narrow phone and landscape.
 4. *Tap still works.*
    - Do: a short tap on the mic.
    - Expect: the ordinary recording with Detener, then the preview; keyboard Enter/Space behaves the same.
@@ -212,11 +212,11 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
 7. *First permission.*
    - Setup: microphone permission not decided (site settings → Microphone → Ask, or reset permissions).
    - Do: hold the mic; release.
-   - Expect: no prompt and no recording; «Para grabar manteniendo presionado, primero habilitá el micrófono.» with «Habilitar micrófono». Tap it and allow: «Micrófono habilitado…», no recording indicator remains (the browser's mic indicator turns off), and the next hold records normally. A plain tap on the mic while undecided still prompts and records.
+   - Expect: no prompt and no recording; «Para grabar manteniendo presionado, primero abrí el micrófono por 10 segundos.» with «Habilitar micrófono». Tap it and allow: «Micrófono abierto…», the browser microphone indicator stays on for up to 10 seconds, no recording starts, and a hold within that window records without another request. A plain tap on the mic while undecided still prompts and records.
    - Blocked: set the site's microphone to Block. A hold or a tap shows «El micrófono está bloqueado para Reals…» with «Detalle técnico: no se solicitó · permiso bloqueado» and never prompts.
    - **WEB-AUDIO-01-R evidence:** on the Android device that showed «No pudimos acceder al micrófono», note the «Detalle técnico» line (error name and permission state), Chrome's site setting for the microphone, and Android's app permission for Chrome; this establishes the cause.
 8. *Limit.*
-   - Do: hold past 30 s.
+   - Do: hold past the server policy duration limit.
    - Expect: exactly one automatic send.
 9. *Playback recovery.*
    - Setup: an audio older than its signed URL lifetime.
@@ -233,10 +233,10 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
     - Expect: the circle and the pill follow the finger up and back down; the pill's outline turns to the accent color past halfway and «‹ Deslizá para cancelar» fades; past the threshold the row becomes a compact locked recording (red dot, lock, running `m:ss`, trash, ■ Detener, Enviar) and releasing does not stop, send or restart it. Nothing under the finger is activated by the release. A diagonal movement that started toward the left never locks, and one that started upward never cancels.
     - Then: Enviar sends exactly one audio; on another locked recording, ■ shows the preview; on a third, the trash discards with nothing sent. A locked recording under 1 s is still rejected as too short. Check a narrow phone (320 px: «‹ Cancelar»), landscape, dark theme, and the system's reduce-motion setting.
 13. *Locked recording lifecycle.*
-    - Do: lock a recording and release; then, separately: switch apps or lock the screen; let it reach 30 s; send a text from the other account so the quota or access changes, if practical.
-    - Expect: leaving the page discards it (nothing sent); the 30 s limit sends exactly one audio; the microphone indicator turns off whenever the recording ends.
+    - Do: lock a recording and release; then, separately: switch apps or lock the screen; let it reach the policy limit; send a text from the other account so the quota or access changes, if practical.
+    - Expect: leaving the page discards it (nothing sent); the server policy limit sends exactly one audio; the microphone indicator turns off whenever the recording ends.
 14. *Long recordings (WEB-AUDIO-03).*
-    - Do: on Android Chrome, send recordings of about 5, 15, 25 s and one that reaches the 30 s limit, both ordinary (tap) and locked; repeat on desktop Chrome.
+    - Do: on Android Chrome, send recordings of about 5, 15, 25 s and one that reaches the server policy limit, both ordinary (tap) and locked; repeat on desktop Chrome.
     - Expect: each sends exactly one audio whose duration matches the recording and plays to the end for both accounts (Web and Android app). No «no produjo un audio MP4/AAC compatible» message.
     - If a recording is rejected: note the «Detalle técnico: admisión …» line exactly (code, requested and recorder MIME, container, bytes); it identifies the cause without sharing the recording.
     - Status: passed on Android Chrome and Windows (developer-confirmed, 2026-12-10). iPhone: iOS checklist item 1.
@@ -313,7 +313,7 @@ Ordinary links/preview QA passed (developer-confirmed, 2026-12-12); specific ges
    - Expect: no horizontal scrolling; the preview never jumps the conversation while loading; the pending, failed and confirmed rows show the same link and card.
 
 #### iOS checklist (physical iPhone; later)
-1. IOS-01A/IOS-01B (WEB-AUDIO-03): record in Safari and in the installed PWA, in both chats, ordinary and locked, short (~5 s) and near the 30 s limit. The audio sends and plays back for the partner on Web and on the Android app, with no audible click or missing start. If one is rejected, record the «Detalle técnico: admisión …» line (IOS-01B evidence).
+1. IOS-01A/IOS-01B (WEB-AUDIO-03): record in Safari and in the installed PWA, in both chats, ordinary and locked, short (~5 s) and near the server policy limit. The audio sends and plays back for the partner on Web and on the Android app, with no audible click or missing start. If one is rejected, record the «Detalle técnico: admisión …» line (IOS-01B evidence).
 2. WEB-AUDIO-01 in Safari and the PWA: hold to send, too-short, slide to cancel, tap, and permission released mid-prompt. No callout or magnifier, no page scroll, and no stuck recording after the app is locked.
 3. Login autofill with iCloud Keychain (WEB-LOGIN-01). The keyboard and safe areas stay correct on the login and chat screens.
 4. WEB-UPDATE-01-R: hosted DEV on Windows and Android Chrome detected the new build but the populated external `display:none` reCAPTCHA response textarea vetoed reload. With the fix installed, deploy another build while settled on ACTIVE Home. Verify one automatic reload into the new build, session continuity and no reload loop. Repeat with a real draft or open dialog and confirm the update waits. Inspect only field identity, placement and display. In the installed PWA: a new build is picked up from the settled Home after returning to the app, and a background app never reloads while hidden.

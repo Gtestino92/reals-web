@@ -66,7 +66,7 @@ function session({ call, evaluate }) {
     live:log.tracks.filter(t=>t.readyState!=='ended').length,permission:(await navigator.permissions.query({name:'microphone'})).state,
     timer:document.querySelector('[role=timer]')?.textContent??null,stop:!!document.querySelector('[aria-label="Detener"]'),stage:document.querySelector('.chat-hold-strip')?.dataset.stage??null,
     dx:document.querySelector('.chat-hold-strip')?.style.getPropertyValue('--hold-dx')??null,status:[...document.querySelectorAll('[role=status]')].map(e=>e.textContent).join(' | '),
-    alert:document.querySelector('[role=alert]')?.textContent??'',draft:document.querySelector('textarea')?.value??null,pressed:document.querySelector('.chat-microphone')?.hasAttribute('data-pressed')??null,
+    alert:document.querySelector('.chat-audio-composer [role=alert]')?.textContent??'',draft:document.querySelector('textarea')?.value??null,pressed:document.querySelector('.chat-microphone')?.hasAttribute('data-pressed')??null,
     micCenter:(()=>{const r=document.querySelector('.chat-microphone')?.getBoundingClientRect();return r&&{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})(),
     controlCenter:(()=>{const r=document.querySelector('.chat-hold-control')?.getBoundingClientRect();return r&&{x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2),size:Math.round(r.width)};})(),
     hintRight:Math.round(document.querySelector('.chat-hold-slide')?.getBoundingClientRect().right??0),controlLeft:Math.round(document.querySelector('.chat-hold-control')?.getBoundingClientRect().left??0),
@@ -94,28 +94,27 @@ await withIdentityChrome(async cdp => {
     const label = `${width}px ${kind}`;
     await s.viewport(width, height, kind);
 
-    // Undecided permission: a hold never prompts under the finger; explicit enabling does, and releases its stream.
+    // Undecided permission: a hold never prompts under the finger; explicit enabling does, and prepares one stream.
     await s.permission('prompt'); await s.mount();
     let { x, y } = await s.center('[aria-label="Grabar audio"]');
     await s.pointer('pressed', x, y); await sleep(500);
     let st = await s.state();
-    assert(st.requests === 0 && st.timer === null && st.status.includes('primero habilitá el micrófono'), `${label}: undecided hold offers enabling without a request`);
+    assert(st.requests === 0 && st.timer === null && st.status.includes('primero abrí el micrófono por 10 segundos'), `${label}: undecided hold offers enabling without a request`);
     await s.pointer('released', x, y); await sleep(800);
     st = await s.state(); assert(st.requests === 0 && st.reserved === 0 && !st.stop, `${label}: releasing that press records nothing (no ordinary recording from its click)`);
     await s.tap('.chat-microphone-enable button');
-    st = await s.until(v => v.status.includes('Micrófono habilitado'));
-    // The fake UI grants each request without persisting it (the state can stay "prompt"): holds then rely on the
-    // acquisition this document remembers, exactly as after a one-time grant.
-    assert(st.requests === 1 && st.granted === 1 && st.live === 0, `${label}: enabling: one native request, granted, stream released (${JSON.stringify({ r: st.requests, live: st.live, p: st.permission })})`);
-    console.log(`PASS ${label}: undecided → hold offers enabling → native grant, no live track (reported state after: ${st.permission})`);
+    st = await s.until(v => v.status.includes('Micrófono abierto'));
+    // The next gesture consumes the prepared stream even with a one-time grant.
+    assert(st.requests === 1 && st.granted === 1 && st.live === 1 && st.timer === null, `${label}: enabling: one native request, granted, stream ready (${JSON.stringify({ r: st.requests, live: st.live, p: st.permission })})`);
+    console.log(`PASS ${label}: undecided → hold offers enabling → native grant, one prepared track (reported state after: ${st.permission})`);
 
     // Granted: native hold, drag, release outside the control.
     ({ x, y } = await s.center('[aria-label="Grabar audio"]'));
     await s.pointer('pressed', x, y);
     st = await s.state(); assert(st.pressed, `${label}: pressed feedback at once`);
     await s.until(v => v.timer !== null); await sleep(250); st = await s.state(); // after the 160 ms grow
-    assert(st.requests === 2 && st.stage === 'active' && st.draft === 'Borrador sin enviar', `${label}: native hold recording with the draft kept`);
-    // Measured against the resting microphone as it is now: this press removed the «Micrófono habilitado» notice
+    assert(st.requests === 1 && st.stage === 'active' && st.draft === 'Borrador sin enviar', `${label}: native hold recording with the draft kept`);
+    // Measured against the resting microphone as it is now: this press removed the «Micrófono abierto» notice
     // above the row, so the microphone moved after the press (WEB-AUDIO-02 geometry ownership).
     assert(Math.abs(st.controlCenter.x - st.micCenter.x) <= 1 && Math.abs(st.controlCenter.y - st.micCenter.y) <= 1 && st.controlCenter.size === 64, `${label}: enlarged control centered on the resting microphone (${JSON.stringify(st.controlCenter)} vs mic ${JSON.stringify(st.micCenter)}, pressed at ${x},${y})`);
     console.log(`  ${label}: first hold after enabling: microphone moved ${y - st.micCenter.y} px when the notice cleared; control on it`);
@@ -139,6 +138,7 @@ await withIdentityChrome(async cdp => {
     st = await s.until(v => v.stage === null); assert(st.stage === null && st.draft === 'Borrador sin enviar', `${label}: resting composer restored with its draft`);
     console.log(`PASS ${label}: native hold → drag follows finger → release outside → one send (${st.fulfilled[0]} ms)`);
 
+    await s.permission('granted');
     // Slide cancellation: trash, nothing reserved, release afterwards inert.
     await sleep(800); ({ x, y } = await s.center('[aria-label="Grabar audio"]'));
     await s.pointer('pressed', x, y); await s.until(v => v.timer !== null); await sleep(1200);
