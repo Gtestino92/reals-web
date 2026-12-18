@@ -318,7 +318,7 @@ Ordinary links/preview QA passed (developer-confirmed, 2026-12-12); specific ges
 2. WEB-AUDIO-01 in Safari and the PWA: hold to send, too-short, slide to cancel, tap, and permission released mid-prompt. No callout or magnifier, no page scroll, and no stuck recording after the app is locked.
 3. Login autofill with iCloud Keychain (WEB-LOGIN-01). The keyboard and safe areas stay correct on the login and chat screens.
 4. WEB-UPDATE-01-R: hosted DEV on Windows and Android Chrome detected the new build but the populated external `display:none` reCAPTCHA response textarea vetoed reload. With the fix installed, deploy another build while settled on ACTIVE Home. Verify one automatic reload into the new build, session continuity and no reload loop. Repeat with a real draft or open dialog and confirm the update waits. Inspect only field identity, placement and display. In the installed PWA: a new build is picked up from the settled Home after returning to the app, and a background app never reloads while hidden.
-5. IOS-02 and P3.15: a vCard import from Files (standby; do this only with physical access).
+5. IOS-02A and P3.15: open «¿Cómo obtengo este archivo en iPhone?» beside the vCard action, follow the steps in Contactos, save to Files and import the file, in Safari and in the installed PWA. Also cancel the file picker and reselect the same file. On Android and desktop, the collapsed guide adds no extra step to the existing sources.
 6. WEB-LINKS-01 in Safari and the installed PWA: checklist section 8 (links open in a new tab or the YouTube app per iOS; long-press shows the link preview/menu; swipes from links reply without opening).
 
 ### Login presentation (Chrome Android, Safari iOS)
@@ -384,7 +384,7 @@ Focused jsdom tests cover these paths. Ordinary W3 queue QA was accepted by the 
 - Startup: cold and warm DEV navigation to Home response completion, recording the time before the first API request separately.
 - First Chat UI: Android/iOS virtual keyboard, real safe areas, touch and screen reader, long real conversations and authenticated history traversal across document boundaries (two-user protocol in [First Chat review](first-chat-review.md)).
 - Login and OTP: real Firebase/App Check/backend with the configured operator, physical keyboard and OTP autofill, assistive technology and other engines.
-- iOS Safari: shared-contact sources (P3.15 deferred), installation guidance and chat keyboard behavior.
+- iOS Safari: shared-contact sources (P3.15 happy path developer-confirmed; IOS-02A guide and edge cases pending), installation guidance and chat keyboard behavior.
 - Physical mobile toolbar/IME/safe area, full browser zoom (executed 200% cases scale root text only) and native tab favicon rendering.
 
 ### Phone verification DEV QA (PHONE-01-W)

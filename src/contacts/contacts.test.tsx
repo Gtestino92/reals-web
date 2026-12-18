@@ -731,6 +731,47 @@ it('keeps both sources available and reopens the same file after cancellation', 
     await click('Agregar contactos');
   }
 });
+const fileHelp = '¿Cómo obtengo este archivo en iPhone?';
+it('offers collapsed vCard export help that expands without blocking the file import', async () => {
+  const controller = controllerFixture();
+  const request = vi.spyOn(controller, 'request').mockResolvedValue(accepted);
+  render(<Contacts controller={controller} sources={{ vcard: true }} onBack={vi.fn()}/>);
+  const action = await screen.findByRole('button', { name: fileAction });
+  const summary = screen.getByText(fileHelp);
+  const help = summary.closest('details');
+  const step = screen.getByText('Mantené presionada la lista que querés compartir y elegí «Exportar».');
+  expect(help).not.toHaveAttribute('open');
+  expect(step).not.toBeVisible();
+  fireEvent.click(summary);
+  expect(help).toHaveAttribute('open');
+  expect(step).toBeVisible();
+  expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+    'Abrí la app Contactos y tocá «Listas».',
+    'Mantené presionada la lista que querés compartir y elegí «Exportar».',
+    'Elegí solo los campos necesarios: nombre y teléfono.',
+    'Guardá el archivo en Archivos.',
+    'Volvé a Reals, tocá «Importar archivo de contactos (.vcf)» y elegí el archivo.',
+  ]);
+  fireEvent.click(summary);
+  expect(help).not.toHaveAttribute('open');
+  expect(step).not.toBeVisible();
+  // The help is guidance only: the import action and its description are unchanged and still open the review.
+  expect(action).toBeEnabled();
+  expect(action).toHaveAccessibleDescription('Usá un archivo vCard exportado desde iCloud o la agenda de tu dispositivo.');
+  fireEvent.click(summary);
+  await click(fileAction);
+  selectFile();
+  expect(await screen.findByRole('checkbox', { name: /12025550101/ })).toBeVisible();
+  expect(request.mock.calls.every(call => call[0] === ownerPath)).toBe(true);
+});
+it('shows no vCard export help when the local file source is disabled', async () => {
+  const controller = controllerFixture();
+  vi.spyOn(controller, 'request').mockResolvedValue(accepted);
+  render(<Contacts controller={controller} sources={{ picker: async () => async () => rows }} onBack={vi.fn()}/>);
+  expect(await screen.findByRole('button', { name: 'Elegir del dispositivo' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: fileAction })).toBeNull();
+  expect(screen.queryByText(fileHelp)).toBeNull();
+});
 it('offers the Home invitation when only local file import is configured', async () => {
   const controller = controllerFixture();
   vi.spyOn(controller, 'request').mockResolvedValue(initial);

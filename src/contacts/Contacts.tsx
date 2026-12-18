@@ -353,6 +353,17 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
               }}/>
               <button aria-describedby={vcardHint} disabled={busy} onClick={() => fileInput.current?.click()}>Importar archivo de contactos (.vcf)</button>
               <p id={vcardHint} className="contact-operation-hint">Usá un archivo vCard exportado desde iCloud o la agenda de tu dispositivo.</p>
+              {/* Manual export guidance (IOS-02A): shown wherever the vCard source is, without platform detection. */}
+              <details className="contact-help">
+                <summary>¿Cómo obtengo este archivo en iPhone?</summary>
+                <ol>
+                  <li>Abrí la app Contactos y tocá «Listas».</li>
+                  <li>Mantené presionada la lista que querés compartir y elegí «Exportar».</li>
+                  <li>Elegí solo los campos necesarios: nombre y teléfono.</li>
+                  <li>Guardá el archivo en Archivos.</li>
+                  <li>Volvé a Reals, tocá «Importar archivo de contactos (.vcf)» y elegí el archivo.</li>
+                </ol>
+              </details>
             </div>
           </>}
           {sources.google && <div className="contact-operation">
