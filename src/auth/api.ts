@@ -55,6 +55,7 @@ export class ApiClient {
     const history = method === 'GET' && /^\/chats\/[^/]+\/messages(?:\/[^/]+\/audio-url)?$/.test(route ?? '');
     const telegramStart = method === 'POST' && route === '/me/phone-verification/telegram/attempts';
     const telegramExchange = method === 'POST' && /^\/me\/phone-verification\/telegram\/attempts\/[^/]+\/completion$/.test(route);
+    const musicWrite = method !== 'GET' && route.startsWith('/me/profile/favorite-song');
     const telegram = telegramStart || telegramExchange;
     if (telegram && !user) throw new ApiError('authorization', 401, 'INVALID_TOKEN');
     if (telegram && !this.appCheckToken) throw new ApiError('attestation', 0, 'APP_CHECK_NOT_CONFIGURED');
@@ -110,7 +111,7 @@ export class ApiClient {
         try { raw = await response.json(); } catch { signal.throwIfAborted(); throw new ApiError('invalid', response.status, '', {}, retryAfter); }
         signal.throwIfAborted();
         if (!object(raw) || typeof raw.code !== 'string') throw new ApiError('invalid', response.status, '', {}, retryAfter);
-        if (response.status === 401 && raw.code === 'INVALID_TOKEN' && user && attempt === 0 && refreshInvalidToken && !administrative && !telegramExchange) continue;
+        if (response.status === 401 && raw.code === 'INVALID_TOKEN' && user && attempt === 0 && refreshInvalidToken && !administrative && !telegramExchange && !musicWrite) continue;
         throw new ApiError(response.status === 401 || response.status === 403 ? 'authorization' : 'backend', response.status, raw.code, {
           ...(typeof raw.error === 'string' ? { error: raw.error } : {}),
           ...(typeof raw.message === 'string' ? { message: raw.message } : {}),

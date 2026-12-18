@@ -56,3 +56,15 @@ it('installs and revokes the badge with the existing visual-profile refresh', as
   expect(image).toBeInTheDocument();
   expect(f.request.mock.calls.map(([path]) => path)).toEqual(Array(3).fill('/matches/m/visual-profile'));
 });
+
+it('removes the authorized song and player when access ends', async () => {
+  const {controller, request} = setup();
+  request.mockResolvedValue(visualProfile({favoriteSong:{ videoId:'abcdefghijk', title:'Tema', channelTitle:'Canal', watchUrl:'https://www.youtube.com/watch?v=abcdefghijk', thumbnailUrl:null, embeddable:true }}));
+  render(<PartnerProfile controller={controller} matchId="m" partnerName="Partner" onBack={()=>{}} menu={null} disabled={false}/>);
+  fireEvent.click(await screen.findByText('Ver reproductor'));
+  const player = screen.getByTitle('YouTube · Tema');
+  request.mockRejectedValueOnce(blocked());
+  await resume();
+  expect(player).not.toBeInTheDocument();
+  expect(screen.queryByText('Abrir en YouTube')).toBeNull();
+});

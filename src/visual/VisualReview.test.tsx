@@ -428,3 +428,15 @@ it('shows verification only within the authorized visual profile and clears it o
   expect(screen.queryByRole('tooltip')).toBeNull();
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+it('withdraws the expanded song player with visual access', async () => {
+  const {controller, request} = setup(), base = request.getMockImplementation()!;
+  request.mockImplementation((path, signal) => path.endsWith('/visual-profile') ? Promise.resolve(visualProfile({favoriteSong: { videoId:'abcdefghijk', title:'Tema', channelTitle:'Canal', watchUrl:'https://www.youtube.com/watch?v=abcdefghijk', thumbnailUrl:null, embeddable:true }})) : base(path, signal));
+  render(<VisualReview controller={controller} matchId="m" onBack={()=>{}}/>);
+  fireEvent.click(await screen.findByText('Ver reproductor'));
+  const player = screen.getByTitle('YouTube · Tema');
+  request.mockRejectedValueOnce(new ApiError('authorization',403));
+  act(()=>window.dispatchEvent(new Event('online')));
+  await waitFor(()=>expect(player).not.toBeInTheDocument());
+  expect(screen.queryByText('Tema')).toBeNull();
+});

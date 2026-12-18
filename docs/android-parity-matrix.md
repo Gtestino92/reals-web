@@ -788,3 +788,7 @@ Optional possession verification of one phone number from Cuenta (PHONE-01-W). A
 | Area | Android reference | Web behavior and evidence | Remaining difference |
 | --- | --- | --- | --- |
 | Search preference | Android at `68a0ab1`, `ui/profile/MatchPreferencesSection.kt` and `domain/usecase/UpdateMatchFiltersUseCase.kt` edit compatibility filters. `ui/matchmaking/HomeAccountSection.kt` owns Account navigation. Verified-phone weighting control is MISSING on Android. | Web-first switch in Home → Preferencias, inside the filter card. Immediate verified-owner update, saved choice suspended until reverification, guarded navigation to verification, conflict recovery and silent visibility read. [Implementation](../src/home/SearchPreference.tsx) and [synthetic QA](testing.md#verified-phone-search-preference). | Developer-confirmed ordinary Windows/Android Web QA (switch, persistence and reverification restoration); native parity deferred; iPhone and physical-device accessibility not established. |
+
+### Optional favorite song (Web-first exception)
+
+PARTIAL across platforms. Android’s `OwnerProfilePreviewHandler.kt`, `OwnerProfilePreviewDialog.kt` and `PartnerProfileScreen.kt` have no music flow. Web adds explicit lookup, selection and removal in DRAFT/ACTIVE profile management. Own preview, authorized partner profile and Visual Review share `src/profile/music/SongRow.tsx`. The official player opens on demand and closes on page hide. Evidence is simulated with synthetic responses. Android implementation and browser/device comparison are deferred.

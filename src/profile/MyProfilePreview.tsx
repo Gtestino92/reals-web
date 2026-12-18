@@ -1,3 +1,4 @@
+import { readMusic } from './music/api';
 import { PhoneVerificationBadge } from '../phone/PhoneVerificationBadge';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { SessionController } from '../auth/session';
@@ -19,7 +20,7 @@ export function previewProfile(profile: FullProfile, images: Photo[], catalog: Q
     affinityIndicators: [],
   };
 }
-interface Snapshot { generation: number; identity: string; profile: PublicProfile; status: string; epoch: number }
+interface Snapshot { musicUnavailable: boolean; generation: number; identity: string; profile: PublicProfile; status: string; epoch: number }
 export function MyProfilePreview({ controller, onBack }: { controller: SessionController; onBack: () => void }) {
   const session = useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const generation = controller.sessionGeneration;
@@ -38,15 +39,23 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
       const abort = new AbortController(); request = abort;
       const current = () => generation === controller.sessionGeneration && !disposed && request === abort && !abort.signal.aborted && controller.snapshot.phase === 'ready' && `${controller.snapshot.account?.id}/${controller.snapshot.profile?.id}` === identity;
       try {
-        const [profile, images, catalog, answers] = await Promise.all([
+        const [profile, images, catalog, answers, music] = await Promise.all([
           controller.request('/me/profile', abort.signal).then(raw => fullProfile(raw, session.account!.id)),
           controller.request('/me/profile/photos', abort.signal).then(photos),
           controller.request('/reference/profile-questions', abort.signal).then(parseQuestionCatalog),
           controller.request('/me/profile/question-answers', abort.signal).then(parseQuestionAnswers),
+          readMusic(controller, abort.signal).catch((failure: unknown) => failure instanceof ApiError && [401, 403].includes(failure.status) ? null : undefined),
         ]);
         if (`${profile.userId}/${profile.id}` !== identity || !['ACTIVE','DRAFT'].includes(profile.status)) throw new ApiError('invalid');
         const publicProfile = previewProfile(profile, images, catalog, answers);
-        if (current()) { setSnapshot({ generation, identity, profile: publicProfile, status: profile.status, epoch }); setError(''); }
+        if (current()) {
+          setSnapshot(previous => ({
+            generation, identity, status: profile.status, epoch, musicUnavailable: music === undefined,
+            profile: { ...publicProfile, favoriteSong: music === undefined && previous?.generation === generation && previous.identity === identity
+              ? previous.profile.favoriteSong ?? null : music?.enabled ? music.favoriteSong : null },
+          }));
+          setError('');
+        }
       } catch (failure) {
         if (current()) {
           if (failure instanceof ApiError && (failure.kind === 'invalid' || [401, 403, 404].includes(failure.status))) setSnapshot(null);
@@ -56,7 +65,7 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
       }
     };
     void load();
-    const resume = () => { if (document.visibilityState === 'visible') void load(); };
+    const resume = () => { if (document.visibilityState === 'visible') void load(); else request?.abort(); };
     document.addEventListener('visibilitychange', resume);
     return () => { disposed = true; request?.abort(); document.removeEventListener('visibilitychange', resume); };
   }, [controller, generation, identity, epoch]);
@@ -69,7 +78,8 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
     {visible && <>
       {visible.status !== 'ACTIVE' && <p className="home-description">Tu perfil está en borrador. Esta vista previa no lo activa.</p>}
       <h3>{visible.profile.displayName}, {visible.profile.age}<PhoneVerificationBadge key={identity} owner phoneVerified={visible.profile.phoneVerified}/></h3>
-      <PublicProfileView profile={visible.profile} selected={selected} onSelect={setSelected} retryEpoch={visible.epoch} onRetry={() => setEpoch(e => e+1)}/>
+      <PublicProfileView key={`${generation}/${identity}`} profile={visible.profile} selected={selected} onSelect={setSelected} retryEpoch={visible.epoch} onRetry={() => setEpoch(e => e+1)}/>
+      {visible.musicUnavailable && <p role="status">No pudimos actualizar la canción. <button type="button" onClick={() => setEpoch(e => e + 1)}>Actualizar canción</button></p>}
     </>}
   </section>;
 }

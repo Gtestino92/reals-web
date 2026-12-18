@@ -20,6 +20,7 @@ import type { Home as HomeComponent } from '../home/Home';
 import { AccountSection } from '../home/AccountSection';
 import { useHomeNavigation } from '../home/useHomeNavigation';
 import type { HomeNavigation } from '../home/useHomeNavigation';
+import { FavoriteSongEditor } from '../profile/music/FavoriteSongEditor';
 import { ProfileQuestions, isProfileQuestions } from '../profile/questions/ProfileQuestions';
 import { useProfileQuestions } from '../profile/questions/useProfileQuestions';
 
@@ -546,6 +547,10 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       </PhotoSection>}
 
       {!management && questionsSection}
+      {active && !previewActive && !questionsActive && !setupEditing && !nestedManagement && (!management || management === 'details') &&
+        controller.snapshot.phase === 'ready' && model.profile.id === controller.snapshot.profile?.id && model.profile.userId === controller.snapshot.account?.id &&
+        ['DRAFT', 'ACTIVE'].includes(controller.snapshot.profile.status) && <FavoriteSongEditor key={`${controller.sessionGeneration}/${model.profile.userId}/${model.profile.id}`} controller={controller}/>}
+
       {!management && <section className="setup-activation" aria-label="Activación del perfil">
         <h3>Tu perfil está casi listo</h3>
         <p>Activar tu perfil es el último paso para empezar a usar Reals.</p>
