@@ -138,7 +138,7 @@ await withIdentityChrome(async cdp => {
     st = await s.until(v => v.stage === null); assert(st.stage === null && st.draft === 'Borrador sin enviar', `${label}: resting composer restored with its draft`);
     console.log(`PASS ${label}: native hold → drag follows finger → release outside → one send (${st.fulfilled[0]} ms)`);
 
-    await s.permission('granted');
+    // The next hold reacquires from the recent capture with permission still undecided.
     // Slide cancellation: trash, nothing reserved, release afterwards inert.
     await sleep(800); ({ x, y } = await s.center('[aria-label="Grabar audio"]'));
     await s.pointer('pressed', x, y); await s.until(v => v.timer !== null); await sleep(1200);
@@ -149,6 +149,8 @@ await withIdentityChrome(async cdp => {
     assert(st.reserved === 1 && st.fulfilled.length === 1 && st.announced.includes('descartada') && !st.visibleNotice.includes('No se envió'), `${label}: cancelled hold reserves and sends nothing, with no visible notice (${st.visibleNotice})`);
     console.log(`PASS ${label}: slide → discard, nothing sent, no visible notice`);
 
+    assert(st.requests === 2, `${label}: consecutive hold makes one new request without explicit preparation`);
+    await s.permission('granted');
     // An immediate second hold after the cancellation: the control is centered on the actual resting microphone.
     ({ x, y } = await s.center('[aria-label="Grabar audio"]'));
     await s.pointer('pressed', x, y); await s.until(v => v.timer !== null); await sleep(250); st = await s.state();

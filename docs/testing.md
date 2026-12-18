@@ -213,8 +213,9 @@ Use Android Chrome and a desktop browser, plus an installed PWA where noted. iPh
    - Setup: microphone permission not decided (site settings → Microphone → Ask, or reset permissions).
    - Do: hold the mic; release.
    - Expect: no prompt and no recording; «Para grabar manteniendo presionado, primero abrí el micrófono por 10 segundos.» with «Habilitar micrófono». Tap it and allow: «Micrófono abierto…», the browser microphone indicator stays on for up to 10 seconds, no recording starts, and a hold within that window records without another request. A plain tap on the mic while undecided still prompts and records.
+   - IOS-AUDIO-04: after sending, hold again within 30 seconds. Verify it can start directly, release sends once, and the mic indicator goes out between recordings. If Safari prompts again, release or cancel and then allow: no recording or send starts, and the next hold offers explicit preparation. After 30 seconds idle or leaving the page, an undecided permission requires preparation again. Check explicit cancellation and dismissing the native sheet separately; record which action occurred and whether a recovery message appeared.
    - Blocked: set the site's microphone to Block. A hold or a tap shows «El micrófono está bloqueado para Reals…» with «Detalle técnico: no se solicitó · permiso bloqueado» and never prompts.
-   - **WEB-AUDIO-01-R evidence:** on the Android device that showed «No pudimos acceder al micrófono», note the «Detalle técnico» line (error name and permission state), Chrome's site setting for the microphone, and Android's app permission for Chrome; this establishes the cause.
+   - **WEB-AUDIO-01-R evidence:** on the Android device that showed «No pudimos acceder al micrófono», note the actionable message and any displayed «Detalle técnico», Chrome's site setting for the microphone, and Android's app permission for Chrome; this establishes the cause.
 8. *Limit.*
    - Do: hold past the server policy duration limit.
    - Expect: exactly one automatic send.

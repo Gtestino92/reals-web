@@ -132,7 +132,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     if (r.timer !== null) clearInterval(r.timer); r.timer = null;
     r.stream?.getTracks().forEach(track => track.stop()); r.stream = null;
   };
+  // One foreground gesture may reacquire after a recent completed capture. No stream is retained.
+  const reacquireUntil = useRef(0);
   const cancel = () => {
+    reacquireUntil.current = 0;
     cancelEnable();
     const r = owner.current; r.generation++;
     const recorder = r.recorder; r.recorder = null;
@@ -169,10 +172,16 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     window.addEventListener('pagehide', leave);
     return () => { r.alive = false; r.life++; cancel(); if (r.url) URL.revokeObjectURL(r.url); document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', leave); if (holdExit.current !== null) clearTimeout(holdExit.current); };
   }, []);
-  useEffect(() => watchMicrophonePermission(state => { permission.current = state; if (state === 'denied') cancel(); }), []);
+  useEffect(() => watchMicrophonePermission(state => {
+    permission.current = state;
+    if (state !== 'denied') return;
+    const inUse = owner.current.phase === 'permission' || owner.current.phase === 'recording' || enabling.current || !!prepared.current;
+    cancel();
+    if (inUse) acquisitionFailed('blocked', 'permiso bloqueado', state);
+  }), []);
   useEffect(() => { if (disabled || !policy?.enabled || policy.remainingMessages === 0) { cancel(); pausePreview(); } }, [disabled, policy?.enabled, policy?.remainingMessages]);
   useEffect(() => {
-    if (writeUnverified || !capacity) cancelEnable();
+    if (writeUnverified || !capacity) { reacquireUntil.current = 0; cancelEnable(); }
     if (writeUnverified && owner.current.phase === 'permission') cancel();
   }, [writeUnverified, capacity]);
   const keepPreview = (file: Blob, duration: number) => {
@@ -214,6 +223,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       else cancel();
       setError('No pudimos finalizar la grabación. Volvé a intentar.'); return;
     }
+    if (!prepareNextHold.current && !settings.current.disabled && settings.current.capacity) reacquireUntil.current = performance.now() + 30000;
     if (handoff) changePhase('idle');
   };
   /** A detached recording failed after its composer moved on: say that it was not sent. */
@@ -228,8 +238,11 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   };
   /** A failed acquisition: its message, plus a technical detail (error name and permission state) for support. */
   const acquisitionFailed = (kind: AudioFailureKind, name: string, state: MicrophonePermission = permission.current) => {
+    if (state !== 'unknown') permission.current = state;
     const message = AUDIO_FAILURE_COPY[kind];
-    setError(message); setDiagnostic({ message, detail: `Detalle técnico: ${name || 'sin nombre'} · permiso ${PERMISSION_LABEL[state]}` });
+    setError(message);
+    // An undecided browser can report the same rejection for dismissing its sheet and refusing access.
+    setDiagnostic(kind === 'permission' ? null : { message, detail: `Detalle técnico: ${name || 'sin nombre'} · permiso ${PERMISSION_LABEL[state]}` });
   };
   /** A rejected recording: its message plus the bounded admission detail (WEB-AUDIO-03), shown beside it. */
   const admissionFailed = (message: string, failure: unknown, context: AdmissionContext) => {
@@ -238,10 +251,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   /** A denial is refined by the state the browser reports afterwards, never by its localized message. */
   const deniedState = async (failure: unknown) => {
     if (errorName(failure) !== 'NotAllowedError') return permission.current;
-    const state = await readMicrophonePermission();
-    // A known state replaces the remembered one, so a denial just reported blocked is not requested again.
-    if (state !== 'unknown') permission.current = state;
-    return state;
+    return readMicrophonePermission();
   };
   /** An explicit enabling request in flight (the composer stays idle meanwhile). */
   const enabling = useRef(false), enableEpoch = useRef(0);
@@ -309,6 +319,11 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const generation = ++r.generation; changePhase('permission'); setError(''); setDiagnostic(null); setAnnouncement(''); setEnablePanel(null);
     r.holdGeneration = mode === 'hold' ? generation : -1;
     stopAudioWithin(document);
+    const optimistic = mode === 'hold' && !prepared.current && permission.current !== 'granted';
+    const requestedAt = performance.now();
+    reacquireUntil.current = 0;
+    // Consume this attempt before awaiting the browser. Failure, timeout or release leaves preparation required.
+    if (optimistic) prepareNextHold.current = true;
     let stream: MediaStream;
     try { stream = takePrepared() ?? await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
     catch (failure) {
@@ -325,7 +340,8 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       if (current) cancel();
       return;
     }
-    if (permission.current === 'granted') prepareNextHold.current = false;
+    // A slow reacquisition may have shown another native prompt. Keep explicit preparation in that case.
+    if (permission.current === 'granted' || (optimistic && performance.now() - requestedAt < 500)) prepareNextHold.current = false;
     r.stream = stream;
     let started = 0;
     /** Installed on each candidate before start(); only the recorder that becomes `r.recorder` is ever owned. */
@@ -485,12 +501,12 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     activate: () => {
       if (permission.current === 'denied') { setAnnouncement(''); acquisitionFailed('blocked', 'no se solicitó'); return; }
       // A first prompt shown under a held finger can be dismissed by the press itself (or never shown), so a hold
-      // records only once access is known: otherwise it offers explicit enabling and records nothing.
+      // needs explicit preparation unless permission is granted or a recent capture permits one fresh attempt.
       if (prepared.current && !preparedIsUsable()) {
         cancelEnable();
         prepareNextHold.current = true;
       }
-      if (!prepared.current && (permission.current !== 'granted' || prepareNextHold.current)) { setError(''); setAnnouncement(''); setEnablePanel('needed'); return; }
+      if (!prepared.current && (prepareNextHold.current || (permission.current !== 'granted' && performance.now() >= reacquireUntil.current))) { setError(''); setAnnouncement(''); setEnablePanel('needed'); return; }
       // An earlier exit animation never finishes over this attempt, and its strip restarts from rest.
       if (holdExit.current !== null) { clearTimeout(holdExit.current); holdExit.current = null; }
       followHold({ x: 0, y: 0 });
