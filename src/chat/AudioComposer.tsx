@@ -248,10 +248,16 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
   const prepared = useRef<MediaStream | null>(null);
   const preparationTimer = useRef<number | undefined>(undefined);
   const prepareNextHold = useRef(false);
+  const preparedUntil = useRef(0);
+  const preparedIsUsable = () =>
+    !!prepared.current &&
+    performance.now() < preparedUntil.current &&
+    prepared.current.getAudioTracks().some(track => track.readyState === 'live');
   const takePrepared = () => {
     clearTimeout(preparationTimer.current);
     const stream = prepared.current;
     prepared.current = null;
+    preparedUntil.current = 0;
     return stream;
   };
   const cancelEnable = () => {
@@ -277,6 +283,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       }
       clearTimeout(preparationTimer.current);
       prepared.current = stream;
+      preparedUntil.current = performance.now() + 10000;
       preparationTimer.current = window.setTimeout(cancelEnable, 10000);
       setEnablePanel('done');
     } catch (failure) {
@@ -290,6 +297,15 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     if (!startable()) return;
     // A denied permission is not requested again: the browser would refuse without asking.
     if (permission.current === 'denied') { setAnnouncement(''); setEnablePanel(null); acquisitionFailed('blocked', 'no se solicitó'); return; }
+    if (prepared.current && !preparedIsUsable()) {
+      cancelEnable();
+      prepareNextHold.current = true;
+      if (mode === 'hold') {
+        setEnablePanel('needed');
+        showHold(null);
+        return;
+      }
+    }
     const generation = ++r.generation; changePhase('permission'); setError(''); setDiagnostic(null); setAnnouncement(''); setEnablePanel(null);
     r.holdGeneration = mode === 'hold' ? generation : -1;
     stopAudioWithin(document);
@@ -309,6 +325,7 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       if (current) cancel();
       return;
     }
+    if (permission.current === 'granted') prepareNextHold.current = false;
     r.stream = stream;
     let started = 0;
     /** Installed on each candidate before start(); only the recorder that becomes `r.recorder` is ever owned. */
@@ -469,6 +486,10 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
       if (permission.current === 'denied') { setAnnouncement(''); acquisitionFailed('blocked', 'no se solicitó'); return; }
       // A first prompt shown under a held finger can be dismissed by the press itself (or never shown), so a hold
       // records only once access is known: otherwise it offers explicit enabling and records nothing.
+      if (prepared.current && !preparedIsUsable()) {
+        cancelEnable();
+        prepareNextHold.current = true;
+      }
       if (!prepared.current && (permission.current !== 'granted' || prepareNextHold.current)) { setError(''); setAnnouncement(''); setEnablePanel('needed'); return; }
       // An earlier exit animation never finishes over this attempt, and its strip restarts from rest.
       if (holdExit.current !== null) { clearTimeout(holdExit.current); holdExit.current = null; }
