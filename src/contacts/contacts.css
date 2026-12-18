@@ -98,6 +98,24 @@
   cursor:pointer;
   font-weight:600;
 }
+.contact-help summary {
+  cursor:pointer;
+  min-height:44px;
+  display:flex;
+  align-items:center;
+  font-size:.875rem;
+  color:var(--color-primary);
+}
+.contact-help summary:focus-visible { outline:2px solid var(--color-primary); outline-offset:2px; }
+.contact-help ol {
+  margin:4px 0 0;
+  padding-inline-start:1.5rem;
+  display:grid;
+  gap:6px;
+  font-size:.875rem;
+  line-height:1.4;
+  color:var(--color-on-surface-variant);
+}
 .contacts .contact-invalid .contact-hint {
   margin-top:10px;
 }
