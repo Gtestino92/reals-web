@@ -510,6 +510,42 @@ describe('microphone permission and hold', () => {
     expect(getUserMedia).toHaveBeenCalledTimes(requests);
   });
 
+  it.each([
+    ['prompt', 'interrupted'], ['unsupported', 'interrupted'],
+    ['prompt', 'slow'], ['unsupported', 'slow'],
+  ] as const)('recovers direct holds with %s permission after reacquisition was %s', async (state, outcome) => {
+    permissionState = state;
+    mount(); fireEvent.click(mic()); await flush(1600);
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar audio' })); await settleFulfil();
+
+    let grant!: (value: ReturnType<typeof stream>) => void;
+    getUserMedia.mockImplementationOnce(() => new Promise(resolve => { grant = resolve; }));
+    await hold(); await flush(600);
+    if (outcome === 'interrupted') up();
+    await act(async () => grant(stream()));
+    if (outcome === 'slow') {
+      await flush(1600); up(); await settleFulfil();
+    }
+    const sent = outcome === 'slow' ? 2 : 1;
+    expect(Recorder.instances).toHaveLength(sent);
+    expect(reserve).toHaveBeenCalledTimes(sent);
+    expect(trackStop).toHaveBeenCalledTimes(2);
+
+    await afterClickWindow(); await hold(); up(); await afterClickWindow();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: HOLD_COPY.enable })); await flush();
+    await hold(); await flush(1600); up(); await settleFulfil();
+    expect(getUserMedia).toHaveBeenCalledTimes(3);
+    expect(trackStop).toHaveBeenCalledTimes(3);
+
+    await afterClickWindow(); await hold();
+    expect(getUserMedia).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole('timer')).toBeVisible();
+    await flush(1600); up(); await settleFulfil();
+    expect(reserve).toHaveBeenCalledTimes(sent + 2);
+    expect(trackStop).toHaveBeenCalledTimes(4);
+  });
+
   it.each(['late grant', 'late rejection', 'dismissed prompt'])('retires optimistic access after %s', async outcome => {
     permissionState = 'prompt';
     mount(); fireEvent.click(mic()); await flush(1600);

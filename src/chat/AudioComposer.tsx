@@ -319,13 +319,14 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     const generation = ++r.generation; changePhase('permission'); setError(''); setDiagnostic(null); setAnnouncement(''); setEnablePanel(null);
     r.holdGeneration = mode === 'hold' ? generation : -1;
     stopAudioWithin(document);
-    const optimistic = mode === 'hold' && !prepared.current && permission.current !== 'granted';
+    const preparedStream = takePrepared();
+    const optimistic = mode === 'hold' && !preparedStream && permission.current !== 'granted';
     const requestedAt = performance.now();
     reacquireUntil.current = 0;
     // Consume this attempt before awaiting the browser. Failure, timeout or release leaves preparation required.
     if (optimistic) prepareNextHold.current = true;
     let stream: MediaStream;
-    try { stream = takePrepared() ?? await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
+    try { stream = preparedStream ?? await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
     catch (failure) {
       if (!r.alive || generation !== r.generation) return;
       // The attempt stays owned (phase `permission`) while the state is read: a release meanwhile still cancels it.
@@ -422,6 +423,8 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     } catch (failure) {
       cancel(); setError(AUDIO_FAILURE_COPY[failureKind(failure, 'initialization')]); return;
     }
+    // Starting on explicit preparation restores the normal post-recording reacquisition window.
+    if (preparedStream) prepareNextHold.current = false;
     // Elapsed time belongs to the recorder that actually started, not to permission or failed candidates.
     started = performance.now(); r.started = started; setSeconds(0); changePhase('recording');
     r.timer = window.setInterval(() => {
