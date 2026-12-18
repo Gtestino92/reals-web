@@ -81,7 +81,7 @@ export class SecondChatSession {
     this.install({
       blocked: true, recovering: false,
       transientReadFailure: !this.state.blocked || this.state.transientReadFailure,
-      connectionError: 'Sin conexiÃ³n. VolvÃ© a conectarte para enviar mensajes.',
+      connectionError: 'Sin conexión. Volvé a conectarte para enviar mensajes.',
     });
     void this.pump();
   };
@@ -285,7 +285,7 @@ export class SecondChatSession {
           // History is unreadable, so nothing can confirm these intents any more. They stay visible until
           // the user explicitly leaves; the view warns and carries the outcome to Home.
           const outcome = terminal(snapshot) ? unresolvedNotice(this.queue.list) : '';
-          this.install({ blocked: false, ...(outcome ? { notice: `El segundo chat terminÃ³. ${outcome}`, error: '' } : {}) });
+          this.install({ blocked: false, ...(outcome ? { notice: `El segundo chat terminó. ${outcome}`, error: '' } : {}) });
         }
         return readable;
       };
@@ -439,7 +439,7 @@ export class SecondChatSession {
       if (this.current(g,signal) && !this.withdrawDeniedHistory(error)) {
         const failure = diagnostic(error);
         const transientReadFailure = failure.kind === 'network' || failure.kind === 'attestation' || failure.httpStatus >= 500 || failure.httpStatus === 429 || failure.httpStatus === 408;
-        this.install({ blocked: true, transientReadFailure, diagnostic: failure, connectionError: failure.attestation ? attestationMessage(failure.attestation) : 'No pudimos actualizar el chat. RevisÃ¡ tu conexiÃ³n y usÃ¡ Reintentar.' });
+        this.install({ blocked: true, transientReadFailure, diagnostic: failure, connectionError: failure.attestation ? attestationMessage(failure.attestation) : 'No pudimos actualizar el chat. Revisá tu conexión y usá Reintentar.' });
       }
     }
     finally { if (g === this.generation) { this.read = null; this.readTask = null; if (!this.retired) this.install({ recovering: false }); } }
@@ -454,7 +454,7 @@ export class SecondChatSession {
       // Keep polls suspended when the probe confirms the browser is still offline.
       if (this.network === 'reconnecting' && navigator.onLine === false) {
         this.network = 'offline';
-        this.install({ connectionError: 'Sin conexiÃ³n. VolvÃ© a conectarte para enviar mensajes.' });
+        this.install({ connectionError: 'Sin conexión. Volvé a conectarte para enviar mensajes.' });
       }
     };
   }
@@ -509,7 +509,7 @@ export class SecondChatSession {
             : object(result) && object(result.chat) && result.chat.id === this.state.status?.chatId && result.chat.status === 'CANCELLED';
           if (!valid) throw new ApiError('invalid');
           const cancelledChat = !path.endsWith('/block') && object(result) && object(result.chat) && typeof result.chat.id === 'string' ? result.chat.id : null;
-          this.returnToHome(path.endsWith('/block') ? 'La persona quedÃ³ bloqueada.' : 'Recibimos tu reporte y cerramos el chat por seguridad. SerÃ¡ revisado.',
+          this.returnToHome(path.endsWith('/block') ? 'La persona quedó bloqueada.' : 'Recibimos tu reporte y cerramos el chat por seguridad. Será revisado.',
             cancelledChat ? { connectionId: this.connectionId, matchId: this.matchId, chatId: cancelledChat, account: this.me } : null);
           return;
         }
@@ -517,16 +517,16 @@ export class SecondChatSession {
         if (!this.current(g,signal)) return;
         if (pairBlocked(e)) this.observeAccess('RESTRICTED');
         this.install({ diagnostic: diagnostic(e) });
-        errorText = 'No pudimos confirmar la acciÃ³n. Actualizamos el estado antes de permitir otro intento.';
+        errorText = 'No pudimos confirmar la acción. Actualizamos el estado antes de permitir otro intento.';
       }
       try {
         const read = new AbortController();
         this.postWriteRead = read;
         await this.load(AbortSignal.any([signal,read.signal]),g,false,null,joinedStatus);
-        if (safety && this.current(g,signal) && ['CANCELLED','CLOSED'].includes(this.state.status?.chatStatus ?? '')) this.returnToHome('La interacciÃ³n ya no estÃ¡ disponible. Actualizamos Inicio.');
+        if (safety && this.current(g,signal) && ['CANCELLED','CLOSED'].includes(this.state.status?.chatStatus ?? '')) this.returnToHome('La interacción ya no está disponible. Actualizamos Inicio.');
       }
       catch (error) {
-        if (this.current(g,signal) && !this.withdrawDeniedHistory(error,safety)) this.install({ blocked: true, diagnostic: diagnostic(error), connectionError: 'No pudimos reconciliar la acciÃ³n. UsÃ¡ Reintentar antes de continuar.' });
+        if (this.current(g,signal) && !this.withdrawDeniedHistory(error,safety)) this.install({ blocked: true, diagnostic: diagnostic(error), connectionError: 'No pudimos reconciliar la acción. Usá Reintentar antes de continuar.' });
       }
     } finally {
       if (this.current(g,signal)) { this.postWriteRead = null; this.writing = false; this.install({ busy: false, pendingAction: null, error: terminal(this.state.status) && this.state.notice ? '' : errorText }); }
@@ -535,7 +535,7 @@ export class SecondChatSession {
   }
   private withdrawDeniedHistory(error: unknown, safety = false) {
     if (!(safety || this.state.status?.chatId) || ![403,404].includes(diagnostic(error).httpStatus)) return false;
-    this.returnToHome('La interacciÃ³n no estÃ¡ accesible. ConsultÃ¡ Inicio para actualizar el estado.');
+    this.returnToHome('La interacción no está accesible. Consultá Inicio para actualizar el estado.');
     return true;
   }
   private returnToHome(message: string, evidence: SecondChatTerminal | null = null) {
@@ -549,7 +549,7 @@ export class SecondChatSession {
     if (this.retired || !this.identityCurrent()) return;
     if (this.rules.active && this.rules.expired) this.expiryPending = true;
     // Only a request in flight defers the return; its outcome is otherwise reported as unconfirmed.
-    if (this.expiryPending && !this.delivering && !this.state.busy) this.returnToHome('El segundo chat venciÃ³.');
+    if (this.expiryPending && !this.delivering && !this.state.busy) this.returnToHome('El segundo chat venció.');
   };
   /** The user dismissed the dialog that presented a lifecycle failure; connection errors stay visible. */
   dismissMutationError() { if (!this.writing && this.mutationError) this.install({ error: '' }); }
