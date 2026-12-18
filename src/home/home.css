@@ -119,7 +119,7 @@ html:has(.home) { scrollbar-gutter: stable; }
   vertical-align: middle;
 }
 /* Home pull-to-refresh: suppress the browser reload only while Home owns the gesture. */
-html.home-pull-refresh, html.home-pull-refresh body { overscroll-behavior-y: contain; }
+html.home-pull-refresh, html.home-pull-refresh body { overscroll-behavior-y: none; }
 .home-pull {
   position: fixed;
   top: env(safe-area-inset-top, 0px);
