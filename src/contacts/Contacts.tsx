@@ -41,6 +41,10 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
   const addHint = useId(), replaceHint = useId();
   const deleteHint = useId(), withdrawHint = useId();
   const googleHint = useId(), vcardHint = useId();
+  const deviceSource = useId(), vcardSource = useId(), googleSource = useId(), vcardHelpPanel = useId();
+  // Presentation only: the vCard export guide is collapsed until requested and owns no contact state.
+  const [vcardHelp, setVcardHelp] = useState(false);
+  const vcardHelpTrigger = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (!confirmation) return;
     const node = dialog.current;
@@ -342,8 +346,13 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
           {chooser && <h3>{chooser.mode === 'ADD' ? 'Agregar contactos' : 'Reemplazar selección'}</h3>}
           <h4 className="contact-section-title">Origen de los contactos</h4>
           <p>Elegí de dónde importarlos. Podrás revisar los teléfonos antes de sincronizarlos.</p>
-          {picker && <button disabled={busy} onClick={() => void pick(chooser ?? choiceFor('REPLACE', status), picker, true)}>{syntheticContacts ? 'Elegir contactos sintéticos' : 'Elegir del dispositivo'}</button>}
-          {sources.vcard && <>
+          {/* Each source is its own labelled group, so the file guidance never reads as part of Google Contacts. */}
+          {picker && <div className="contact-source" role="group" aria-labelledby={deviceSource}>
+            <h5 id={deviceSource} className="contact-source-title">Desde este dispositivo</h5>
+            <button disabled={busy} onClick={() => void pick(chooser ?? choiceFor('REPLACE', status), picker, true)}>{syntheticContacts ? 'Elegir contactos sintéticos' : 'Elegir del dispositivo'}</button>
+          </div>}
+          {sources.vcard && <div className="contact-source" role="group" aria-labelledby={vcardSource}>
+            <h5 id={vcardSource} className="contact-source-title">Desde un archivo (vCard)</h5>
             <div className="contact-operation">
             <input key={status.mutationRevision + (chooser?.mode ?? '')} ref={fileInput} type="file" hidden accept=".vcf,text/vcard,text/x-vcard"
               aria-label="Archivo de contactos" disabled={busy} onChange={event => {
@@ -354,19 +363,39 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
               <button aria-describedby={vcardHint} disabled={busy} onClick={() => fileInput.current?.click()}>Importar archivo de contactos (.vcf)</button>
               <p id={vcardHint} className="contact-operation-hint">Usá un archivo vCard exportado desde iCloud o la agenda de tu dispositivo.</p>
               {/* Manual export guidance (IOS-02A): shown wherever the vCard source is, without platform detection. */}
-              <details className="contact-help">
-                <summary>¿Cómo obtengo este archivo en iPhone?</summary>
-                <ol>
-                  <li>Abrí la app Contactos y tocá «Listas».</li>
-                  <li>Mantené presionada la lista que querés compartir y elegí «Exportar».</li>
-                  <li>Elegí solo los campos necesarios: nombre y teléfono.</li>
-                  <li>Guardá el archivo en Archivos.</li>
-                  <li>Volvé a Reals, tocá «Importar archivo de contactos (.vcf)» y elegí el archivo.</li>
-                </ol>
-              </details>
+              {/* An inline callout instead of a floating tooltip: the steps stay readable while scrolling or switching
+                  apps and never cover the import action. */}
+              <div className="contact-help" onKeyDown={event => {
+                if (event.key === 'Escape' && vcardHelp) {
+                  event.preventDefault(); event.stopPropagation();
+                  setVcardHelp(false); vcardHelpTrigger.current?.focus();
+                }
+              }}>
+                <button type="button" ref={vcardHelpTrigger} className="contact-help-trigger" aria-expanded={vcardHelp}
+                  aria-controls={vcardHelp ? vcardHelpPanel : undefined} onClick={() => setVcardHelp(open => !open)}>
+                  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round">
+                    <circle cx="12" cy="12" r="8.25"/><path d="M12 11v5"/><path d="M12 7.6v.1"/>
+                  </svg>
+                  <span>¿Cómo obtengo este archivo en iPhone?</span>
+                  <svg aria-hidden="true" className="contact-help-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m6 9 6 6 6-6"/>
+                  </svg>
+                </button>
+                {vcardHelp && <div id={vcardHelpPanel} className="contact-help-panel">
+                  <ol>
+                    <li>Abrí la app Contactos y tocá «Listas».</li>
+                    <li>Mantené presionada la lista que querés compartir y elegí «Exportar».</li>
+                    <li>Elegí solo los campos necesarios: nombre y teléfono.</li>
+                    <li>Guardá el archivo en Archivos.</li>
+                    <li>Volvé a Reals, tocá «Importar archivo de contactos (.vcf)» y elegí el archivo.</li>
+                  </ol>
+                </div>}
+              </div>
             </div>
-          </>}
-          {sources.google && <div className="contact-operation">
+          </div>}
+          {sources.google && <div className="contact-source" role="group" aria-labelledby={googleSource}>
+          <h5 id={googleSource} className="contact-source-title">Desde Google Contactos</h5>
+          <div className="contact-operation">
           <button
             aria-describedby={googleHint}
             disabled={busy || (!google && !googleFailed)}
@@ -384,6 +413,7 @@ export default function Contacts({ controller, onBack, registerContactDialog, so
             }}
           >{googleFailed ? 'Reintentar conexión con Google' : 'Importar desde Google (elegir cuenta)'}</button>
           <p id={googleHint} className="contact-operation-hint">Importá los contactos guardados en la cuenta de Google que elijas. Tu dispositivo o iCloud pueden tener otros contactos.</p>
+          </div>
           </div>}
           {chooser && <button className="contact-back-action" disabled={busy} onClick={release}>Volver a elegir operación</button>}
         </>}

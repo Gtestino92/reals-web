@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import Contacts from './Contacts';
 import { ApiClient, ApiError } from '../auth/api';
@@ -732,19 +732,19 @@ it('keeps both sources available and reopens the same file after cancellation', 
   }
 });
 const fileHelp = '¿Cómo obtengo este archivo en iPhone?';
-it('offers collapsed vCard export help that expands without blocking the file import', async () => {
+it('offers a collapsed vCard export guide behind an evident trigger without blocking the file import', async () => {
   const controller = controllerFixture();
   const request = vi.spyOn(controller, 'request').mockResolvedValue(accepted);
   render(<Contacts controller={controller} sources={{ vcard: true }} onBack={vi.fn()}/>);
   const action = await screen.findByRole('button', { name: fileAction });
-  const summary = screen.getByText(fileHelp);
-  const help = summary.closest('details');
-  const step = screen.getByText('Mantené presionada la lista que querés compartir y elegí «Exportar».');
-  expect(help).not.toHaveAttribute('open');
-  expect(step).not.toBeVisible();
-  fireEvent.click(summary);
-  expect(help).toHaveAttribute('open');
-  expect(step).toBeVisible();
+  const trigger = screen.getByRole('button', { name: fileHelp });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(trigger).not.toHaveAttribute('aria-controls');
+  expect(screen.queryByRole('list')).toBeNull();
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  const panel = document.getElementById(trigger.getAttribute('aria-controls') ?? '');
+  expect(panel).toBeVisible();
   expect(screen.getAllByRole('listitem').map(item => item.textContent)).toEqual([
     'Abrí la app Contactos y tocá «Listas».',
     'Mantené presionada la lista que querés compartir y elegí «Exportar».',
@@ -752,17 +752,37 @@ it('offers collapsed vCard export help that expands without blocking the file im
     'Guardá el archivo en Archivos.',
     'Volvé a Reals, tocá «Importar archivo de contactos (.vcf)» y elegí el archivo.',
   ]);
-  fireEvent.click(summary);
-  expect(help).not.toHaveAttribute('open');
-  expect(step).not.toBeVisible();
-  // The help is guidance only: the import action and its description are unchanged and still open the review.
+  fireEvent.click(trigger);
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('list')).toBeNull();
+  // Escape closes an open guide and keeps focus on its trigger.
+  fireEvent.click(trigger);
+  fireEvent.keyDown(screen.getAllByRole('listitem')[0]!, { key: 'Escape' });
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(trigger).toHaveFocus();
+  // The guide is presentation only: the import action and its description are unchanged and still open the review.
   expect(action).toBeEnabled();
   expect(action).toHaveAccessibleDescription('Usá un archivo vCard exportado desde iCloud o la agenda de tu dispositivo.');
-  fireEvent.click(summary);
+  fireEvent.click(trigger);
   await click(fileAction);
   selectFile();
   expect(await screen.findByRole('checkbox', { name: /12025550101/ })).toBeVisible();
   expect(request.mock.calls.every(call => call[0] === ownerPath)).toBe(true);
+});
+it('separates each contact source into its own labelled group', async () => {
+  const controller = controllerFixture();
+  vi.spyOn(controller, 'request').mockResolvedValue(accepted);
+  render(<Contacts controller={controller} onBack={vi.fn()}
+    sources={{ vcard: true, picker: async () => async () => rows, google: async () => async () => rows }}/>);
+  const google = await screen.findByRole('button', { name: 'Importar desde Google (elegir cuenta)' });
+  const file = screen.getByRole('group', { name: 'Desde un archivo (vCard)' });
+  const googleGroup = screen.getByRole('group', { name: 'Desde Google Contactos' });
+  expect(within(file).getByRole('button', { name: fileAction })).toBeEnabled();
+  expect(within(file).getByRole('button', { name: fileHelp })).toBeEnabled();
+  expect(within(file).queryByRole('button', { name: /Google/ })).toBeNull();
+  expect(within(googleGroup).getByRole('button', { name: /Google/ })).toBe(google);
+  expect(within(googleGroup).queryByRole('button', { name: fileHelp })).toBeNull();
+  expect(within(screen.getByRole('group', { name: 'Desde este dispositivo' })).getByRole('button', { name: 'Elegir del dispositivo' })).toBeEnabled();
 });
 it('shows no vCard export help when the local file source is disabled', async () => {
   const controller = controllerFixture();

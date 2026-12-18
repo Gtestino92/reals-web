@@ -98,23 +98,71 @@
   cursor:pointer;
   font-weight:600;
 }
-.contact-help summary {
-  cursor:pointer;
-  min-height:44px;
-  display:flex;
-  align-items:center;
-  font-size:.875rem;
-  color:var(--color-primary);
+/* One bordered group per contact source (device, vCard file, Google), each with its own small title. */
+.contacts .contact-source {
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
+  gap:8px;
+  padding:12px;
+  border:1px solid var(--color-outline-variant);
+  border-radius:var(--radius-row);
 }
-.contact-help summary:focus-visible { outline:2px solid var(--color-primary); outline-offset:2px; }
-.contact-help ol {
-  margin:4px 0 0;
-  padding-inline-start:1.5rem;
+.contacts .contact-source-title {
+  margin:0;
+  font-size:.8125rem;
+  font-weight:600;
+  letter-spacing:.02em;
+  color:var(--color-on-surface-variant);
+}
+/* The guide trigger reads as a control (icon, label, chevron, tinted pill) rather than as plain hint text. */
+.contacts .contact-operation button.contact-help-trigger {
+  justify-self:start;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  max-width:100%;
+  padding:8px 12px;
+  border-color:var(--color-primary);
+  border-radius:999px;
+  background:var(--color-surface-variant);
+  font-size:.875rem;
+  font-weight:600;
+  text-align:start;
+}
+.contact-help-trigger svg { flex:none; }
+.contact-help-chevron { transition:transform 150ms ease; }
+.contact-help-trigger[aria-expanded=true] .contact-help-chevron { transform:rotate(180deg); }
+.contacts button.contact-help-trigger:focus-visible { outline:2px solid var(--color-primary); outline-offset:2px; }
+@media (prefers-reduced-motion: reduce) { .contact-help-chevron { transition:none; } }
+/* A tooltip-style callout anchored under the trigger; it stays in the flow so it never covers the import action. */
+.contact-help-panel {
+  position:relative;
+  margin-top:10px;
+  padding:12px;
+  border:1px solid var(--color-outline-variant);
+  border-radius:var(--radius-row);
+  background:var(--color-surface-variant);
+  color:var(--color-on-surface);
+}
+.contact-help-panel::before {
+  content:'';
+  position:absolute;
+  top:-7px;
+  inset-inline-start:22px;
+  width:12px;
+  height:12px;
+  background:inherit;
+  border-top:1px solid var(--color-outline-variant);
+  border-left:1px solid var(--color-outline-variant);
+  transform:rotate(45deg);
+}
+.contact-help-panel ol {
+  margin:0;
+  padding-inline-start:1.25rem;
   display:grid;
   gap:6px;
   font-size:.875rem;
-  line-height:1.4;
-  color:var(--color-on-surface-variant);
+  line-height:1.45;
 }
 .contacts .contact-invalid .contact-hint {
   margin-top:10px;
