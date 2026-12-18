@@ -95,7 +95,9 @@ function OwnedEditor({ controller, identity }: { controller: SessionController; 
     {owner?.enabled && <button type="button" aria-expanded={editing} disabled={!!busy} onClick={() => setEditing(!editing)}>{editing ? 'Cerrar edición' : owner.favoriteSong ? 'Reemplazar canción' : 'Agregar canción'}</button>}
     {editing && owner?.enabled && <form onSubmit={e => { e.preventDefault(); void lookup(); }}>
       <label>Canción, artista o enlace de YouTube<input value={input} disabled={!!busy} maxLength={2048} onChange={e => { setInput(e.target.value); setRows([]); select(null); }}/></label>
-      <p>La búsqueda está sujeta a disponibilidad de YouTube. También podés pegar directamente el enlace de una canción.</p>
+      <p>{owner.searchAvailable && owner.searchUnavailableReason === 'MUSIC_DAILY_LIMIT'
+        ? 'Se alcanzó el límite diario de búsquedas. Es posible que algunos resultados sigan disponibles. También podés pegar un enlace de YouTube.'
+        : 'La búsqueda está sujeta a disponibilidad de YouTube. También podés pegar directamente el enlace de una canción.'}</p>
       {!owner.searchAvailable && <p>{owner.searchUnavailableReason === 'MUSIC_DAILY_LIMIT' || owner.searchUnavailableReason === 'MUSIC_PROVIDER_QUOTA'
         ? 'Se alcanzó el límite diario de búsquedas.' : 'La búsqueda no está disponible en este momento.'}{owner.retryAt && ' Podés reintentar a partir de ' + owner.retryAt + '.'}</p>}
       {mode === 'invalid' && <p>Ingresá un enlace de video de YouTube válido.</p>}

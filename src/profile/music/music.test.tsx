@@ -142,3 +142,31 @@ it.each(['MUSIC_DAILY_LIMIT','UNRECOGNIZED_REASON'])('localizes search availabil
   expect(screen.getByText(reason === 'MUSIC_DAILY_LIMIT' ? /límite diario/ : /no está disponible en este momento/)).toBeVisible();
   expect(document.body).not.toHaveTextContent(reason);
 });
+
+it.each(['hit','miss'])('permits explicit cache-only search on a cache %s', async outcome => {
+  const {controller, request} = setup();
+  const owner = {enabled:true, searchAvailable:true, searchUnavailableReason:'MUSIC_DAILY_LIMIT', favoriteSong:null};
+  request.mockResolvedValueOnce(owner);
+  if (outcome === 'hit') request.mockResolvedValueOnce({results:[song]});
+  else request.mockRejectedValueOnce(new ApiError('backend',429,'MUSIC_DAILY_LIMIT')).mockResolvedValueOnce(owner).mockResolvedValueOnce(song);
+  render(<FavoriteSongEditor controller={controller}/>);
+  fireEvent.click(await screen.findByText('Agregar canción'));
+  expect(screen.getByText('Se alcanzó el límite diario de búsquedas. Es posible que algunos resultados sigan disponibles. También podés pegar un enlace de YouTube.')).toBeVisible();
+  type('tema'); expect(request).toHaveBeenCalledTimes(1); click('Buscar');
+  if (outcome === 'miss') {
+    expect(await screen.findByRole('alert')).toHaveTextContent('límite');
+    expect(screen.getByText('Buscar')).toBeEnabled();
+    type(song.watchUrl); click('Consultar enlace');
+  }
+  expect(await screen.findByText('Elegir Tema')).toBeVisible();
+  expect(request.mock.calls.filter(call => call[0].endsWith('/search'))).toHaveLength(1);
+});
+it('clears an existing song while disabled and reconciles the empty 204 by GET', async () => {
+  const {controller,request} = setup();
+  const owner = {enabled:false, searchAvailable:false, favoriteSong:song};
+  request.mockResolvedValueOnce(owner).mockResolvedValueOnce(undefined).mockResolvedValueOnce({...owner,favoriteSong:null});
+  render(<FavoriteSongEditor controller={controller}/>);
+  fireEvent.click(await screen.findByText('Quitar canción'));
+  await waitFor(()=>expect(screen.queryByText('Tema')).toBeNull());
+  expect(request.mock.calls.map(([url,,method])=>[url,method ?? 'GET'])).toEqual([[path,'GET'],[path,'DELETE'],[path,'GET']]);
+});
