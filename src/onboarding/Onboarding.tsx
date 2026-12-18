@@ -520,7 +520,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       </>}
       {management && model.profile.status !== 'ACTIVE' && <p>Estado: {model.profile.status}</p>}
       {model.interactions === true && <aside><h3>Inicio: interacciones vigentes</h3><p>Tenés interacciones en curso. Podés consultarlas y continuarlas desde Actividad.</p></aside>}
-      {model.interactions === true && <Home delegateProfileQuestions active={active && !setupEditing} controller={controller} navigation={setupNavigationEnabled ? navigation : undefined} onNavigationBlockedChange={reportNestedHomeLock} onManagementActiveChange={setNestedManagement} />}
+      {model.interactions === true && <Home delegateProfileQuestions active={active && !setupEditing && !questionsActive && !previewActive && !managementSkeleton} controller={controller} navigation={setupNavigationEnabled ? navigation : undefined} onNavigationBlockedChange={reportNestedHomeLock} onManagementActiveChange={setNestedManagement} />}
       {model.interactions === null && <aside><h3>Inicio no disponible</h3><p>No pudimos consultar tus interacciones. Su estado es desconocido. Podés seguir completando el perfil o reintentar la consulta de Inicio.</p><button disabled={disabled || !!crop} onClick={() => void run()}>Reintentar Inicio</button></aside>}
       {!verified && <section id="email-verification" aria-label="Verificá tu email" tabIndex={-1}>
         <h3>Verificá tu email</h3>
@@ -547,7 +547,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       </PhotoSection>}
 
       {!management && questionsSection}
-      {active && !previewActive && !questionsActive && !setupEditing && !nestedManagement && (!management || management === 'details') &&
+      {active && !managementSkeleton && !previewActive && !questionsActive && !setupEditing && !nestedManagement && (!management || management === 'details') &&
         controller.snapshot.phase === 'ready' && model.profile.id === controller.snapshot.profile?.id && model.profile.userId === controller.snapshot.account?.id &&
         ['DRAFT', 'ACTIVE'].includes(controller.snapshot.profile.status) && <FavoriteSongEditor key={`${controller.sessionGeneration}/${model.profile.userId}/${model.profile.id}`} controller={controller}/>}
 

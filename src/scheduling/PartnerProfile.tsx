@@ -8,7 +8,7 @@ import { parseVisualProfile, type VisualProfile } from '../visual/contracts';
 import { PublicProfileView } from '../profile/PublicProfileView';
 import '../visual/visual.css';
 
-export function PartnerProfile({controller,matchId,partnerName,onBack,menu,disabled}:{controller:SessionController;matchId:string;partnerName:string|null;onBack:()=>void;menu:ReactNode;disabled:boolean}) {
+export function PartnerProfile({active=true,controller,matchId,partnerName,onBack,menu,disabled}:{active?:boolean;controller:SessionController;matchId:string;partnerName:string|null;onBack:()=>void;menu:ReactNode;disabled:boolean}) {
   useSyncExternalStore(controller.subscribe, controller.getSnapshot);
   const context = sessionContext(controller);
   const generation = controller.sessionGeneration;
@@ -60,7 +60,7 @@ export function PartnerProfile({controller,matchId,partnerName,onBack,menu,disab
   },[controller,context,generation,matchId,epoch]);
   const {profile,message,messageError}=(snapshot?.context===context && snapshot.matchId===matchId && snapshot.generation===generation ? snapshot : null)??{profile:null,message:null,messageError:false};
   return <section className="visual-review"><header className="home-heading partner-profile-heading"><div className="partner-profile-identity"><h2 ref={heading} tabIndex={-1}>{profile?<>{profile.displayName}, {profile.age}<PhoneVerificationBadge key={profile.profileId} phoneVerified={profile.phoneVerified}/></>:partnerName ?? 'Perfil'}</h2>{profile && <PublicProfileLocation city={profile.city} countryCode={profile.countryCode}/>}</div><div className="partner-profile-actions"><button className="login-button login-outlined" disabled={disabled} onClick={onBack}>Volver</button>{menu}</div></header>{busy&&!profile&&<p className="home-card partner-profile-loading" role="status">Cargando perfil…</p>}{error&&<p role="alert">{error}</p>}{error&&!retired.current&&<button className="login-button login-outlined" disabled={busy} onClick={()=>setEpoch(e=>e+1)}>Reintentar</button>}{snapshot&&profile&&<>
-    <PublicProfileView key={profile.profileId} showLocation={false} profile={profile} selected={selected} onSelect={setSelected} retryEpoch={snapshot.epoch} onRetry={()=>setEpoch(e=>e+1)} personalMessage={profile.partnerPersonalMessageSubmitted&&<section className="visual-insert"><h3>Mensaje personal</h3>{messageError?<><p role="alert">No pudimos cargar el mensaje personal.</p><button className="login-button login-outlined" disabled={busy} onClick={()=>setEpoch(e=>e+1)}>Reintentar mensaje</button></>:<p>{message??(busy?'Cargando mensaje personal…':'No dejó un mensaje personal.')}</p>}</section>}/></>}
+    <PublicProfileView active={active} key={profile.profileId} showLocation={false} profile={profile} selected={selected} onSelect={setSelected} retryEpoch={snapshot.epoch} onRetry={()=>setEpoch(e=>e+1)} personalMessage={profile.partnerPersonalMessageSubmitted&&<section className="visual-insert"><h3>Mensaje personal</h3>{messageError?<><p role="alert">No pudimos cargar el mensaje personal.</p><button className="login-button login-outlined" disabled={busy} onClick={()=>setEpoch(e=>e+1)}>Reintentar mensaje</button></>:<p>{message??(busy?'Cargando mensaje personal…':'No dejó un mensaje personal.')}</p>}</section>}/></>}
   </section>;
 }
 

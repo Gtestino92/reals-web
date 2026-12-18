@@ -108,3 +108,37 @@ it('shows an actionable empty result without changing the saved song', async () 
   expect(screen.getByText('Tema')).toBeVisible();
   expect(request).toHaveBeenCalledTimes(2);
 });
+
+it.each(['account','profile','generation','inactive'])('retires the editor and its pending write on %s change', async change => {
+  const {controller, request} = setup();
+  const original = controller.snapshot;
+  const generation = vi.spyOn(controller, 'sessionGeneration', 'get').mockReturnValue(1);
+  let notify = () => {};
+  vi.spyOn(controller,'subscribe').mockImplementation(listener => { notify = listener; return () => {}; });
+  let resolve!: () => void;
+  request.mockResolvedValueOnce({enabled:true, searchAvailable:true, favoriteSong:song})
+    .mockReturnValueOnce(new Promise<void>(done => {resolve = done;}))
+    .mockResolvedValue({enabled:true, searchAvailable:true, favoriteSong:null});
+  render(<FavoriteSongEditor controller={controller}/>);
+  fireEvent.click(await screen.findByText('Reemplazar canción')); type('borrador privado');
+  click('Quitar canción');
+  act(() => {
+    if (change === 'generation') generation.mockReturnValue(2);
+    controller.snapshot = {...original, account:{id:change === 'account' ? 'other' : 'me', status:'ACTIVE'},
+      profile:{id:change === 'profile' ? 'other' : 'profile', userId:change === 'account' ? 'other' : 'me', status:change === 'inactive' ? 'INACTIVE' : 'ACTIVE'}};
+    notify();
+  });
+  expect(request.mock.calls[1]?.[1].aborted).toBe(true);
+  await act(async () => resolve());
+  expect(request).toHaveBeenCalledTimes(change === 'inactive' ? 2 : 3);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.queryByText('Tema')).toBeNull();
+});
+it.each(['MUSIC_DAILY_LIMIT','UNRECOGNIZED_REASON'])('localizes search availability reason %s', async reason => {
+  const {controller, request} = setup();
+  request.mockResolvedValue({enabled:true, searchAvailable:false, searchUnavailableReason:reason, favoriteSong:null});
+  render(<FavoriteSongEditor controller={controller}/>);
+  fireEvent.click(await screen.findByText('Agregar canción'));
+  expect(screen.getByText(reason === 'MUSIC_DAILY_LIMIT' ? /límite diario/ : /no está disponible en este momento/)).toBeVisible();
+  expect(document.body).not.toHaveTextContent(reason);
+});
