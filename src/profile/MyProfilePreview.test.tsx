@@ -84,7 +84,7 @@ it('revalidates on tab return without replacing content, selected photo, focus o
   expect(window.scrollTo).not.toHaveBeenCalled();
   await act(async () => read.resolve(profile));
   expect(selected.closest('article')).toBe(card); expect(selected).toHaveFocus(); expect(selected).toHaveAttribute('aria-pressed','true');
-  expect(request).toHaveBeenCalledTimes(before+4);
+  expect(request).toHaveBeenCalledTimes(before+5);
 });
 it('retains the complete snapshot on failed background reads and recovers without remounting it', async () => {
   const { controller, request } = setup(); render(<MyProfilePreview controller={controller} onBack={() => {}}/>);
@@ -143,7 +143,7 @@ it.each([['Buenos Aires', 'AR', 'Buenos Aires, Argentina'], ['', '', null]])('sh
   const heading = screen.getByRole('heading', { name: /Confirmed,/ });
   if (label) expect(heading.nextElementSibling).toHaveTextContent(label);
   else expect(document.querySelector('.public-profile-location')).toBeNull();
-  expect(request.mock.calls.map(c => c[0])).toEqual(['/me/profile','/me/profile/photos','/reference/profile-questions','/me/profile/question-answers']);
+  expect(request.mock.calls.map(c => c[0])).toEqual(['/me/profile','/me/profile/photos','/reference/profile-questions','/me/profile/question-answers','/me/profile/favorite-song']);
 });
 
 it('shows the owner explanation and withdraws it after a same-profile refresh', async () => {
@@ -155,5 +155,19 @@ it('shows the owner explanation and withdraws it after a same-profile refresh', 
   fireEvent(document, new Event('visibilitychange'));
   await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
   expect(screen.queryByRole('button', { name: 'Teléfono verificado' })).toBeNull();
-  expect(request).toHaveBeenCalledTimes(8);
+  expect(request).toHaveBeenCalledTimes(10);
+});
+
+it('retains confirmed music through optional read failure and withdraws it on disable', async () => {
+  const {controller, request} = setup(), base = request.getMockImplementation()!;
+  request.mockImplementation((path, signal) => path.endsWith('/favorite-song') ? Promise.resolve({enabled:true, searchAvailable:true, favoriteSong:{ videoId:'abcdefghijk', title:'Tema', channelTitle:'Canal', watchUrl:'https://www.youtube.com/watch?v=abcdefghijk', thumbnailUrl:null, embeddable:true }}) : base(path,signal));
+  render(<MyProfilePreview controller={controller} onBack={()=>{}}/>);
+  const row = await screen.findByText('Tema');
+  request.mockImplementation((path, signal) => path.endsWith('/favorite-song') ? Promise.reject(new Error('offline')) : base(path,signal));
+  await act(async()=>document.dispatchEvent(new Event('visibilitychange')));
+  expect(row).toBeVisible();
+  expect(screen.getByText('Actualizar canción')).toBeVisible();
+  request.mockImplementation((path, signal) => path.endsWith('/favorite-song') ? Promise.resolve({enabled:false, searchAvailable:false, favoriteSong:null}) : base(path,signal));
+  fireEvent.click(screen.getByText('Actualizar canción'));
+  await waitFor(()=>expect(row).not.toBeInTheDocument());
 });

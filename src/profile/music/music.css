@@ -1,0 +1,4 @@
+.song-row { display: grid; gap: .5rem; justify-items: start; margin-block: .75rem; overflow-wrap: anywhere; }
+.song-row > div { display: flex; align-items: center; gap: .75rem; }
+.song-row img { height: 44px; width: auto; }
+.song-row iframe { width: 100%; min-width: 200px; height: clamp(200px, 54vw, 320px); border: 0; }

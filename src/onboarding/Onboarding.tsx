@@ -20,6 +20,7 @@ import type { Home as HomeComponent } from '../home/Home';
 import { AccountSection } from '../home/AccountSection';
 import { useHomeNavigation } from '../home/useHomeNavigation';
 import type { HomeNavigation } from '../home/useHomeNavigation';
+import { FavoriteSongEditor } from '../profile/music/FavoriteSongEditor';
 import { ProfileQuestions, isProfileQuestions } from '../profile/questions/ProfileQuestions';
 import { useProfileQuestions } from '../profile/questions/useProfileQuestions';
 
@@ -519,7 +520,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       </>}
       {management && model.profile.status !== 'ACTIVE' && <p>Estado: {model.profile.status}</p>}
       {model.interactions === true && <aside><h3>Inicio: interacciones vigentes</h3><p>Tenés interacciones en curso. Podés consultarlas y continuarlas desde Actividad.</p></aside>}
-      {model.interactions === true && <Home delegateProfileQuestions active={active && !setupEditing} controller={controller} navigation={setupNavigationEnabled ? navigation : undefined} onNavigationBlockedChange={reportNestedHomeLock} onManagementActiveChange={setNestedManagement} />}
+      {model.interactions === true && <Home delegateProfileQuestions active={active && !setupEditing && !questionsActive && !previewActive && !managementSkeleton} controller={controller} navigation={setupNavigationEnabled ? navigation : undefined} onNavigationBlockedChange={reportNestedHomeLock} onManagementActiveChange={setNestedManagement} />}
       {model.interactions === null && <aside><h3>Inicio no disponible</h3><p>No pudimos consultar tus interacciones. Su estado es desconocido. Podés seguir completando el perfil o reintentar la consulta de Inicio.</p><button disabled={disabled || !!crop} onClick={() => void run()}>Reintentar Inicio</button></aside>}
       {!verified && <section id="email-verification" aria-label="Verificá tu email" tabIndex={-1}>
         <h3>Verificá tu email</h3>
@@ -546,6 +547,10 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       </PhotoSection>}
 
       {!management && questionsSection}
+      {active && !managementSkeleton && !previewActive && !questionsActive && !setupEditing && !nestedManagement && (!management || management === 'details') &&
+        controller.snapshot.phase === 'ready' && model.profile.id === controller.snapshot.profile?.id && model.profile.userId === controller.snapshot.account?.id &&
+        ['DRAFT', 'ACTIVE'].includes(controller.snapshot.profile.status) && <FavoriteSongEditor key={`${controller.sessionGeneration}/${model.profile.userId}/${model.profile.id}`} controller={controller}/>}
+
       {!management && <section className="setup-activation" aria-label="Activación del perfil">
         <h3>Tu perfil está casi listo</h3>
         <p>Activar tu perfil es el último paso para empezar a usar Reals.</p>

@@ -1,3 +1,4 @@
+import { parseSong, type Song } from '../profile/music/api';
 import { locationText } from '../profile/formatPublicLocation';
 import { ApiError, object } from '../auth/api';
 import { browserUrl } from '../shared/browserUrl';
@@ -5,6 +6,7 @@ import { browserUrl } from '../shared/browserUrl';
 const text = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 const position = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 export interface VisualProfile {
+  favoriteSong?: Song | null;
   myPersonalMessageSubmitted: boolean; partnerPersonalMessageSubmitted: boolean; partnerPersonalMessageRead: boolean; decisionRequiresPartnerPersonalMessageRead: boolean;
   phoneVerified?: boolean; profileId: string; displayName: string; age: number; city: string | null; countryCode: string | null; bio: string | null; visualExpiresAt: string | null;
   photos: { id: string; url: string; position: number }[];
@@ -31,6 +33,6 @@ export function parseVisualProfile(v: unknown): VisualProfile {
   for (const row of v.profileQuestions ?? []) {
     if (object(row) && text(row.questionId) && text(row.prompt) && text(row.answer) && position(row.position)) profileQuestions.push({ questionId: row.questionId, prompt: row.prompt, answer: row.answer, position: row.position });
   }
-  return { phoneVerified: v.phoneVerified === true, myPersonalMessageSubmitted: v.myPersonalMessageSubmitted === true, partnerPersonalMessageSubmitted: v.partnerPersonalMessageSubmitted === true, partnerPersonalMessageRead: v.partnerPersonalMessageRead === true, decisionRequiresPartnerPersonalMessageRead: v.decisionRequiresPartnerPersonalMessageRead === true, profileId: v.profileId, displayName: v.displayName, age: v.age, bio: v.bio?.trim() ? v.bio : null,
+  return { favoriteSong: parseSong(v.favoriteSong), phoneVerified: v.phoneVerified === true, myPersonalMessageSubmitted: v.myPersonalMessageSubmitted === true, partnerPersonalMessageSubmitted: v.partnerPersonalMessageSubmitted === true, partnerPersonalMessageRead: v.partnerPersonalMessageRead === true, decisionRequiresPartnerPersonalMessageRead: v.decisionRequiresPartnerPersonalMessageRead === true, profileId: v.profileId, displayName: v.displayName, age: v.age, bio: v.bio?.trim() ? v.bio : null,
     city: locationText(v.city), countryCode: locationText(v.countryCode), visualExpiresAt: v.visualExpiresAt ?? null, photos: photos.sort((a,b) => a.position-b.position), affinityIndicators, profileQuestions: profileQuestions.sort((a,b) => a.position-b.position) };
 }

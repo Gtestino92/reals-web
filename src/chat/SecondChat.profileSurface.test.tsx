@@ -114,3 +114,27 @@ it('a validated audio draft survives opening and closing the profile, unsent', a
   expect(screen.getByRole('group', { name: 'Vista previa del audio' })).toBeInTheDocument();
   expect(audioPosts(h)).toBe(0);
 });
+
+it('disposes the counterpart player on song replacement and retained chat deactivation', async () => {
+  const h = harness(), base = h.request.getMockImplementation()!;
+  let videoId = 'abcdefghijk';
+  h.request.mockImplementation(async (...args) => args[0] === '/matches/m/visual-profile'
+    ? visualProfile({displayName:'Ana', favoriteSong:{videoId, title:videoId, channelTitle:'Canal', embeddable:true,
+      thumbnailUrl:null, watchUrl:'https://www.youtube.com/watch?v=' + videoId}}) : base(...args));
+  const chat = (active:boolean) => <SecondChat active={active} controller={h.controller} connectionId="connection" matchId="m" partnerName="Ana" onHome={()=>{}}/>;
+  const view = render(chat(true));
+  await screen.findByRole('textbox', {name:'Mensaje'}); await openProfile();
+  fireEvent.click(screen.getByText('Ver reproductor'));
+  const first = screen.getByTitle('YouTube · ' + videoId);
+  videoId = 'lmnopqrstuv';
+  fireEvent(document,new Event('visibilitychange'));
+  await screen.findByText(videoId);
+  expect(first).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('Ver reproductor'));
+  const second = screen.getByTitle('YouTube · ' + videoId);
+  view.rerender(chat(false));
+  expect(second).not.toBeInTheDocument();
+  view.rerender(chat(true));
+  expect(await screen.findByText('Ver reproductor')).toBeVisible();
+  expect(document.querySelector('iframe')).toBeNull();
+});

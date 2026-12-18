@@ -42,6 +42,7 @@ beforeEach(() => {
     if (path === '/api/me/legal-document-actions') { const body = JSON.parse(String(options?.body)); if (body.documentVersion !== version) return json({ code:'LEGAL_DOCUMENT_VERSION_NOT_CURRENT' },409); satisfied = true; return json({}); }
     if (path === '/api/me/profile' && method !== 'GET') { const body = JSON.parse(String(options?.body)); profile = { ...(profile ?? initialProfile),...body }; return json(profile,method === 'POST' ? 201 : 200); }
     if (path === '/api/me/profile') return profile ? json(profile) : json({ code:'PROFILE_NOT_FOUND' },404);
+    if (path === '/api/me/profile/favorite-song') return json({ code: 'NOT_FOUND' }, 404);
     if (path === '/api/me/profile/photos' && method === 'GET') return json(list);
     if (path === '/api/me/home/status') return json(homeStatus());
     if (path === '/api/me/home/snapshot') return json(snapshotSample({ ...emptyHome(), profileStatus:profile?.status ?? null }, profile, homeStatus()));
@@ -2671,4 +2672,45 @@ it.each(['profile first', 'preference first', 'missing', 'disabled', 'failed'])(
     expect(await screen.findByRole('switch')).toBeChecked();
   } else if (scenario === 'disabled' || scenario === 'missing') expect(window.document.querySelector('.search-preference')).toBeNull();
   else expect(await screen.findByRole('switch')).toBeEnabled();
+});
+
+it.each(['DRAFT', 'ACTIVE', 'Preferencias'])('scopes favorite-song ownership to the visible profile (%s)', async surface => {
+  const base = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, options) => String(input).endsWith('/favorite-song')
+    ? Promise.resolve(json({ enabled:true, searchAvailable:true, favoriteSong:null })) : base(input, options));
+  if (surface === 'DRAFT') { profile = { ...initialProfile }; mount(); }
+  else await openManagement(surface === 'ACTIVE' ? 'Tu perfil' : surface);
+  if (surface === 'Preferencias') {
+    await screen.findByRole('form', { name:'Preferencias de búsqueda' });
+    expect(fetcher.mock.calls.some(([p]) => String(p).endsWith('/favorite-song'))).toBe(false);
+  } else {
+    fireEvent.click(await screen.findByText('Agregar canción'));
+    expect(screen.getByRole('textbox', {name:'Canción, artista o enlace de YouTube'})).toBeVisible();
+  }
+});
+
+it('aborts favorite-song lookup when the retained management screen closes', async () => {
+  const base = fetcher.getMockImplementation()!;
+  let signal: AbortSignal | null = null;
+  let finish!: (value:Response) => void;
+  fetcher.mockImplementation((input, options) => {
+    if (String(input).endsWith('/favorite-song/search')) {
+      signal = options?.signal ?? null;
+      return new Promise<Response>(done => { finish = done; });
+    }
+    return String(input).endsWith('/favorite-song')
+      ? Promise.resolve(json({enabled:true, searchAvailable:true, favoriteSong:null})) : base(input, options);
+  });
+  await openManagement('Tu perfil');
+  fireEvent.click(await screen.findByText('Agregar canción'));
+  fireEvent.change(screen.getByLabelText('Canción, artista o enlace de YouTube'), {target:{value:'Tema'}});
+  fireEvent.click(screen.getByRole('button',{name:'Buscar'}));
+  await waitFor(()=>expect(signal).not.toBeNull());
+  fireEvent.click(screen.getByRole('button',{name:'Volver a Inicio'}));
+  await waitFor(()=>expect(signal?.aborted).toBe(true));
+  const reads = () => fetcher.mock.calls.filter(([p])=>String(p).endsWith('/favorite-song')).length;
+  const before = reads();
+  await act(async()=>{ finish(json({results:[]})); window.document.dispatchEvent(new Event('visibilitychange')); });
+  expect(reads()).toBe(before);
+  expect(screen.queryByLabelText('Canción, artista o enlace de YouTube')).toBeNull();
 });
