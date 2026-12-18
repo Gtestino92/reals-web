@@ -75,7 +75,7 @@ export function FavoriteSongEditor({ controller }: { controller: SessionControll
   }
   if (!owner?.enabled && !owner?.favoriteSong && !error) return null;
   return <section className="home-card"><h3>Canción favorita</h3>
-    {owner?.favoriteSong && <><SongRow key={owner.favoriteSong.videoId} song={owner.favoriteSong} playable={owner.enabled}/>
+    {owner?.favoriteSong && <><SongRow key={`${owner.enabled}/${owner.favoriteSong.videoId}`} song={owner.favoriteSong} playable={owner.enabled}/>
       <button type="button" disabled={!!busy || needsRead} onClick={() => void change(null)}>Quitar canción</button></>}
     {owner?.enabled && <button type="button" aria-expanded={editing} disabled={!!busy} onClick={() => setEditing(!editing)}>{editing ? 'Cerrar edición' : owner.favoriteSong ? 'Reemplazar canción' : 'Agregar canción'}</button>}
     {editing && owner?.enabled && <form onSubmit={e => { e.preventDefault(); void lookup(); }}>
@@ -91,4 +91,3 @@ export function FavoriteSongEditor({ controller }: { controller: SessionControll
     {error && <p role="alert">{error} {needsRead && <button type="button" disabled={!!busy} onClick={() => void refresh()}>Actualizar canción</button>}</p>}
   </section>;
 }
-

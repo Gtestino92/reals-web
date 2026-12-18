@@ -17,4 +17,3 @@ export function SongRow({ song, playable = true }: { song: Song; playable?: bool
     {open && playable && song.embeddable && <iframe title={'YouTube · ' + song.title} referrerPolicy="strict-origin-when-cross-origin" src={'https://www.youtube.com/embed/' + song.videoId + '?end=30'}/>}
   </div>;
 }
-

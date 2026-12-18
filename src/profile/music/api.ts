@@ -51,4 +51,3 @@ export async function lookupMusic(controller: SessionController, signal: AbortSi
 export function writeMusic(controller: SessionController, signal: AbortSignal, song: Song | null) {
   return controller.request(path, signal, song ? 'PUT' : 'DELETE', song ? { videoId: song.videoId } : undefined);
 }
-
