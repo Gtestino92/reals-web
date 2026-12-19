@@ -61,28 +61,27 @@ it('keeps the external link and offers no player when playback is not authorized
   expect(screen.getByText(/vista previa no está disponible/)).toBeVisible();
   expect(screen.getByRole('link')).toHaveAttribute('href', song.watchUrl);
 });
-it.each(['search', 'resolve'])('requires explicit %s, row selection and a separate save, reconciling writes by GET', async mode => {
+it('previews text search selections and reconciles the explicit save by GET', async () => {
   const { controller, request } = setup();
   let favoriteSong: Song | null = null;
   request.mockImplementation(async (url, _, method) => {
     if (url.endsWith('/search')) return { results: [song, other] };
-    if (url.endsWith('/resolve')) return song;
     if (method === 'PUT' || method === 'DELETE') { favoriteSong = method === 'PUT' ? song : null; return undefined; }
-    return { enabled: true, searchAvailable: mode === 'search', favoriteSong };
+    return { enabled: true, searchAvailable: true, favoriteSong };
   });
   render(<Harness controller={controller}/>);
   click(await screen.findByText('Agregar canción').then(b => b.textContent!));
-  const input = mode === 'search' ? 'tema' : song.watchUrl;
+  const input = 'tema';
   type(input); expect(request).toHaveBeenCalledTimes(1);
-  click(mode === 'search' ? 'Buscar' : 'Consultar enlace');
+  click('Buscar');
   const row = await screen.findByRole('button', { name: 'Tema Canal' });
-  expect(screen.getAllByRole('listitem')).toHaveLength(mode === 'search' ? 2 : 1);
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
   expect(row).toHaveAttribute('aria-pressed', 'false');
   expect(screen.queryByRole('button', { name: 'Guardar canción' })).toBeNull();
   fireEvent.click(row);
   expect(row).toHaveAttribute('aria-pressed', 'true');
   expect(request).toHaveBeenCalledTimes(2);
-  expect(request.mock.calls[1]?.slice(2)).toEqual(['POST', mode === 'search' ? { query: input } : { url: input }]);
+  expect(request.mock.calls[1]?.slice(2)).toEqual(['POST', { query: input }]);
   const candidate = screen.getByRole('group', { name: 'Canción seleccionada' });
   expect(candidate).toHaveTextContent('Tema');
   // Selecting is the explicit preview request: the one slot shows the embed without autoplay.
@@ -90,14 +89,12 @@ it.each(['search', 'resolve'])('requires explicit %s, row selection and a separa
   expect(frame).toHaveAttribute('src', 'https://www.youtube.com/embed/abcdefghijk?end=30&playsinline=1');
   expect(document.querySelectorAll('iframe')).toHaveLength(1);
   expect(screen.getByRole('list').querySelector('iframe')).toBeNull();
-  if (mode === 'search') {
-    fireEvent.click(screen.getByRole('button', { name: 'Otro Canal' }));
-    expect(screen.getByRole('group', { name: 'Canción seleccionada' })).toBe(candidate);
-    expect(document.querySelectorAll('iframe')).toHaveLength(1);
-    expect(document.querySelector('iframe')).toBe(frame);
-    expect(frame).toHaveAttribute('src', 'https://www.youtube.com/embed/bcdefghijkl?end=30&playsinline=1');
-    fireEvent.click(row);
-  }
+  fireEvent.click(screen.getByRole('button', { name: 'Otro Canal' }));
+  expect(screen.getByRole('group', { name: 'Canción seleccionada' })).toBe(candidate);
+  expect(document.querySelectorAll('iframe')).toHaveLength(1);
+  expect(document.querySelector('iframe')).toBe(frame);
+  expect(frame).toHaveAttribute('src', 'https://www.youtube.com/embed/bcdefghijkl?end=30&playsinline=1');
+  fireEvent.click(row);
   click('Guardar canción');
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Canción favorita' })).toHaveFocus());
   expect(screen.queryByRole('status')).toBeNull();
@@ -107,7 +104,7 @@ it.each(['search', 'resolve'])('requires explicit %s, row selection and a separa
   expect(document.querySelector('iframe')).toBeNull();
   expect(screen.queryByText('Ver vista previa')).toBeNull();
   click('Quitar canción'); await screen.findByText('Agregar canción');
-  expect(request.mock.calls.map(c => c[0])).toEqual([path, path + '/' + mode, path, path, path, path]);
+  expect(request.mock.calls.map(c => c[0])).toEqual([path, path + '/search', path, path, path, path]);
 });
 it('keeps one stable removal phase until the reconciling GET installs the empty state', async () => {
   const { controller, request } = setup();
@@ -262,7 +259,7 @@ it.each([429, 503])('isolates lookup failure %i and leaves direct lookup availab
   expect(await screen.findByRole('alert')).toHaveTextContent(status === 429 ? 'muchas solicitudes seguidas' : 'YouTube no está disponible');
   await waitFor(() => expect(screen.getByText('Buscar')).toBeDisabled());
   type(song.watchUrl); click('Consultar enlace');
-  expect(await screen.findByRole('button', { name: 'Tema Canal' })).toBeEnabled();
+  expect(await screen.findByRole('button', { name: 'Guardar canción: Tema' })).toBeEnabled();
   expect(request.mock.calls.filter(c => c[0].endsWith('/search'))).toHaveLength(1);
 });
 it('shows an actionable empty result without changing the saved song', async () => {
@@ -323,7 +320,7 @@ it.each(['hit', 'miss'])('permits explicit cache-only search on a cache %s', asy
     await waitFor(() => expect(screen.getByText('Buscar')).toBeEnabled());
     type(song.watchUrl); click('Consultar enlace');
   }
-  expect(await screen.findByRole('button', { name: 'Tema Canal' })).toBeVisible();
+  expect(await screen.findByRole('button', { name: outcome === 'miss' ? 'Guardar canción: Tema' : 'Tema Canal' })).toBeVisible();
   expect(request.mock.calls.filter(call => call[0].endsWith('/search'))).toHaveLength(1);
 });
 it('clears an existing song while disabled and reconciles the empty 204 by GET', async () => {
@@ -381,18 +378,21 @@ it('keeps results and selection while typing and replaces them only with a new l
   expect(screen.getByRole('button', { name: 'Tema Canal' })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('group', { name: 'Canción seleccionada' })).toHaveTextContent('Tema');
   click('Buscar');
-  expect(screen.getByRole('button', { name: 'Tema Canal' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: 'Tema Canal' })).toBeNull();
+  expect(document.querySelector('iframe')).toBeNull();
   expect(await screen.findByRole('button', { name: 'Otro Canal' })).toHaveAttribute('aria-pressed', 'false');
   expect(screen.queryByRole('button', { name: 'Tema Canal' })).toBeNull();
-  expect(screen.getByRole('group', { name: 'Canción seleccionada' })).toHaveTextContent('Tema');
+  expect(screen.queryByRole('group', { name: 'Canción seleccionada' })).toBeNull();
   expect(request).toHaveBeenCalledTimes(3);
 });
 it('disposes the slot embed on hide and pagehide without restarting it, keeping the frame', () => {
-  const view = render(<PreviewSlot song={song}/>);
+  const poster = "https://i.ytimg.com/vi/abcdefghijk/default.jpg";
+  const view = render(<PreviewSlot song={{...song, thumbnailUrl:poster}}/>);
   expect(document.querySelector('iframe')).not.toBeNull();
   visibility('hidden'); visibility('visible');
   expect(document.querySelector('iframe')).toBeNull();
   expect(document.querySelector('.song-frame')).not.toBeNull();
+  expect(screen.getByRole('button', {name:'Ver vista previa'}).querySelector('img')).toHaveAttribute('src',poster);
   click('Ver vista previa');
   fireEvent(window, new Event('pagehide'));
   expect(document.querySelector('iframe')).toBeNull();
@@ -422,4 +422,47 @@ it('shows the reset time from GET when search is unavailable', async () => {
   fireEvent.click(await screen.findByText('Agregar canción'));
   expect(screen.getByText(/Podés volver a buscar a partir del 2\/1 a las \d\d:\d\d\. Mientras tanto, pegá el enlace/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Buscar' })).toBeDisabled();
+});
+
+it('retires an edited link and saves a freshly resolved card exactly once without preview', async () => {
+  const {controller, request} = setup();
+  const owner = {enabled:true, searchAvailable:false, favoriteSong:other};
+  request.mockResolvedValueOnce(owner).mockResolvedValueOnce(song).mockResolvedValueOnce(song)
+    .mockResolvedValueOnce(undefined).mockResolvedValueOnce({...owner, favoriteSong:song});
+  render(<Harness controller={controller}/>);
+  fireEvent.click(await screen.findByText('Reemplazar canción'));
+  type(song.watchUrl); click('Consultar enlace');
+  const first = await screen.findByRole('button', {name:'Guardar canción: Tema'});
+  type(other.watchUrl); expect(first).not.toBeInTheDocument();
+  type(song.watchUrl); click('Consultar enlace');
+  const save = await screen.findByRole('button', {name:'Guardar canción: Tema'});
+  expect(request.mock.calls.map(c => c[2])).toEqual([undefined,'POST','POST']);
+  expect(document.querySelector('iframe')).toBeNull();
+  fireEvent.click(save); fireEvent.click(save);
+  await screen.findByText('Reemplazar canción');
+  expect(request.mock.calls.slice(3).map(c => c.slice(2))).toEqual([['PUT',{videoId:song.videoId}],[]]);
+});
+
+it('scrolls once to results and preview on explicit actions only', async () => {
+  const scroll = vi.fn(), previous = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  vi.stubGlobal('matchMedia', () => ({matches:true}));
+  try {
+    const {controller,request} = setup();
+    const owner = {enabled:true, searchAvailable:true, favoriteSong:null};
+    request.mockResolvedValue(owner).mockResolvedValueOnce(owner).mockResolvedValueOnce({results:[song]});
+    const view = render(<Harness controller={controller}/>);
+    fireEvent.click(await screen.findByText('Agregar canción'));
+    type('tema'); expect(scroll).not.toHaveBeenCalled(); click('Buscar');
+    const row = await screen.findByRole('button',{name:'Tema Canal'});
+    expect(scroll.mock.contexts).toEqual([row.closest('.song-results-block')]);
+    fireEvent.click(row);
+    expect(scroll.mock.contexts[1]).toBe(screen.getByRole('group',{name:'Canción seleccionada'}));
+    expect(scroll).toHaveBeenLastCalledWith({behavior:'instant',block:'start'});
+    type('nuevo'); visibility('visible');
+    view.rerender(<Harness controller={controller} foreground={false}/>);
+    view.rerender(<Harness controller={controller}/>);
+    await screen.findByText('Preview');
+    expect(scroll).toHaveBeenCalledTimes(2);
+  } finally { HTMLElement.prototype.scrollIntoView = previous; vi.unstubAllGlobals(); }
 });

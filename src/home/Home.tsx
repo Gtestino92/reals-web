@@ -89,7 +89,7 @@ export function AdminEntry({ onClick, pending, disabled }: { onClick: () => void
   </button>;
 }
 const managementEntries = [
-  ['profile', 'Tu perfil', 'Datos personales, bio, fotos y preguntas públicas.'],
+  ['profile', 'Tu perfil', 'Datos personales, bio, fotos, preguntas públicas y canción favorita.'],
   ['preferences', 'Preferencias', 'Tus filtros para encontrar personas'],
   ['affinities', 'Afinidades', 'Preguntas de compatibilidad'],
   ['account', 'Cuenta', 'Notificaciones, seguridad y sesi\u00f3n'],

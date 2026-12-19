@@ -42,6 +42,7 @@ export interface FavoriteSongState {
   phase: SongPhase;
   editing: boolean;
   input: string;
+  resultMode: 'search' | 'resolve' | null;
   rows: Song[] | null;
   candidate: Song | null;
   /** Increments after a confirmed save or removal so the presentation can move focus once. */
@@ -50,7 +51,7 @@ export interface FavoriteSongState {
 
 const fresh = (identity: string): FavoriteSongState => ({
   identity, settled: false, owner: null, needsRead: true, readError: '', error: '', phase: '',
-  editing: false, input: '', rows: null, candidate: null, confirmed: 0,
+  editing: false, input: '', resultMode: null, rows: null, candidate: null, confirmed: 0,
 });
 const denied = (failure: unknown) => failure instanceof ApiError && (failure.kind === 'authorization' || [401, 403].includes(failure.status));
 const staleMessage = 'No pudimos actualizar la canción. Se muestra la última versión confirmada.';
@@ -104,13 +105,13 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
       update(id, () => ({
         settled: true, owner: data, needsRead: false, readError: '',
         ...(mode === 'explicit' ? { phase: '' as const } : {}),
-        ...(data?.enabled ? {} : { editing: false, rows: null, candidate: null, input: '' }),
+        ...(data?.enabled ? {} : { editing: false, resultMode: null, rows: null, candidate: null, input: '' }),
       }));
       return true;
     } catch (failure) {
       if (!current()) return false;
       update(id, previous => denied(failure)
-        ? { settled: true, owner: null, needsRead: true, readError: musicMessage(failure), editing: false, rows: null, candidate: null, input: '', ...(mode === 'explicit' ? { phase: '' as const } : {}) }
+        ? { settled: true, owner: null, needsRead: true, readError: musicMessage(failure), editing: false, resultMode: null, rows: null, candidate: null, input: '', ...(mode === 'explicit' ? { phase: '' as const } : {}) }
         : { settled: true, needsRead: true, readError: previous.owner ? staleMessage : 'No pudimos cargar tu canción favorita.', ...(mode === 'explicit' ? { phase: '' as const } : {}) });
       return false;
     } finally {
@@ -146,13 +147,12 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
     if (!state || !canLookup || !owns(state.identity) || owned.lookup || owned.write) return;
     const id = state.identity, request = new AbortController();
     owned.lookup = request;
-    // The previous results and selection stay until this lookup answers; only results replace results.
-    update(id, () => ({ phase: mode as 'search' | 'resolve', error: '' }));
+    update(id, () => ({ phase: mode as 'search' | 'resolve', error: '', resultMode: null, rows: null, candidate: null }));
     const current = () => owns(id) && owned.lookup === request && !request.signal.aborted;
     try {
       const results = await lookupMusic(controller, request.signal, mode as 'search' | 'resolve', value);
       if (!current()) return;
-      update(id, () => ({ phase: '', rows: results, error: results.length ? '' : 'No encontramos resultados. Probá con otro término o enlace.' }));
+      update(id, () => ({ phase: '', resultMode: mode as 'search' | 'resolve', rows: results, error: results.length ? '' : 'No encontramos resultados. Probá con otro término o enlace.' }));
     } catch (failure) {
       if (!current()) return;
       update(id, () => ({ phase: '', error: musicMessage(failure, mode as 'search' | 'resolve') }));
@@ -166,7 +166,7 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
 
   const change = async (song: Song | null) => {
     const owned = resources.current;
-    if (!state || busy || state.needsRead || !owns(state.identity) || owned.write || owned.lookup) return;
+    if (!state || !foreground || busy || state.needsRead || !owns(state.identity) || owned.write || owned.lookup) return;
     if (song ? !state.owner?.enabled : !state.owner?.favoriteSong) return;
     const id = state.identity, request = new AbortController();
     owned.read?.abort(); owned.read = null; owned.serial++;
@@ -184,15 +184,15 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
       const applied = (data?.favoriteSong?.videoId ?? null) === (song?.videoId ?? null);
       update(id, previous => ({
         phase: '', settled: true, owner: data, needsRead: false, readError: '',
-        ...(!data?.enabled && song ? { editing: false, rows: null, candidate: null, input: '' } : {}),
+        ...(!data?.enabled && song ? { editing: false, resultMode: null, rows: null, candidate: null, input: '' } : {}),
         ...(applied
-          ? { editing: false, rows: null, candidate: null, input: '', error: '', confirmed: previous.confirmed + 1 }
+          ? { editing: false, resultMode: null, rows: null, candidate: null, input: '', error: '', confirmed: previous.confirmed + 1 }
           : { error: failure ? musicMessage(failure) : 'No pudimos confirmar el cambio. Revisá la canción guardada.' }),
       }));
     } catch (readFailure) {
       if (!owns(id) || owned.write !== request || request.signal.aborted) return;
       update(id, () => denied(readFailure)
-        ? { phase: '', owner: null, needsRead: true, readError: musicMessage(readFailure), editing: false, rows: null, candidate: null, input: '' }
+        ? { phase: '', owner: null, needsRead: true, readError: musicMessage(readFailure), editing: false, resultMode: null, rows: null, candidate: null, input: '' }
         : { phase: '', needsRead: true, readError: 'No pudimos confirmar el resultado. Actualizá la canción antes de volver a intentar.', error: failure ? musicMessage(failure) : '' });
     } finally {
       if (owned.write === request) owned.write = null;
@@ -202,10 +202,10 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
   const edit = (editing: boolean) => {
     if (!state || busy) return;
     // Closing the editor deliberately discards the unsaved lookup draft; the saved song is untouched.
-    update(state.identity, () => editing ? { editing, error: '' } : { editing, input: '', rows: null, candidate: null, error: '' });
+    update(state.identity, () => editing ? { editing, error: '' } : { editing, input: '', resultMode: null, rows: null, candidate: null, error: '' });
   };
   // Typing keeps the last results and selection visible; a new submitted lookup replaces them.
-  const setInput = (input: string) => { if (state && !busy) update(state.identity, () => ({ input })); };
+  const setInput = (input: string) => { if (state && !busy) update(state.identity, previous => ({ input, ...(previous.resultMode === 'resolve' ? { resultMode: null, rows: null } : {}) })); };
   const select = (candidate: Song) => { if (state && !busy && state.rows?.some(row => row.videoId === candidate.videoId)) update(state.identity, () => ({ candidate })); };
 
   return {
@@ -215,6 +215,7 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
     busy, mode, canLookup, searchBlocked,
     lookup, edit, setInput, select,
     save: () => { if (state?.candidate) void change(state.candidate); },
+    saveResolved: () => { if (state?.resultMode === 'resolve' && state.rows?.[0]) void change(state.rows[0]); },
     remove: () => { void change(null); },
     retry: () => { if (state) void read(state.identity, 'explicit'); },
   };

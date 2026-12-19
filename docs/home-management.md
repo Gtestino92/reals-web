@@ -26,3 +26,5 @@ References: [backend profile contracts](../../reals-backend/docs/commons/api.md#
 - Physical touch, real mobile browsers, live Firebase and live backend moderation are not validated for these surfaces; existing evidence is unit tests and synthetic headless Chrome.
 
 History: [pre-cleanup version (Stage D1.5)](https://github.com/Gtestino92/reals-web/blob/32b0a39cd28434c01844ac6e2ceab77ec1231ba0/docs/home-management.md).
+
+In Tu perfil, a submitted YouTube link offers one explicit save action. Text searches show selectable results followed by Preview and a full-width save action. Starting another lookup clears the previous unsaved selection.
