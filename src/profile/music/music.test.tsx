@@ -8,6 +8,7 @@ import { parseVisualProfile } from '../../visual/contracts';
 import { FavoriteSongEditor } from './FavoriteSongEditor';
 import { lookupMode, parseSong, type Song } from './api';
 import { PreviewSlot, SongPlayer, SongRow } from './SongRow';
+import { PublicProfileView } from '../PublicProfileView';
 import { retryAfter, retryMoment } from './retryTime';
 import { musicMessage } from './useFavoriteSong';
 import { useFavoriteSong } from './useFavoriteSong';
@@ -68,6 +69,29 @@ it('keeps the external link and offers no player when playback is not authorized
   expect(screen.queryByRole('button')).toBeNull();
   expect(screen.getByText(/vista previa no está disponible/)).toBeVisible();
   expect(screen.getByRole('link')).toHaveAttribute('href', song.watchUrl);
+});
+it('keeps the counterpart player explicit, closes it on replacement or withdrawal and keeps the own preview link-only', () => {
+  const props = { selected: '', onSelect: () => {}, retryEpoch: 0, onRetry: () => {} };
+  const profile = (favoriteSong: Song | null) => parseVisualProfile(visualProfile({ favoriteSong }));
+  const view = render(<PublicProfileView audience="counterpart" profile={profile(song)} {...props}/>);
+  expect(document.querySelector('iframe')).toBeNull();
+  click('Ver vista previa');
+  expect(screen.getByTitle('Vista previa de YouTube: Tema')).toBeInTheDocument();
+  view.rerender(<PublicProfileView audience="counterpart" profile={profile(other)} {...props}/>);
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Abrir en YouTube' })).toHaveAttribute('href', other.watchUrl);
+  click('Ver vista previa');
+  expect(screen.getByTitle('Vista previa de YouTube: Otro')).toBeInTheDocument();
+  view.rerender(<PublicProfileView audience="counterpart" profile={profile(null)} {...props}/>);
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Abrir en YouTube' })).toBeNull();
+  view.rerender(<PublicProfileView audience="owner" profile={profile(song)} {...props}/>);
+  expect(screen.queryByRole('button', { name: 'Ver vista previa' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Abrir en YouTube' })).toHaveAttribute('href', song.watchUrl);
+  view.rerender(<PublicProfileView audience="counterpart" profile={profile(song)} {...props}/>);
+  click('Ver vista previa');
+  view.unmount();
+  expect(document.querySelector('iframe')).toBeNull();
 });
 it('previews text search selections and reconciles the explicit save by GET', async () => {
   const { controller, request } = setup();

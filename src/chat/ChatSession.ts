@@ -60,7 +60,7 @@ export class ChatSession {
   /** Authoritative pair revocation (USER_PAIR_BLOCKED or RESTRICTED access). Reads and safety stay available. */
   private get revoked() { return this.history.access === 'RESTRICTED'; }
   private observeAccess = (access: CounterpartAudioAccess) => {
-    if (access === 'RESTRICTED') this.hideContactRange();
+    if (access === 'RESTRICTED') { this.hideContactRange(); this.withdrawSong(); }
     this.history.observe(access, messages => this.install({ messages, audioAccess: this.history.access,
       reactions: access === 'RESTRICTED' ? {} : this.state.reactions }));
     if (this.revoked) this.retireRevoked();
@@ -120,7 +120,15 @@ export class ChatSession {
   }
   start() { if (this.lifetime.signal.aborted) { this.lifetime = new AbortController(); this.read = null; this.writing = false; this.delivering = null; this.drain = null; this.serial++; } }
   /** Retires reads, writes and every private payload. In-memory intents never survive the session. */
-  dispose() { this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.hideContactRange(); this.history.clear(); this.queue.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = false; this.install({ foregroundVerified: false, reactions: {}, deliveries: [], messages: [], blocked: true, recovering: false, retrying: false }); this.lifetime.abort(); this.read?.abort(); }
+  dispose() { this.postWriteRead?.abort(); this.postWriteRead = null; this.lastTextRefresh = 0; this.hideContactRange(); this.withdrawSong(); this.history.clear(); this.queue.clear(); this.preparations.clear(); this.consumption.clear(); this.offlineHold = false; this.reconcileDue = false; this.install({ foregroundVerified: false, reactions: {}, deliveries: [], messages: [], blocked: true, recovering: false, retrying: false }); this.lifetime.abort(); this.read?.abort(); }
+  /** Drops retained partner song metadata unless the authoritative snapshot still names the same video. */
+  private withdrawSong(keep?: string) {
+    const chat = this.state.chat;
+    if (chat?.favoriteSong && chat.favoriteSong.videoId !== keep) {
+      const { favoriteSong, ...withdrawn } = chat;
+      this.install({ chat: withdrawn });
+    }
+  }
   private hideContactRange(background = false) {
     const chat = this.state.chat;
     if (chat?.sharedContactRange) {
@@ -252,6 +260,8 @@ export class ChatSession {
     if (chat.status !== 'ACTIVE' && !['CANCELLED','EXPIRED','ABANDONED','CLOSED','FINISHED'].includes(chat.status)) throw new ApiError('invalid');
     if (chat.status !== 'ACTIVE') { if (this.current(serial)) this.finish(chat.status === 'ABANDONED' ? 'El chat se cerró por inactividad.' : 'El chat terminó. Actualizamos Inicio.'); return; }
     if (this.state.chat?.sharedContactRange !== chat.sharedContactRange) this.hideContactRange();
+    // An omitted or replaced song is withdrawn now, not after the slower message and exit reads.
+    this.withdrawSong(chat.favoriteSong?.videoId);
     const cursor = full ? undefined : this.history.cursor(this.reconcileReactions);
     this.reconcileReactions = !this.reconcileReactions;
     const offset = Date.parse(chat.serverTime) - (snapshotStarted + received) / 2;
@@ -281,6 +291,8 @@ export class ChatSession {
     const foregroundVerified = epoch === this.disclosureEpoch && document.visibilityState === 'visible';
     // An older or background read may retain an existing range, but cannot grant a new one.
     if (this.history.access === 'RESTRICTED' || (!foregroundVerified && chat.sharedContactRange !== this.state.chat?.sharedContactRange)) delete chat.sharedContactRange;
+    // Likewise for the disclosed song: such a read may keep or withdraw it, never grant or replace it.
+    if (this.history.access === 'RESTRICTED' || (!foregroundVerified && chat.favoriteSong?.videoId !== this.state.chat?.favoriteSong?.videoId)) delete chat.favoriteSong;
     this.install({ foregroundVerified, chat: this.reconcileInactivity(chat), messages: merged, exits, offset, blocked: false,
       reactions: this.settledReactions(merged), deliveries: this.queue.list,
       ...(confirmed.length ? { confirmationVersion: this.state.confirmationVersion + confirmed.length, textConfirmationVersion: this.state.textConfirmationVersion + confirmed.filter(item => item.kind === 'text').length } : {}),
@@ -306,6 +318,7 @@ export class ChatSession {
   concealContacts = () => {
     this.disclosureEpoch++;
     this.hideContactRange(true);
+    this.withdrawSong();
   };
   invalidateForeground = () => {
     this.disclosureEpoch++;

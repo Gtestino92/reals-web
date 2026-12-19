@@ -29,6 +29,7 @@ import {
 import { activityId } from '../notifications/activityPolicy';
 import { usePresentedActivity } from '../notifications/usePresentedActivity';
 import { SharedContactIndicator } from './SharedContactIndicator';
+import { FavoriteSongDisclosure, readSongDismissals, storeSongDismissal } from './FavoriteSongDisclosure';
 type DialogAction = 'mutual' | 'safety' | 'block';
 export function FirstChat({ controller, matchId, chatId, onHome, preparing = false, onPrepared, onPreparationFailure }: {
   preparing?: boolean; onPrepared?: () => void;
@@ -61,6 +62,8 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
     useState<string | null>(() => {
       return readDismissals().includes(chatId) ? chatId : null;
     });
+  // Independent of guidance and its dismissal; survives song replacement even when storage is denied.
+  const [songDismissed, setSongDismissed] = useState(() => readSongDismissals(session.me).includes(chatId));
 
   const guidanceInfoDialog = useRef<HTMLDialogElement>(null);
   const root = useRef<HTMLElement>(null), timeline = useRef<HTMLOListElement>(null), nearBottom = useRef(true), text = useRef<HTMLTextAreaElement>(null), heading = useRef<HTMLHeadingElement>(null);
@@ -134,6 +137,9 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
   const badgePartner = chat?.id === chatId && chat.matchId === matchId && session.me === controller.snapshot.account?.id &&
     !state.blocked && state.audioAccess !== 'RESTRICTED' ? chat.partner : null;
   const partner = chat?.partner.displayName.trim();
+  // Only the latest authoritative GET discloses the song; local state can only withhold it.
+  const disclosedSong = !songDismissed && chat?.id === chatId && chat.matchId === matchId && session.me === controller.snapshot.account?.id &&
+    p.ordinary && !state.blocked && state.audioAccess !== 'RESTRICTED' ? chat.favoriteSong : undefined;
   const disabled = state.busy || state.blocked, ordinary = p.ordinary && !disabled;
   // Lifecycle actions other than safety wait for ordinary delivery to settle; the composer never does.
   const settled = ordinary && !session.deliveryActive;
@@ -302,6 +308,11 @@ export function FirstChat({ controller, matchId, chatId, onHome, preparing = fal
           </ReplySwipe>
         </div>
       )}
+    {disclosedSong && <FavoriteSongDisclosure key={JSON.stringify([me, chatId, disclosedSong.videoId])} song={disclosedSong} draft={text} onDismiss={() => {
+      if (document.activeElement !== text.current) heading.current?.focus({ preventScroll: true });
+      setSongDismissed(true);
+      storeSongDismissal(me, chatId);
+    }}/>}
     {p.pending && <aside className="chat-panel chat-paused" aria-labelledby="paused-title">
       <h3 ref={pausedTitle} id="paused-title" tabIndex={-1}><ChatIcon name="pause"/>Conversación pausada</h3>
       <p>{p.pending.requesterUserId === me ? 'Esperando respuesta a tu solicitud de salida.' : `${partner || 'La otra persona'} propuso cerrar el chat de común acuerdo.`}</p>
