@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Song } from './api';
 import './music.css';
 
@@ -53,7 +53,18 @@ export function SongPlayer({ song }: { song: Song }) {
  */
 export function PreviewSlot({ song }: { song: Song }) {
   const [closed, setClosed] = useState<string | null>(null);
-  const open = song.embeddable && closed !== song.videoId;
+  const slot = useRef<HTMLDivElement>(null);
+  const [narrow, setNarrow] = useState(false);
+  useLayoutEffect(() => {
+    const element = slot.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const measure = () => setNarrow(element.clientWidth < 200);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const open = !narrow && song.embeddable && closed !== song.videoId;
   useEffect(() => {
     if (!open) return;
     const hide = () => { if (document.visibilityState !== 'visible') setClosed(song.videoId); };
@@ -62,14 +73,13 @@ export function PreviewSlot({ song }: { song: Song }) {
     window.addEventListener('pagehide', leave);
     return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', leave); };
   }, [open, song.videoId]);
-  return <div className="song-slot">
-    <div className="song-frame">
+  return <div ref={slot} className="song-slot">
+    {!narrow && <div className="song-frame">
       {open ? <iframe title={'Vista previa de YouTube: ' + song.title} referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen" allowFullScreen src={embedUrl(song)}/>
         : <div className="song-frame-empty">{song.embeddable
-          ? <button type="button" className="login-button login-outlined" onClick={() => setClosed(null)}>Ver vista previa</button>
+          ? <button type="button" className="song-poster" aria-label="Ver vista previa" onClick={() => setClosed(null)}>{song.thumbnailUrl && <img src={song.thumbnailUrl} alt=""/>}<span aria-hidden="true">▶</span></button>
           : <p>La vista previa no está disponible para este video.</p>}</div>}
-    </div>
-    <p className="song-note">{song.embeddable ? previewNote + ' Si no se reproduce, abrilo en YouTube.' : 'Podés escucharlo en YouTube.'}</p>
+    </div>}
     <YouTubeLink song={song}/>
   </div>;
 }
