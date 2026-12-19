@@ -782,7 +782,9 @@ it('separates each contact source into its own labelled group', async () => {
   expect(within(file).queryByRole('button', { name: /Google/ })).toBeNull();
   expect(within(googleGroup).getByRole('button', { name: /Google/ })).toBe(google);
   expect(within(googleGroup).queryByRole('button', { name: fileHelp })).toBeNull();
-  expect(within(screen.getByRole('group', { name: 'Desde este dispositivo' })).getByRole('button', { name: 'Elegir del dispositivo' })).toBeEnabled();
+  // The device picker probe settles asynchronously after the Google source renders.
+  const device = await screen.findByRole('group', { name: 'Desde este dispositivo' });
+  expect(within(device).getByRole('button', { name: 'Elegir del dispositivo' })).toBeEnabled();
 });
 it('shows no vCard export help when the local file source is disabled', async () => {
   const controller = controllerFixture();

@@ -59,7 +59,7 @@
 
 .public-profile-location { margin: 0 0 .75rem; color: var(--color-on-surface-variant); overflow-wrap: anywhere; }
 
-.partner-profile-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.home-heading.partner-profile-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
 .partner-profile-identity { min-width: 0; overflow-wrap: anywhere; min-height: calc(var(--type-screen-title-line-height) + 2.5rem); }
 .partner-profile-identity h2 { margin: 0 0 .5rem; }
 .partner-profile-identity .public-profile-location { margin: 0; }
