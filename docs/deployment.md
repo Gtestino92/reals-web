@@ -111,6 +111,7 @@ WEB-UPDATE-01 moves open tabs and installed apps to a newly deployed build witho
 
   Every other state has no claim and waits. That includes startup, restoration, setup, chats, search, management, legal, admin, suspension, dialogs, visible entered or autofilled values, and non-owning or hidden tabs. A reload needs two consecutive safe evaluations 2 seconds apart and a recheck immediately before reloading.
 - **Notice.** While waiting: «Hay una nueva versión de Reals. Se actualizará cuando termines lo que estás haciendo.» (non-modal, never in chats).
+  - On an ACTIVE profile away from Home (management, Activity and other non-chat destinations), the notice adds «Ir a Inicio para actualizar». It performs the same guarded History return as Back: it is disabled while navigation is blocked by pending work, and retained drafts keep their own protection. It never reloads; the update then applies through the ordinary two-tick evaluation on the settled overview. It is not offered on Home itself, setup, login or admin.
 - **Loop prevention.**
   - Before reloading, the tab stores only `{target, from}` in `sessionStorage` (`reals:update-attempt:v1`).
   - If the reloaded document still runs `from`, the target is not retried automatically. The notice instead offers «Actualizar ahora», which applies the same safety evaluation.

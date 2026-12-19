@@ -39,13 +39,19 @@ export function useUpdateStatus(): UpdateStatus {
   return useSyncExternalStore(coordinator?.subscribe ?? ignore, coordinator?.getSnapshot ?? idle);
 }
 
-/** Discreet, non-modal notice for a deployed version that is waiting for a safe moment. */
-export function UpdateNotice() {
+/**
+ * Discreet, non-modal notice for a deployed version that is waiting for a safe moment. `onHome` offers an
+ * explicit way to reach the settled Home surface, where the pending update applies itself; it never reloads.
+ */
+export function UpdateNotice({ onHome, homeDisabled = false }: { onHome?: (() => void) | undefined; homeDisabled?: boolean }) {
   const coordinator = useContext(UpdateContext), status = useUpdateStatus();
   const [refused, setRefused] = useState(false);
   useEffect(() => { if (status !== 'failed' && status !== 'manual') setRefused(false); }, [status]);
   if (!coordinator || status === 'idle') return null;
-  if (status === 'pending') return <p className="update-notice" role="status">Hay una nueva versión de Reals. Se actualizará cuando termines lo que estás haciendo.</p>;
+  if (status === 'pending') return onHome ? <div className="update-notice" role="status">
+    <p>Hay una nueva versión de Reals. Se actualizará cuando termines lo que estás haciendo.</p>
+    <button type="button" className="login-button login-outlined" disabled={homeDisabled} onClick={onHome}>Ir a Inicio para actualizar</button>
+  </div> : <p className="update-notice" role="status">Hay una nueva versión de Reals. Se actualizará cuando termines lo que estás haciendo.</p>;
   return <div className="update-notice" role="status">
     <p>Hay una nueva versión de Reals, pero no pudimos cargarla automáticamente.</p>
     <button type="button" className="login-button login-outlined" onClick={() => setRefused(!coordinator.apply())}>Actualizar ahora</button>

@@ -113,6 +113,29 @@ describe('authenticated Home', () => {
     act(() => window.history.back());
     await waitFor(() => expect(safe()).toBe(true));
   });
+  it('offers a guarded return to Home only away from it, where the pending update then applies itself', async () => {
+    const reload = vi.fn();
+    coordinator = new UpdateCoordinator({ running: { build: 'a'.repeat(40) + '-0000000000000001', environment: 'dev' },
+      read: async () => ({ kind: 'build', build: 'b'.repeat(40) + '-0000000000000002' }), reload });
+    current = identity; mount(); await screen.findByText('Hola, Ana');
+    fireEvent.click(screen.getByRole('button', { name: /Cuenta/ }));
+    await waitFor(() => expect(safe()).toBe(false));
+    try {
+      await act(async () => { coordinator.check(true); });
+      expect(coordinator.getSnapshot()).toBe('pending');
+      const home = await screen.findByRole('button', { name: 'Ir a Inicio para actualizar' });
+      expect(home).toBeEnabled();
+      fireEvent.click(home);
+      // The button only navigates; the reload still waits for two safe ticks on the settled overview.
+      expect(reload).not.toHaveBeenCalled();
+      await waitFor(() => expect(safe()).toBe(true));
+      expect(screen.queryByRole('button', { name: 'Ir a Inicio para actualizar' })).toBeNull();
+      expect(screen.getByText('Hay una nueva versión de Reals. Se actualizará cuando termines lo que estás haciendo.')).toBeVisible();
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1), { timeout: 4 * UPDATE_SAFETY_TICK_MS });
+    } finally {
+      coordinator.stop(); sessionStorage.removeItem(UPDATE_ATTEMPT_KEY);
+    }
+  }, 15_000);
   it('active matchmaking (search queue) is not safe', async () => {
     home.matchmaking.inQueue = true;
     current = identity; mount(); await waitFor(() => expect(screen.queryByText('Preparando Reals…')).toBeNull());
@@ -128,12 +151,12 @@ describe('authenticated Home', () => {
 
 describe('notice', () => {
   const A = `${'a'.repeat(40)}-0000000000000001`, B = `${'b'.repeat(40)}-0000000000000002`;
-  function notice(attempt: boolean) {
+  function notice(attempt: boolean, props: Parameters<typeof UpdateNotice>[0] = {}) {
     sessionStorage.clear();
     if (attempt) sessionStorage.setItem('reals:update-attempt:v1', JSON.stringify({ target: B, from: A }));
     const reload = vi.fn<() => void>();
     const value = new UpdateCoordinator({ running: { build: A, environment: 'dev' }, read: async () => ({ kind: 'build', build: B }), reload });
-    const view = render(<UpdateProvider coordinator={value}><UpdateNotice /></UpdateProvider>);
+    const view = render(<UpdateProvider coordinator={value}><UpdateNotice {...props}/></UpdateProvider>);
     return { value, reload, view };
   }
   it('shows nothing while no different build is known, then the discreet pending copy', async () => {
@@ -142,6 +165,23 @@ describe('notice', () => {
     await act(async () => { value.check(true); });
     expect(screen.getByRole('status')).toHaveTextContent('Hay una nueva versión de Reals. Se actualizará cuando termines lo que estás haciendo.');
     expect(screen.queryByRole('button')).toBeNull();
+  });
+  it('while pending, the optional Home action only navigates and follows the navigation guard', async () => {
+    const onHome = vi.fn();
+    const { value, reload, view } = notice(false, { onHome });
+    await act(async () => { value.check(true); });
+    expect(screen.getByRole('status')).toHaveTextContent('Se actualizará cuando termines lo que estás haciendo.');
+    fireEvent.click(screen.getByRole('button', { name: 'Ir a Inicio para actualizar' }));
+    expect(onHome).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
+    view.rerender(<UpdateProvider coordinator={value}><UpdateNotice onHome={onHome} homeDisabled/></UpdateProvider>);
+    expect(screen.getByRole('button', { name: 'Ir a Inicio para actualizar' })).toBeDisabled();
+  });
+  it('a failed attempt keeps only its own explicit update action', async () => {
+    const { value } = notice(true, { onHome: vi.fn() });
+    await act(async () => { value.check(true); });
+    expect(screen.getByRole('button', { name: 'Actualizar ahora' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Ir a Inicio para actualizar' })).toBeNull();
   });
   it('after a failed attempt offers an explicit update that still respects safety', async () => {
     const { value, reload } = notice(true);
