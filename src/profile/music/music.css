@@ -22,6 +22,13 @@
 /* Wins over the shared entry's enabled primary colors regardless of stylesheet order. */
 .song-editor .login-button.login-primary:disabled { background: color-mix(in srgb, var(--color-on-surface) 12%, transparent); color: color-mix(in srgb, var(--color-on-surface) 38%, transparent); border-color: transparent; opacity: 1; }
 .song-editor .song-saved { display: grid; gap: 12px; padding: 12px; border-radius: var(--radius-row); background: var(--color-surface-variant); }
+/* Saved card: identity, the external link, then two equal, aligned management actions. */
+.song-editor .song-saved > .song-link { justify-self: start; }
+.song-editor .song-manage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 12px; }
+.song-editor .song-manage > .login-button { width: 100%; box-sizing: border-box; }
+/* Resolved link: metadata on its own, then the prominent full-width primary save below it. */
+.song-editor .song-results-block.song-resolved { gap: 12px; padding: 12px; border-radius: var(--radius-row); background: var(--color-surface-variant); }
+.song-editor .song-resolved > .login-button { width: 100%; box-sizing: border-box; }
 .song-editor .song-form { display: grid; gap: 12px; min-width: 0; }
 .song-editor .song-form label { display: grid; gap: 6px; margin: 0; font-size: .9375rem; font-weight: 500; }
 .song-editor .song-form input { width: 100%; box-sizing: border-box; min-height: var(--control-min-height); font-weight: 400; }
