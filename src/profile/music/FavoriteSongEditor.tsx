@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import '../../auth/sign-out.css';
 import { retryMoment } from './retryTime';
 import { PreviewSlot, SongIdentity, YouTubeLink } from './SongRow';
@@ -15,12 +16,17 @@ function availability(owner: MusicOwner) {
   return 'La búsqueda no está disponible en este momento. Podés pegar el enlace de YouTube de la canción.';
 }
 
+/** Desktop pointer convention shared with the global backdrop rules; touch layouts scroll naturally. */
+const desktopPointer = '(hover: hover) and (pointer: fine)';
+
 /**
  * A tall desktop viewport can reach the end of the page before a revealed block reaches the top, so the browser
- * clamps the scroll and the block stays where it was. Size the empty spacer after the editor to the
- * missing distance; it is cleared when results and Preview are gone or the editor closes.
+ * clamps the scroll and the block stays where it was. Size an empty spacer at the end of the document to the
+ * missing distance; it is never placed between profile cards, is never used on touch layouts, and is cleared
+ * when results and Preview are gone or the editor closes.
  */
 function reserveScrollRoom(target: HTMLElement, room: HTMLElement) {
+  if (window.matchMedia?.(desktopPointer).matches !== true) { room.style.height = ''; return; }
   const reserved = room.offsetHeight, margin = parseFloat(getComputedStyle(target).scrollMarginBlockStart) || 0;
   const reachable = document.documentElement.scrollHeight - reserved - window.innerHeight;
   const missing = Math.ceil(target.getBoundingClientRect().top + window.scrollY - margin - reachable);
@@ -79,10 +85,11 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
     {!editing && !saved && <p className="song-description">Es opcional y pública. Elegí una canción de YouTube para mostrar en tu perfil.</p>}
     {saved && <div className="song-saved">
       <SongIdentity song={saved}/>
-      <div className="song-actions">
-        {owner?.enabled && !editing && <button type="button" className="login-button login-outlined" disabled={busy} onClick={() => model.edit(true)}>Reemplazar canción</button>}
-        <button type="button" ref={removeTrigger} className="login-button login-outlined" disabled={writeBlocked} onClick={() => setConfirmRemoval(true)}>{phase === 'remove' ? 'Quitando canción…' : 'Quitar canción'}</button>
-        <YouTubeLink song={saved}/>
+      <YouTubeLink song={saved}/>
+      {/* Two equal management columns; Quitar keeps its column when Reemplazar is unavailable. */}
+      <div className="song-manage">
+        {owner?.enabled && !editing && <button type="button" className="login-button login-outlined" disabled={busy} onClick={() => model.edit(true)}>Reemplazar</button>}
+        <button type="button" ref={removeTrigger} className="login-button login-outlined" disabled={writeBlocked} onClick={() => setConfirmRemoval(true)}>{phase === 'remove' ? 'Quitando…' : 'Quitar'}</button>
       </div>
     </div>}
     {!saved && owner?.enabled && !editing && <div className="song-actions">
@@ -96,10 +103,10 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
         <button className="login-button login-primary" disabled={!canLookup || mode === 'search' && searchBlocked}>{phase === 'search' || phase === 'resolve' ? 'Buscando…' : mode === 'resolve' ? 'Consultar enlace' : 'Buscar'}</button>
         <button type="button" className="login-button login-outlined" disabled={busy} onClick={() => model.edit(false)}>Cancelar</button>
       </div>
-      {state.resultMode === 'resolve' && rows?.[0] && <div ref={results} className="song-results-block">
-        <button type="button" className="song-option" aria-label={'Guardar canción: ' + rows[0].title} disabled={writeBlocked} onClick={model.saveResolved}>
-          <SongIdentity song={rows[0]}/><strong>{phase === 'save' ? 'Guardando…' : 'Guardar canción'}</strong>
-        </button>
+      {/* A resolved link saves in one action: its metadata, then the full-width primary save (no Preview). */}
+      {state.resultMode === 'resolve' && rows?.[0] && <div ref={results} className="song-results-block song-resolved" role="group" aria-label="Canción encontrada">
+        <SongIdentity song={rows[0]}/>
+        <button type="button" className="login-button login-primary" disabled={writeBlocked} onClick={model.saveResolved}>{phase === 'save' ? 'Guardando canción…' : 'Guardar canción'}</button>
       </div>}
       {state.resultMode === 'search' && !!rows?.length && <div ref={results} className="song-results-block">
         <p id={resultsId} className="song-note">Tocá un resultado para escucharlo y elegirlo.</p>
@@ -120,7 +127,8 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
     {state.error && <p role="alert">{state.error}</p>}
     {state.readError && <p role="alert">{state.readError} <button type="button" className="login-button login-outlined" disabled={busy} onClick={model.retry}>{phase === 'read' ? 'Actualizando…' : 'Actualizar canción'}</button></p>}
   </section>
-    {editing && <div ref={scrollRoom} className="song-scroll-room" aria-hidden="true"/>}
+    {/* The reserve sits at the end of the scrollable document, after every profile card. */}
+    {editing && createPortal(<div ref={scrollRoom} className="song-scroll-room" aria-hidden="true"/>, document.body)}
     {removalOpen && <dialog ref={removeDialog} className="reals-sign-out-dialog" aria-labelledby={removeTitle} aria-describedby={removeDescription}
       onCancel={event => { event.preventDefault(); setConfirmRemoval(false); }}>
       <h2 id={removeTitle}>¿Quitar la canción favorita?</h2>

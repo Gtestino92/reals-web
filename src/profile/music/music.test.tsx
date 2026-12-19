@@ -19,9 +19,13 @@ const click = (name: string) => fireEvent.click(screen.getByRole('button', { nam
 const removalDialog = () => screen.getByRole('dialog', { name: '¿Quitar la canción favorita?' });
 /** Removal always asks first: open the shared confirmation and confirm it explicitly. */
 const removeSong = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: 'Quitar canción' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Quitar' }));
   fireEvent.click(within(removalDialog()).getByRole('button', { name: 'Quitar canción' }));
 };
+/** A resolved link shows its metadata apart from the one full-width save below it. */
+const findResolvedSave = async () => within(await screen.findByRole('group', { name: 'Canción encontrada' })).getByRole('button', { name: 'Guardar canción' });
+/** Pointer convention used for the desktop scroll reserve. */
+const pointer = (desktop: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: desktop && query === '(hover: hover) and (pointer: fine)' }));
 const type = (value: string) => fireEvent.change(screen.getByRole('textbox'), { target: { value } });
 const deferred = <T,>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const visibility = (state: 'visible' | 'hidden') => {
@@ -103,8 +107,12 @@ it('previews text search selections and reconciles the explicit save by GET', as
   fireEvent.click(screen.getByRole('button', { name: 'Otro Canal' }));
   expect(screen.getByRole('group', { name: 'Canción seleccionada' })).toBe(candidate);
   expect(document.querySelectorAll('iframe')).toHaveLength(1);
-  expect(document.querySelector('iframe')).toBe(frame);
-  expect(frame).toHaveAttribute('src', 'https://www.youtube.com/embed/bcdefghijkl?end=30&playsinline=1');
+  // The frame stays, but each song gets a fresh iframe: changing a live iframe's src adds a joint history
+  // entry that Back and the app's history.go would consume, leaving the owner unable to return Home.
+  expect(frame).not.toBeInTheDocument();
+  const swapped = screen.getByTitle('Vista previa de YouTube: Otro');
+  expect(swapped).toHaveAttribute('src', 'https://www.youtube.com/embed/bcdefghijkl?end=30&playsinline=1');
+  expect(swapped.closest('.song-frame')).toBe(candidate.querySelector('.song-frame'));
   fireEvent.click(row);
   click('Guardar canción');
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Canción favorita' })).toHaveFocus());
@@ -126,15 +134,15 @@ it('keeps one stable removal phase until the reconciling GET installs the empty 
   await removeSong();
   const phase = () => {
     expect(screen.getByText('Tema')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Quitando canción…' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Reemplazar canción' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Quitando…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reemplazar' })).toBeDisabled();
     expect(screen.queryByText('Agregar canción')).toBeNull();
     expect(screen.queryByText(/Guardando/)).toBeNull();
   };
   phase();
   await act(async () => write.resolve(undefined));
   phase();
-  fireEvent.click(screen.getByRole('button', { name: 'Quitando canción…' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Quitando…' }));
   await act(async () => read.resolve({ enabled: true, searchAvailable: true, favoriteSong: null }));
   expect(screen.queryByText('Tema')).toBeNull();
   expect(screen.getByText('Agregar canción')).toBeEnabled();
@@ -148,7 +156,7 @@ it('keeps the confirmed song and draft when a save fails definitively', async ()
   request.mockResolvedValueOnce(owner).mockResolvedValueOnce({ results: [other] })
     .mockRejectedValueOnce(new ApiError('backend', 422, 'SONG_UNAVAILABLE')).mockResolvedValueOnce(owner);
   render(<Harness controller={controller}/>);
-  click((await screen.findByText('Reemplazar canción')).textContent!);
+  click((await screen.findByText('Reemplazar')).textContent!);
   type('otro'); click('Buscar');
   fireEvent.click(await screen.findByRole('button', { name: 'Otro Canal' }));
   click('Guardar canción');
@@ -167,11 +175,11 @@ it('keeps disabled owner access delete-only and fences uncertain writes until GE
   await removeSong();
   await screen.findByText(/No pudimos confirmar el resultado/);
   expect(screen.getByText('Tema')).toBeVisible();
-  expect(screen.getByText('Quitar canción')).toBeDisabled();
-  expect(screen.queryByText('Reemplazar canción')).toBeNull();
+  expect(screen.getByText('Quitar')).toBeDisabled();
+  expect(screen.queryByText('Reemplazar')).toBeNull();
   expect(screen.queryByText('Ver vista previa')).toBeNull();
   click('Actualizar canción');
-  await waitFor(() => expect(screen.getByText('Quitar canción')).toBeEnabled());
+  await waitFor(() => expect(screen.getByText('Quitar')).toBeEnabled());
   expect(request.mock.calls.filter(c => c[2] === 'DELETE')).toHaveLength(1);
 });
 it('revalidates silently on a healthy tab return, retaining DOM, drafts, selection and enabled controls', async () => {
@@ -180,7 +188,7 @@ it('revalidates silently on a healthy tab return, retaining DOM, drafts, selecti
   const resume = deferred<unknown>();
   request.mockResolvedValueOnce(owner).mockResolvedValueOnce({ results: [song, other] }).mockReturnValueOnce(resume.promise);
   render(<Harness controller={controller}/>);
-  click((await screen.findByText('Reemplazar canción')).textContent!);
+  click((await screen.findByText('Reemplazar')).textContent!);
   type('tema'); click('Buscar');
   fireEvent.click(await screen.findByRole('button', { name: 'Otro Canal' }));
   const input = screen.getByRole('textbox'); input.focus();
@@ -191,7 +199,7 @@ it('revalidates silently on a healthy tab return, retaining DOM, drafts, selecti
     expect(screen.getByRole('textbox')).toBe(input);
     expect(input).toHaveFocus(); expect(input).toHaveValue('tema'); expect(input).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Guardar canción' })).toBe(save);
-    expect(save).toBeEnabled(); expect(screen.getByText('Quitar canción')).toBeEnabled();
+    expect(save).toBeEnabled(); expect(screen.getByText('Quitar')).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Otro Canal' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.queryByRole('status')).toBeNull(); expect(screen.queryByText('Cargando perfil…')).toBeNull();
   };
@@ -210,9 +218,9 @@ it('retains the snapshot on failed revalidation and blocks writes until a GET su
   visibility('visible');
   expect(await screen.findByRole('alert')).toHaveTextContent('Se muestra la última versión confirmada');
   expect(screen.getByText('Tema')).toBeVisible();
-  expect(screen.getByText('Quitar canción')).toBeDisabled();
+  expect(screen.getByText('Quitar')).toBeDisabled();
   click('Actualizar canción');
-  await waitFor(() => expect(screen.getByText('Quitar canción')).toBeEnabled());
+  await waitFor(() => expect(screen.getByText('Quitar')).toBeEnabled());
   expect(screen.queryByRole('alert')).toBeNull();
 });
 it('rejects an older background GET once a removal supersedes it', async () => {
@@ -265,19 +273,19 @@ it.each([429, 503])('isolates lookup failure %i and leaves direct lookup availab
   request.mockResolvedValueOnce(owner).mockRejectedValueOnce(new ApiError('backend', status))
     .mockResolvedValueOnce({ ...owner, searchAvailable: false }).mockResolvedValueOnce(song);
   render(<Harness controller={controller}/>);
-  fireEvent.click(await screen.findByText('Reemplazar canción'));
+  fireEvent.click(await screen.findByText('Reemplazar'));
   type('búsqueda'); click('Buscar');
   expect(await screen.findByRole('alert')).toHaveTextContent(status === 429 ? 'muchas solicitudes seguidas' : 'YouTube no está disponible');
   await waitFor(() => expect(screen.getByText('Buscar')).toBeDisabled());
   type(song.watchUrl); click('Consultar enlace');
-  expect(await screen.findByRole('button', { name: 'Guardar canción: Tema' })).toBeEnabled();
+  expect(await findResolvedSave()).toBeEnabled();
   expect(request.mock.calls.filter(c => c[0].endsWith('/search'))).toHaveLength(1);
 });
 it('shows an actionable empty result without changing the saved song', async () => {
   const { controller, request } = setup();
   request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: song }).mockResolvedValueOnce({ results: [] });
   render(<Harness controller={controller}/>);
-  fireEvent.click(await screen.findByText('Reemplazar canción'));
+  fireEvent.click(await screen.findByText('Reemplazar'));
   type('otra'); click('Buscar');
   expect(await screen.findByRole('alert')).toHaveTextContent('No encontramos resultados');
   expect(screen.getByText('Tema')).toBeVisible();
@@ -294,7 +302,7 @@ it.each(['account', 'profile', 'generation', 'inactive'])('retires the owner and
     .mockReturnValueOnce(new Promise<void>(done => { resolve = done; }))
     .mockResolvedValue({ enabled: true, searchAvailable: true, favoriteSong: null });
   render(<Harness controller={controller}/>);
-  fireEvent.click(await screen.findByText('Reemplazar canción')); type('borrador privado');
+  fireEvent.click(await screen.findByText('Reemplazar')); type('borrador privado');
   await removeSong();
   act(() => {
     if (change === 'generation') generation.mockReturnValue(2);
@@ -331,7 +339,7 @@ it.each(['hit', 'miss'])('permits explicit cache-only search on a cache %s', asy
     await waitFor(() => expect(screen.getByText('Buscar')).toBeEnabled());
     type(song.watchUrl); click('Consultar enlace');
   }
-  expect(await screen.findByRole('button', { name: outcome === 'miss' ? 'Guardar canción: Tema' : 'Tema Canal' })).toBeVisible();
+  expect(await (outcome === 'miss' ? findResolvedSave() : screen.findByRole('button', { name: 'Tema Canal' }))).toBeVisible();
   expect(request.mock.calls.filter(call => call[0].endsWith('/search'))).toHaveLength(1);
 });
 it('clears an existing song while disabled and reconciles the empty 204 by GET', async () => {
@@ -347,13 +355,13 @@ it('closes the editor deliberately, discarding only the unsaved draft', async ()
   const { controller, request } = setup();
   request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: song }).mockResolvedValueOnce({ results: [other] });
   render(<Harness controller={controller}/>);
-  fireEvent.click(await screen.findByText('Reemplazar canción'));
+  fireEvent.click(await screen.findByText('Reemplazar'));
   type('otro'); click('Buscar');
   fireEvent.click(await screen.findByRole('button', { name: 'Otro Canal' }));
   click('Cancelar');
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.getByText('Tema')).toBeVisible();
-  fireEvent.click(screen.getByText('Reemplazar canción'));
+  fireEvent.click(screen.getByText('Reemplazar'));
   expect(screen.getByRole('textbox')).toHaveValue('');
   expect(request).toHaveBeenCalledTimes(2);
 });
@@ -373,7 +381,7 @@ it('completes a save reconciliation after the surface is left and shows the resu
   await act(async () => reconcile.resolve({ enabled: true, searchAvailable: true, favoriteSong: song }));
   view.rerender(<Harness controller={controller}/>);
   expect(screen.getByText('Tema')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Quitar canción' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Quitar' })).toBeEnabled();
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(request.mock.calls.filter(c => c[2] === 'PUT')).toHaveLength(1);
 });
@@ -441,16 +449,23 @@ it('retires an edited link and saves a freshly resolved card exactly once withou
   request.mockResolvedValueOnce(owner).mockResolvedValueOnce(song).mockResolvedValueOnce(song)
     .mockResolvedValueOnce(undefined).mockResolvedValueOnce({...owner, favoriteSong:song});
   render(<Harness controller={controller}/>);
-  fireEvent.click(await screen.findByText('Reemplazar canción'));
+  fireEvent.click(await screen.findByText('Reemplazar'));
   type(song.watchUrl); click('Consultar enlace');
-  const first = await screen.findByRole('button', {name:'Guardar canción: Tema'});
+  const first = await findResolvedSave();
+  // Metadata stands apart from the full-width primary save below it; nothing else is actionable.
+  const card = screen.getByRole('group', { name: 'Canción encontrada' });
+  expect(card.firstElementChild).toHaveClass('song-identity');
+  expect(card.lastElementChild).toBe(first);
+  expect(first).toHaveClass('login-button', 'login-primary');
+  expect(first.querySelector('.song-identity')).toBeNull();
+  expect(within(card).getAllByRole('button')).toEqual([first]);
   type(other.watchUrl); expect(first).not.toBeInTheDocument();
   type(song.watchUrl); click('Consultar enlace');
-  const save = await screen.findByRole('button', {name:'Guardar canción: Tema'});
+  const save = await findResolvedSave();
   expect(request.mock.calls.map(c => c[2])).toEqual([undefined,'POST','POST']);
   expect(document.querySelector('iframe')).toBeNull();
   fireEvent.click(save); fireEvent.click(save);
-  await screen.findByText('Reemplazar canción');
+  await screen.findByText('Reemplazar');
   expect(request.mock.calls.slice(3).map(c => c.slice(2))).toEqual([['PUT',{videoId:song.videoId}],[]]);
 });
 
@@ -478,6 +493,18 @@ it('scrolls once to results and preview on explicit actions only', async () => {
   } finally { HTMLElement.prototype.scrollIntoView = previous; vi.unstubAllGlobals(); }
 });
 
+it('orders the saved card as metadata, the YouTube link and two equal management actions', async () => {
+  const { controller, request } = setup();
+  request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: song });
+  render(<Harness controller={controller}/>);
+  const replace = await screen.findByRole('button', { name: 'Reemplazar' });
+  const card = replace.closest('.song-saved')!;
+  expect([...card.children].map(child => child.className)).toEqual(['song-identity', 'song-link', 'song-manage']);
+  expect([...card.querySelector('.song-manage')!.children]).toEqual([replace, screen.getByRole('button', { name: 'Quitar' })]);
+  fireEvent.click(replace);
+  // While editing, Quitar keeps its column and Reemplazar is not offered.
+  expect(within(card as HTMLElement).getAllByRole('button').map(button => button.textContent)).toEqual(['Quitar']);
+});
 it('asks before removing and sends DELETE only after explicit confirmation', async () => {
   const { controller, request } = setup();
   request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: { ...song, channelTitle: 'Canal - Topic' } })
@@ -485,7 +512,7 @@ it('asks before removing and sends DELETE only after explicit confirmation', asy
   render(<Harness controller={controller}/>);
   // Original channel metadata, including the YouTube Topic suffix, is shown unchanged.
   expect(await screen.findByText('Canal - Topic')).toBeVisible();
-  const trigger = screen.getByRole('button', { name: 'Quitar canción' });
+  const trigger = screen.getByRole('button', { name: 'Quitar' });
   fireEvent.click(trigger);
   expect(removalDialog()).toHaveAttribute('open');
   expect(within(removalDialog()).getByRole('button', { name: 'Cancelar' })).toHaveFocus();
@@ -511,7 +538,7 @@ it('retires an open removal confirmation when the saved song disappears and neve
     .mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: null })
     .mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: other });
   render(<Harness controller={controller}/>);
-  fireEvent.click(await screen.findByRole('button', { name: 'Quitar canción' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Quitar' }));
   expect(removalDialog()).toBeInTheDocument();
   visibility('visible');
   await screen.findByText('Agregar canción');
@@ -521,8 +548,9 @@ it('retires an open removal confirmation when the saved song disappears and neve
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(request.mock.calls.filter(c => c[2] === 'DELETE')).toHaveLength(0);
 });
-it('reserves only the missing trailing room so a revealed block can reach the top of a short page', async () => {
+it.each([true, false])('reserves trailing room only on desktop (%s), at the end of the document', async desktop => {
   const scroll = vi.fn(), previous = HTMLElement.prototype.scrollIntoView;
+  pointer(desktop);
   HTMLElement.prototype.scrollIntoView = scroll;
   const height = vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(1500);
   vi.stubGlobal('innerHeight', 1000); vi.stubGlobal('scrollY', 400);
@@ -533,14 +561,17 @@ it('reserves only the missing trailing room so a revealed block can reach the to
     render(<Harness controller={controller}/>);
     fireEvent.click(await screen.findByText('Agregar canción'));
     const room = () => document.querySelector<HTMLElement>('.song-scroll-room');
+    // Never between profile cards: the reserve is the last element of the scrollable document.
+    expect(document.body.lastElementChild).toBe(room());
     expect(room()?.style.height).toBe('');
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       return { top: this.classList.contains('song-results-block') ? 300 : 0 } as DOMRect;
     });
     type('tema'); click('Buscar');
     await screen.findByRole('button', { name: 'Tema Canal' });
-    // The block starts at 700; the page can scroll only to 500, so 200px are reserved before scrolling.
-    expect(room()?.style.height).toBe('200px');
+    // The block starts at 700; the page can scroll only to 500, so a desktop reserves 200px before scrolling.
+    // Touch layouts scroll naturally and never add blank space.
+    expect(room()?.style.height).toBe(desktop ? '200px' : '');
     expect(scroll).toHaveBeenCalledTimes(1);
     click('Cancelar');
     expect(room()).toBeNull();

@@ -38,7 +38,7 @@ export function SongPlayer({ song }: { song: Song }) {
       ? <button type="button" className="login-button login-outlined" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Cerrar vista previa' : 'Ver vista previa'}</button>
       : <p className="song-note">La vista previa no está disponible para este video. Podés escucharlo en YouTube.</p>}
     {open && song.embeddable && <>
-      <iframe title={'Vista previa de YouTube: ' + song.title} referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen" allowFullScreen
+      <iframe key={song.videoId} title={'Vista previa de YouTube: ' + song.title} referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen" allowFullScreen
         src={embedUrl(song)}/>
       <p className="song-note">{previewNote} Si no se reproduce, abrilo en YouTube.</p>
     </>}
@@ -48,7 +48,7 @@ export function SongPlayer({ song }: { song: Song }) {
 
 /**
  * Stable preview slot for the owner's selected candidate. Selecting a song is the explicit request: the embed
- * loads (never autoplays) in the same fixed frame, and choosing another song only swaps the video. Hide or
+ * loads (never autoplays) in the same fixed frame, and choosing another song mounts a fresh embed there. Hide or
  * pagehide disposes the embed; it stays closed for that song until asked again, and unmount disposes it.
  */
 export function PreviewSlot({ song }: { song: Song }) {
@@ -75,7 +75,9 @@ export function PreviewSlot({ song }: { song: Song }) {
   }, [open, song.videoId]);
   return <div ref={slot} className="song-slot">
     {!narrow && <div className="song-frame">
-      {open ? <iframe title={'Vista previa de YouTube: ' + song.title} referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen" allowFullScreen src={embedUrl(song)}/>
+      {/* Keyed by video: changing a live iframe's src adds a joint session history entry, so Back (and the
+          app's history.go) would step the embed instead of the page. A fresh iframe per song adds none. */}
+      {open ? <iframe key={song.videoId} title={'Vista previa de YouTube: ' + song.title} referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen" allowFullScreen src={embedUrl(song)}/>
         : <div className="song-frame-empty">{song.embeddable
           ? <button type="button" className="song-poster" aria-label="Ver vista previa" onClick={() => setClosed(null)}>{song.thumbnailUrl && <img src={song.thumbnailUrl} alt=""/>}<span aria-hidden="true">▶</span></button>
           : <p>La vista previa no está disponible para este video.</p>}</div>}
