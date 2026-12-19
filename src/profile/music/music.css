@@ -2,23 +2,45 @@
 .song-identity img { height: 40px; width: auto; max-width: 72px; object-fit: contain; flex: none; border-radius: var(--radius-extra-small); }
 .song-icon { display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: var(--radius-extra-small); background: var(--color-surface-variant); color: var(--color-on-surface-variant); }
 .song-text { display: grid; min-width: 0; overflow-wrap: anywhere; }
-.song-text > span { color: var(--color-on-surface-variant); }
-.song-row, .song-saved, .song-player, .song-candidate { display: grid; gap: 10px; justify-items: start; min-width: 0; }
-.song-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
-.song-note { color: var(--color-on-surface-variant); font-size: .875rem; }
-.song-editor { display: grid; gap: 12px; margin-block: 16px; }
-.song-editor h3 { margin: 0; }
+.song-text > strong { font-weight: 500; }
+.song-text > span { color: var(--color-on-surface-variant); font-size: .875rem; }
+.song-row, .song-player, .song-slot { display: grid; gap: 10px; justify-items: start; min-width: 0; }
+.song-note { margin: 0; color: var(--color-on-surface-variant); font-size: .875rem; }
+.song-link { color: var(--color-primary); font-size: .875rem; font-weight: 500; }
+
+/* Owner editor. Selectors are scoped under .song-editor so the generic profile-screen control rules do not
+   restyle buttons, rows or headings; the card follows the optional profile-question entry. */
+.song-editor { display: grid; gap: 14px; }
+.song-editor.home-card { margin-block: 16px; }
+.song-editor h3 { margin: 0; font-family: var(--font-display); font-size: var(--type-section-title-size); line-height: var(--type-section-title-line-height); font-weight: 400; }
 .song-editor p { margin: 0; }
-.song-form { display: grid; gap: 10px; min-width: 0; }
-.song-form label { display: grid; gap: 6px; }
-.song-form input { font: inherit; padding: 10px 12px; border: 1px solid var(--color-outline); border-radius: var(--radius-row); background: var(--color-surface); color: var(--color-on-surface); min-width: 0; }
-/* Only the result list scrolls; rows stay compact and the candidate area sits below it. */
-.song-results { list-style: none; margin: 0; padding: 4px; display: grid; gap: 4px; max-height: min(18rem, 45vh); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--color-outline-variant); border-radius: var(--radius-row); }
-.song-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 6px 8px; font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: var(--radius-row); cursor: pointer; }
-.song-option:hover:not(:disabled) { background: var(--color-surface-variant); }
-.song-option:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 1px; }
-.song-option[aria-pressed="true"] { border-color: var(--color-primary); background: var(--color-primary-container); color: var(--color-on-primary-container); }
-.song-check { flex: none; width: 1.25rem; text-align: center; font-weight: 700; }
-.song-candidate { padding: 12px; border: 1px solid var(--color-outline-variant); border-radius: var(--radius-row); background: var(--color-surface-variant); }
-/* Official visible player: at least 200x200, up to 480x270, never wider than its container. */
-.song-player iframe { display: block; width: 100%; max-width: 480px; min-width: 200px; aspect-ratio: 16 / 9; min-height: 200px; height: auto; border: 0; }
+.song-editor .song-description { color: var(--color-on-surface-variant); }
+.song-editor .song-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.song-editor .login-button { margin: 0; padding: 10px 20px; min-height: var(--control-min-height); border-radius: var(--radius-button); font-size: .875rem; font-weight: 500; }
+.song-editor .login-primary { background: var(--color-primary); color: var(--color-on-primary); border: 1px solid var(--color-primary); }
+.song-editor .login-outlined { background: transparent; color: var(--color-primary); border: 1px solid var(--color-outline); }
+.song-editor .login-primary:disabled { background: color-mix(in srgb, var(--color-on-surface) 12%, transparent); color: color-mix(in srgb, var(--color-on-surface) 38%, transparent); border-color: transparent; opacity: 1; }
+.song-editor .song-saved { display: grid; gap: 12px; padding: 12px; border-radius: var(--radius-row); background: var(--color-surface-variant); }
+.song-editor .song-form { display: grid; gap: 12px; min-width: 0; }
+.song-editor .song-form label { display: grid; gap: 6px; margin: 0; font-size: .9375rem; font-weight: 500; }
+.song-editor .song-form input { width: 100%; box-sizing: border-box; min-height: var(--control-min-height); font-weight: 400; }
+.song-editor .song-results-block { display: grid; gap: 6px; }
+/* Only the result list scrolls; rows stay compact and the candidate slot sits below it. */
+.song-editor .song-results { list-style: none; margin: 0; padding: 4px; display: grid; gap: 2px; max-height: min(18rem, 45vh); overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--color-outline-variant); border-radius: var(--radius-row); background: var(--color-surface); }
+.song-editor .song-option { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 56px; margin: 0; padding: 6px 10px; font: inherit; color: var(--color-on-surface); background: transparent; border: 1px solid transparent; border-radius: var(--radius-row); cursor: pointer; text-align: start; }
+.song-editor .song-option:hover:not(:disabled) { background: var(--color-surface-variant); }
+.song-editor .song-option:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.song-editor .song-option[aria-pressed="true"] { border-color: var(--color-primary); background: var(--color-primary-container); color: var(--color-on-primary-container); }
+.song-editor .song-option[aria-pressed="true"] .song-text > span { color: inherit; }
+.song-editor .song-check { flex: none; width: 1.25rem; text-align: center; font-weight: 700; color: var(--color-primary); }
+.song-editor .song-candidate { display: grid; gap: 12px; padding: 12px; border: 1px solid var(--color-outline-variant); border-inline-start: 4px solid var(--color-primary); border-radius: var(--radius-row); background: var(--color-surface-variant); min-width: 0; }
+.song-editor .song-candidate-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.song-editor [role=alert] .login-button { margin-inline-start: 8px; padding: 6px 14px; min-height: 36px; }
+
+/* Official visible player: at least 200x200, up to 480x270, never wider than its container. The candidate
+   slot keeps the same frame while the selection changes. */
+.song-player iframe, .song-frame { display: block; width: 100%; max-width: 480px; min-width: 200px; aspect-ratio: 16 / 9; min-height: 200px; height: auto; border: 0; box-sizing: border-box; }
+.song-frame { border-radius: var(--radius-row); overflow: hidden; background: var(--color-surface); }
+.song-frame iframe { display: block; width: 100%; height: 100%; border: 0; }
+.song-frame-empty { display: grid; place-items: center; height: 100%; padding: 12px; text-align: center; color: var(--color-on-surface-variant); border: 1px dashed var(--color-outline-variant); border-radius: var(--radius-row); box-sizing: border-box; }
+@media (min-width: 720px) { .song-editor .song-candidate { grid-template-columns: minmax(0, 1fr) minmax(0, 480px); align-items: start; } .song-editor .song-candidate-head { flex-direction: column; align-items: flex-start; } }

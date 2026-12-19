@@ -2,15 +2,21 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { ApiError } from '../../auth/api';
 import type { SessionController } from '../../auth/session';
 import { lookupMode, lookupMusic, readMusic, writeMusic, type Song } from './api';
+import { retryAfter } from './retryTime';
 
 export type MusicOwner = NonNullable<Awaited<ReturnType<typeof readMusic>>>;
 export type SongPhase = '' | 'read' | 'search' | 'resolve' | 'save' | 'remove';
 
-export function musicMessage(error: unknown) {
+const dailyLimits = new Set(['MUSIC_DAILY_LIMIT', 'MUSIC_PROVIDER_QUOTA']);
+
+export function musicMessage(error: unknown, operation: 'search' | 'resolve' | 'other' = 'other') {
   const status = error instanceof ApiError ? error.status : 0;
-  if (status === 429) return error instanceof ApiError && error.retryAfterSeconds !== undefined
-    ? `Se alcanzó el límite de solicitudes. Reintentá en ${error.retryAfterSeconds} segundos.`
-    : 'Se alcanzó el límite de solicitudes. Intentá más tarde.';
+  if (error instanceof ApiError && status === 429) {
+    const when = retryAfter(error.retryAfterSeconds);
+    if (dailyLimits.has(error.code) && operation === 'search') return `Se alcanzó el límite diario de búsquedas y no hay resultados guardados para esta búsqueda. Podés volver a buscar ${when}. Mientras tanto, pegá el enlace de YouTube de la canción.`;
+    if (dailyLimits.has(error.code)) return `Se alcanzó el límite diario de consultas a YouTube. Podés reintentar ${when}.`;
+    return `Hiciste muchas solicitudes seguidas. Reintentá ${when}.`;
+  }
   if (status === 503) return 'YouTube no está disponible. Intentá más tarde.';
   if ([400, 404, 422].includes(status)) return 'No encontramos una canción disponible. Probá con otra.';
   return 'No pudimos completar la solicitud. Revisá tu conexión.';
@@ -33,7 +39,6 @@ export interface FavoriteSongState {
   needsRead: boolean;
   readError: string;
   error: string;
-  notice: string;
   phase: SongPhase;
   editing: boolean;
   input: string;
@@ -44,7 +49,7 @@ export interface FavoriteSongState {
 }
 
 const fresh = (identity: string): FavoriteSongState => ({
-  identity, settled: false, owner: null, needsRead: true, readError: '', error: '', notice: '', phase: '',
+  identity, settled: false, owner: null, needsRead: true, readError: '', error: '', phase: '',
   editing: false, input: '', rows: null, candidate: null, confirmed: 0,
 });
 const denied = (failure: unknown) => failure instanceof ApiError && (failure.kind === 'authorization' || [401, 403].includes(failure.status));
@@ -141,7 +146,8 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
     if (!state || !canLookup || !owns(state.identity) || owned.lookup || owned.write) return;
     const id = state.identity, request = new AbortController();
     owned.lookup = request;
-    update(id, () => ({ phase: mode as 'search' | 'resolve', rows: null, candidate: null, error: '', notice: '' }));
+    // The previous results and selection stay until this lookup answers; only results replace results.
+    update(id, () => ({ phase: mode as 'search' | 'resolve', error: '' }));
     const current = () => owns(id) && owned.lookup === request && !request.signal.aborted;
     try {
       const results = await lookupMusic(controller, request.signal, mode as 'search' | 'resolve', value);
@@ -149,7 +155,7 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
       update(id, () => ({ phase: '', rows: results, error: results.length ? '' : 'No encontramos resultados. Probá con otro término o enlace.' }));
     } catch (failure) {
       if (!current()) return;
-      update(id, () => ({ phase: '', error: musicMessage(failure) }));
+      update(id, () => ({ phase: '', error: musicMessage(failure, mode as 'search' | 'resolve') }));
       owned.lookup = null;
       // Availability may have changed (quota, disabled feature): revalidate without blocking the section.
       void read(id, 'silent');
@@ -165,7 +171,7 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
     const id = state.identity, request = new AbortController();
     owned.read?.abort(); owned.read = null; owned.serial++;
     owned.write = request;
-    update(id, () => ({ phase: song ? 'save' : 'remove', error: '', notice: '' }));
+    update(id, () => ({ phase: song ? 'save' : 'remove', error: '' }));
     let failure: unknown = null;
     try { await writeMusic(controller, request.signal, song); }
     catch (error) { failure = error ?? new Error('write'); }
@@ -180,7 +186,7 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
         phase: '', settled: true, owner: data, needsRead: false, readError: '',
         ...(!data?.enabled && song ? { editing: false, rows: null, candidate: null, input: '' } : {}),
         ...(applied
-          ? { editing: false, rows: null, candidate: null, input: '', error: '', notice: song ? 'Canción guardada.' : 'Canción quitada.', confirmed: previous.confirmed + 1 }
+          ? { editing: false, rows: null, candidate: null, input: '', error: '', confirmed: previous.confirmed + 1 }
           : { error: failure ? musicMessage(failure) : 'No pudimos confirmar el cambio. Revisá la canción guardada.' }),
       }));
     } catch (readFailure) {
@@ -196,10 +202,11 @@ export function useFavoriteSong(controller: SessionController, { enabled, foregr
   const edit = (editing: boolean) => {
     if (!state || busy) return;
     // Closing the editor deliberately discards the unsaved lookup draft; the saved song is untouched.
-    update(state.identity, () => editing ? { editing, error: '', notice: '' } : { editing, input: '', rows: null, candidate: null, error: '' });
+    update(state.identity, () => editing ? { editing, error: '' } : { editing, input: '', rows: null, candidate: null, error: '' });
   };
-  const setInput = (input: string) => { if (state && !busy) update(state.identity, () => ({ input, rows: null, candidate: null, error: '' })); };
-  const select = (candidate: Song) => { if (state && !busy && state.rows?.some(row => row.videoId === candidate.videoId)) update(state.identity, () => ({ candidate, notice: '' })); };
+  // Typing keeps the last results and selection visible; a new submitted lookup replaces them.
+  const setInput = (input: string) => { if (state && !busy) update(state.identity, () => ({ input })); };
+  const select = (candidate: Song) => { if (state && !busy && state.rows?.some(row => row.videoId === candidate.videoId)) update(state.identity, () => ({ candidate })); };
 
   return {
     state,

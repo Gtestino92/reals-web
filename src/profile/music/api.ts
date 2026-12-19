@@ -22,7 +22,7 @@ export async function readMusic(controller: SessionController, signal: AbortSign
     if (!object(raw) || typeof raw.enabled !== 'boolean' || typeof raw.searchAvailable !== 'boolean') throw new ApiError('invalid');
     return { enabled: raw.enabled, searchAvailable: raw.searchAvailable, favoriteSong: parseSong(raw.favoriteSong),
       searchUnavailableReason: typeof raw.searchUnavailableReason === 'string' ? raw.searchUnavailableReason.trim() : '',
-      retryAt: typeof raw.retryAt === 'string' && Number.isFinite(Date.parse(raw.retryAt)) ? new Date(raw.retryAt).toLocaleString('es-AR') : null };
+      retryAt: typeof raw.retryAt === 'string' && Number.isFinite(Date.parse(raw.retryAt)) ? Date.parse(raw.retryAt) : null };
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return null;
     throw error;
