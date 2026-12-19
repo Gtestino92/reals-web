@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '../auth/api';
+import { ChatSession } from './ChatSession';
 import { FirstChat } from './FirstChat';
 import { parseChat } from './contracts';
 import { readSongDismissals } from './FavoriteSongDisclosure';
@@ -265,4 +266,107 @@ it('withdraws the song when the session account no longer matches', async () => 
   controller.snapshot = { ...controller.snapshot, account: { id: 'other', status: 'ACTIVE' } };
   view.rerender(element());
   expect(disclosure()).toBeNull();
+});
+
+/** Defers the next history read, so the chat GET has settled while downstream reads are still pending. */
+const holdMessages = () => {
+  const base = vi.mocked(controller.request).getMockImplementation()!;
+  const held = deferred<unknown>();
+  vi.mocked(controller.request).mockImplementation((path, signal, method, body, observe) => {
+    if (!path.startsWith('/chats/c/messages?')) return base(path, signal, method, body, observe);
+    vi.mocked(controller.request).mockImplementation(base);
+    return held.promise.then(() => [...messages]);
+  });
+  return held;
+};
+
+it('withdraws an omitted or replaced song as soon as the chat GET settles, before slower downstream reads', async () => {
+  chat.favoriteSong = song;
+  mount(); await ready();
+  fireEvent.click(toggle()!);
+  chat.favoriteSong = replacement;
+  let held = holdMessages();
+  await refresh();
+  await waitFor(() => expect(disclosure()).toBeNull());
+  // The replacement is granted only by the completed foreground snapshot, collapsed.
+  await act(async () => { held.resolve(null); });
+  await waitFor(() => expect(toggle()).toHaveAttribute('aria-expanded', 'false'));
+  fireEvent.click(toggle()!);
+  expect(screen.getByText('Otro')).toBeVisible();
+  delete chat.favoriteSong;
+  held = holdMessages();
+  await refresh();
+  await waitFor(() => expect(disclosure()).toBeNull());
+  await act(async () => { held.resolve(null); });
+  expect(disclosure()).toBeNull();
+});
+
+it('keeps the same song in place while downstream reads are pending', async () => {
+  chat.favoriteSong = song;
+  mount(); await ready();
+  const button = toggle()!;
+  fireEvent.click(button);
+  const held = holdMessages();
+  await refresh();
+  await waitFor(() => expect(vi.mocked(controller.request).mock.calls.some(([path]) => path.startsWith('/chats/c/messages?'))).toBe(true));
+  expect(toggle()).toBe(button);
+  await act(async () => { held.resolve(null); });
+  expect(toggle()).toBe(button);
+  expect(button).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('clears the song on pagehide and a response started before it cannot restore it', async () => {
+  chat.favoriteSong = song;
+  mount(); await ready();
+  fireEvent.click(toggle()!);
+  const base = vi.mocked(controller.request).getMockImplementation()!;
+  const stale = deferred<unknown>();
+  vi.mocked(controller.request).mockImplementation((path, signal, method, body, observe) =>
+    path === '/matches/m/chat' ? stale.promise : base(path, signal, method, body, observe));
+  await refresh();
+  fireEvent(window, new Event('pagehide'));
+  expect(disclosure()).toBeNull();
+  vi.mocked(controller.request).mockImplementation(base);
+  await act(async () => { stale.resolve(structuredClone(chat)); });
+  expect(disclosure()).toBeNull();
+  // Returning to the page needs a fresh foreground snapshot, and it comes back collapsed.
+  visibility('hidden'); visibility('visible');
+  await waitFor(() => expect(toggle()).toHaveAttribute('aria-expanded', 'false'));
+});
+
+it('drops retained song metadata from the session on restriction, pagehide and disposal', async () => {
+  const songOf = (session: ChatSession) => session.getSnapshot().chat?.favoriteSong;
+  chat.favoriteSong = song;
+  const session = new ChatSession(controller, 'm', 'c', 'me', vi.fn());
+  session.start();
+  await session.refresh();
+  expect(songOf(session)).toEqual(song);
+  // Confirmed restriction during a later read withdraws it at once, before the snapshot completes.
+  const held = holdMessages();
+  const base = vi.mocked(controller.request).getMockImplementation()!;
+  vi.mocked(controller.request).mockImplementation((path, signal, method, body, observe) => {
+    if (path.startsWith('/chats/c/messages?')) observe?.('RESTRICTED');
+    return base(path, signal, method, body, observe);
+  });
+  const reading = session.refresh();
+  await waitFor(() => expect(songOf(session)).toBeUndefined());
+  held.resolve(null);
+  await reading;
+  expect(songOf(session)).toBeUndefined();
+  await session.refresh();
+  expect(songOf(session)).toBeUndefined();
+  session.dispose();
+
+  access = 'ALLOWED';
+  vi.mocked(controller.request).mockImplementation(base);
+  const hidden = new ChatSession(controller, 'm', 'c', 'me', vi.fn());
+  hidden.start();
+  await hidden.refresh();
+  expect(songOf(hidden)).toEqual(song);
+  hidden.concealContacts();
+  expect(songOf(hidden)).toBeUndefined();
+  await hidden.refresh();
+  expect(songOf(hidden)).toEqual(song);
+  hidden.dispose();
+  expect(songOf(hidden)).toBeUndefined();
 });
