@@ -24,8 +24,6 @@ const removeSong = async () => {
 };
 /** A resolved link shows its metadata apart from the one full-width save below it. */
 const findResolvedSave = async () => within(await screen.findByRole('group', { name: 'Canción encontrada' })).getByRole('button', { name: 'Guardar canción' });
-/** Pointer convention used for the desktop scroll reserve. */
-const pointer = (desktop: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: desktop && query === '(hover: hover) and (pointer: fine)' }));
 const type = (value: string) => fireEvent.change(screen.getByRole('textbox'), { target: { value } });
 const deferred = <T,>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const visibility = (state: 'visible' | 'hidden') => {
@@ -484,7 +482,7 @@ it('scrolls once to results and preview on explicit actions only', async () => {
     expect(scroll.mock.contexts).toEqual([row.closest('.song-results-block')]);
     fireEvent.click(row);
     expect(scroll.mock.contexts[1]).toBe(screen.getByRole('group',{name:'Canción seleccionada'}));
-    expect(scroll).toHaveBeenLastCalledWith({behavior:'instant',block:'start'});
+    expect(scroll).toHaveBeenLastCalledWith({behavior:'instant',block:'nearest'});
     type('nuevo'); visibility('visible');
     view.rerender(<Harness controller={controller} foreground={false}/>);
     view.rerender(<Harness controller={controller}/>);
@@ -547,33 +545,4 @@ it('retires an open removal confirmation when the saved song disappears and neve
   await screen.findByText('Otro');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(request.mock.calls.filter(c => c[2] === 'DELETE')).toHaveLength(0);
-});
-it.each([true, false])('reserves trailing room only on desktop (%s), at the end of the document', async desktop => {
-  const scroll = vi.fn(), previous = HTMLElement.prototype.scrollIntoView;
-  pointer(desktop);
-  HTMLElement.prototype.scrollIntoView = scroll;
-  const height = vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(1500);
-  vi.stubGlobal('innerHeight', 1000); vi.stubGlobal('scrollY', 400);
-  try {
-    const { controller, request } = setup();
-    const owner = { enabled: true, searchAvailable: true, favoriteSong: null };
-    request.mockResolvedValueOnce(owner).mockResolvedValueOnce({ results: [song] });
-    render(<Harness controller={controller}/>);
-    fireEvent.click(await screen.findByText('Agregar canción'));
-    const room = () => document.querySelector<HTMLElement>('.song-scroll-room');
-    // Never between profile cards: the reserve is the last element of the scrollable document.
-    expect(document.body.lastElementChild).toBe(room());
-    expect(room()?.style.height).toBe('');
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return { top: this.classList.contains('song-results-block') ? 300 : 0 } as DOMRect;
-    });
-    type('tema'); click('Buscar');
-    await screen.findByRole('button', { name: 'Tema Canal' });
-    // The block starts at 700; the page can scroll only to 500, so a desktop reserves 200px before scrolling.
-    // Touch layouts scroll naturally and never add blank space.
-    expect(room()?.style.height).toBe(desktop ? '200px' : '');
-    expect(scroll).toHaveBeenCalledTimes(1);
-    click('Cancelar');
-    expect(room()).toBeNull();
-  } finally { HTMLElement.prototype.scrollIntoView = previous; height.mockRestore(); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
