@@ -163,6 +163,11 @@ it('retains confirmed music through optional read failure and withdraws it on di
   request.mockImplementation((path, signal) => path.endsWith('/favorite-song') ? Promise.resolve({enabled:true, searchAvailable:true, favoriteSong:{ videoId:'abcdefghijk', title:'Tema', channelTitle:'Canal', watchUrl:'https://www.youtube.com/watch?v=abcdefghijk', thumbnailUrl:null, embeddable:true }}) : base(path,signal));
   render(<MyProfilePreview controller={controller} onBack={()=>{}}/>);
   const row = await screen.findByText('Tema');
+  // The owner's own preview is compact metadata: no embedded player or player control.
+  expect(row.closest('section')).toHaveClass('visual-insert');
+  expect(screen.getByRole('link', { name: 'Abrir en YouTube' })).toHaveAttribute('href', 'https://www.youtube.com/watch?v=abcdefghijk');
+  expect(screen.queryByRole('button', { name: 'Ver vista previa' })).toBeNull();
+  expect(document.querySelector('iframe')).toBeNull();
   request.mockImplementation((path, signal) => path.endsWith('/favorite-song') ? Promise.reject(new Error('offline')) : base(path,signal));
   await act(async()=>document.dispatchEvent(new Event('visibilitychange')));
   expect(row).toBeVisible();

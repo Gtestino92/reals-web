@@ -1,17 +1,30 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '../../auth/api';
+import type { SessionController } from '../../auth/session';
 import { setup } from '../../scheduling/fixtures';
 import { visualProfile } from '../../visual/fixtures';
 import { parseVisualProfile } from '../../visual/contracts';
 import { FavoriteSongEditor } from './FavoriteSongEditor';
 import { lookupMode, parseSong, type Song } from './api';
-import { SongRow } from './SongRow';
+import { SongPlayer, SongRow } from './SongRow';
+import { useFavoriteSong } from './useFavoriteSong';
 
 const song: Song = { videoId: 'abcdefghijk', title: 'Tema', channelTitle: 'Canal', watchUrl: 'https://www.youtube.com/watch?v=abcdefghijk', thumbnailUrl: null, embeddable: true };
+const other: Song = { ...song, videoId: 'bcdefghijkl', title: 'Otro', watchUrl: 'https://www.youtube.com/watch?v=bcdefghijkl' };
 const path = '/me/profile/favorite-song';
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (value: string) => fireEvent.change(screen.getByRole('textbox'), { target: { value } });
+const deferred = <T,>() => { let resolve!: (value: T) => void, reject!: (error: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
+const visibility = (state: 'visible' | 'hidden') => {
+  const spy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+  fireEvent(document, new Event('visibilitychange')); spy.mockRestore();
+};
+
+function Harness({ controller, foreground = true }: { controller: SessionController; foreground?: boolean }) {
+  const model = useFavoriteSong(controller, { enabled: true, foreground });
+  return <>{model.initialPending && <p>Cargando perfil…</p>}{foreground && <FavoriteSongEditor model={model}/>}</>;
+}
 
 it('validates optional metadata and links independently of profile access', () => {
   for (const raw of [undefined, null, {}, { ...song, watchUrl: 'https://other.test' }]) {
@@ -21,111 +34,256 @@ it('validates optional metadata and links independently of profile access', () =
   for (const input of ['https://evil.test', song.watchUrl + '&v=abcdefghijk', 'https://youtube.com:443/watch?v=abcdefghijk', 'https://user@youtu.be/abcdefghijk']) expect(lookupMode(input)).toBe('invalid');
   for (const input of [song.watchUrl, 'https://music.youtube.com/watch?v=abcdefghijk', 'https://youtu.be/abcdefghijk', 'https://youtube.com/shorts/abcdefghijk']) expect(lookupMode(input)).toBe('resolve');
 });
-it('loads the player on demand and disposes it on hide, preserving the external link', () => {
-  const view = render(<SongRow song={song}/>);
+it('opens the official player only on request and disposes it on hide and pagehide', () => {
+  render(<SongPlayer song={song}/>);
   expect(document.querySelector('iframe')).toBeNull();
-  click('Ver reproductor');
-  expect(screen.getByTitle('YouTube · Tema')).toHaveAttribute('src', 'https://www.youtube.com/embed/abcdefghijk?end=30');
-  const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-  fireEvent(document, new Event('visibilitychange')); hidden.mockRestore();
+  click('Ver vista previa');
+  const frame = screen.getByTitle('Vista previa de YouTube: Tema');
+  expect(frame).toHaveAttribute('src', 'https://www.youtube.com/embed/abcdefghijk?end=30&playsinline=1');
+  expect(frame).toHaveAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+  expect(frame.getAttribute('src')).not.toContain('autoplay');
+  expect(screen.getByText(/no un clip de audio/)).toBeVisible();
+  visibility('hidden');
   expect(document.querySelector('iframe')).toBeNull();
-  view.rerender(<SongRow song={{ ...song, embeddable: false }}/>);
+  click('Ver vista previa'); fireEvent(window, new Event('pagehide'));
+  expect(document.querySelector('iframe')).toBeNull();
+  visibility('visible');
+  expect(document.querySelector('iframe')).toBeNull();
+});
+it('keeps the external link and offers no player when playback is not authorized or embeddable', () => {
+  const view = render(<SongRow song={song} playable={false}/>);
   expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByRole('link', { name: 'Abrir en YouTube' })).toHaveAttribute('href', song.watchUrl);
+  view.rerender(<SongRow song={{ ...song, embeddable: false }} playable/>);
+  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.getByText(/vista previa no está disponible/)).toBeVisible();
   expect(screen.getByRole('link')).toHaveAttribute('href', song.watchUrl);
 });
-it.each(['search','resolve'])('requires explicit %s, selection and save and reconciles writes by GET', async mode => {
+it.each(['search', 'resolve'])('requires explicit %s, row selection and a separate save, reconciling writes by GET', async mode => {
   const { controller, request } = setup();
   let favoriteSong: Song | null = null;
   request.mockImplementation(async (url, _, method) => {
-    if (url.endsWith('/search')) return { results: [song] };
+    if (url.endsWith('/search')) return { results: [song, other] };
     if (url.endsWith('/resolve')) return song;
     if (method === 'PUT' || method === 'DELETE') { favoriteSong = method === 'PUT' ? song : null; return undefined; }
     return { enabled: true, searchAvailable: mode === 'search', favoriteSong };
   });
-  render(<FavoriteSongEditor controller={controller}/>);
-  fireEvent.click(await screen.findByText('Agregar canción'));
+  render(<Harness controller={controller}/>);
+  click(await screen.findByText('Agregar canción').then(b => b.textContent!));
   const input = mode === 'search' ? 'tema' : song.watchUrl;
   type(input); expect(request).toHaveBeenCalledTimes(1);
   click(mode === 'search' ? 'Buscar' : 'Consultar enlace');
-  fireEvent.click(await screen.findByText('Elegir Tema'));
+  const row = await screen.findByRole('button', { name: 'Tema Canal' });
+  expect(screen.getAllByRole('listitem')).toHaveLength(mode === 'search' ? 2 : 1);
+  expect(row).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: 'Guardar canción' })).toBeNull();
+  fireEvent.click(row);
+  expect(row).toHaveAttribute('aria-pressed', 'true');
   expect(request).toHaveBeenCalledTimes(2);
-  expect(request.mock.calls[1]?.slice(2)).toEqual(['POST', mode === 'search' ? {query:input} : {url:input}]);
+  expect(request.mock.calls[1]?.slice(2)).toEqual(['POST', mode === 'search' ? { query: input } : { url: input }]);
+  const candidate = screen.getByRole('group', { name: 'Canción seleccionada' });
+  expect(candidate).toHaveTextContent('Tema');
+  click('Ver vista previa');
+  expect(document.querySelectorAll('iframe')).toHaveLength(1);
+  expect(screen.getByRole('list').querySelector('iframe')).toBeNull();
+  if (mode === 'search') {
+    fireEvent.click(screen.getByRole('button', { name: 'Otro Canal' }));
+    expect(document.querySelector('iframe')).toBeNull();
+    expect(screen.getAllByRole('group', { name: 'Canción seleccionada' })).toHaveLength(1);
+    fireEvent.click(row);
+  }
   click('Guardar canción');
-  await screen.findByText('Reemplazar canción');
+  expect(await screen.findByRole('status')).toHaveTextContent('Canción guardada.');
+  expect(screen.getByRole('heading', { name: 'Canción favorita' })).toHaveFocus();
   expect(request.mock.calls[2]?.slice(2)).toEqual(['PUT', { videoId: song.videoId }]);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(screen.queryByText('Ver vista previa')).toBeNull();
   click('Quitar canción'); await screen.findByText('Agregar canción');
   expect(request.mock.calls.map(c => c[0])).toEqual([path, path + '/' + mode, path, path, path, path]);
 });
+it('keeps one stable removal phase until the reconciling GET installs the empty state', async () => {
+  const { controller, request } = setup();
+  const write = deferred<undefined>(), read = deferred<unknown>();
+  request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: song })
+    .mockReturnValueOnce(write.promise).mockReturnValueOnce(read.promise);
+  render(<Harness controller={controller}/>);
+  click((await screen.findByText('Quitar canción')).textContent!);
+  const phase = () => {
+    expect(screen.getByText('Tema')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Quitando canción…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reemplazar canción' })).toBeDisabled();
+    expect(screen.queryByText('Agregar canción')).toBeNull();
+    expect(screen.queryByText(/Guardando/)).toBeNull();
+  };
+  phase();
+  await act(async () => write.resolve(undefined));
+  phase();
+  fireEvent.click(screen.getByRole('button', { name: 'Quitando canción…' }));
+  await act(async () => read.resolve({ enabled: true, searchAvailable: true, favoriteSong: null }));
+  expect(screen.queryByText('Tema')).toBeNull();
+  expect(screen.getByText('Agregar canción')).toBeEnabled();
+  expect(screen.getByRole('status')).toHaveTextContent('Canción quitada.');
+  expect(request.mock.calls.filter(c => c[2] === 'DELETE')).toHaveLength(1);
+});
+it('keeps the confirmed song and draft when a save fails definitively', async () => {
+  const { controller, request } = setup();
+  const owner = { enabled: true, searchAvailable: true, favoriteSong: song };
+  request.mockResolvedValueOnce(owner).mockResolvedValueOnce({ results: [other] })
+    .mockRejectedValueOnce(new ApiError('backend', 422, 'SONG_UNAVAILABLE')).mockResolvedValueOnce(owner);
+  render(<Harness controller={controller}/>);
+  click((await screen.findByText('Reemplazar canción')).textContent!);
+  type('otro'); click('Buscar');
+  fireEvent.click(await screen.findByRole('button', { name: 'Otro Canal' }));
+  click('Guardar canción');
+  expect(await screen.findByRole('alert')).toHaveTextContent('No encontramos una canción disponible');
+  expect(screen.getByText('Tema')).toBeVisible();
+  expect(screen.getByRole('textbox')).toHaveValue('otro');
+  expect(screen.getByRole('button', { name: 'Otro Canal' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Guardar canción' })).toBeEnabled();
+  expect(request.mock.calls.filter(c => c[2] === 'PUT')).toHaveLength(1);
+});
 it('keeps disabled owner access delete-only and fences uncertain writes until GET succeeds', async () => {
-  const {controller, request} = setup();
-  const owner = {enabled:false, searchAvailable:false, favoriteSong:song};
+  const { controller, request } = setup();
+  const owner = { enabled: false, searchAvailable: false, favoriteSong: song };
   request.mockResolvedValueOnce(owner).mockRejectedValueOnce(new ApiError('network')).mockRejectedValueOnce(new ApiError('network')).mockResolvedValueOnce(owner);
-  render(<FavoriteSongEditor controller={controller}/>);
+  render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Quitar canción'));
-  await screen.findByRole('alert');
+  await screen.findByText(/No pudimos confirmar el resultado/);
+  expect(screen.getByText('Tema')).toBeVisible();
   expect(screen.getByText('Quitar canción')).toBeDisabled();
-  expect(screen.queryByText('Ver reproductor')).toBeNull();
+  expect(screen.queryByText('Reemplazar canción')).toBeNull();
+  expect(screen.queryByText('Ver vista previa')).toBeNull();
   click('Actualizar canción');
   await waitFor(() => expect(screen.getByText('Quitar canción')).toBeEnabled());
   expect(request.mock.calls.filter(c => c[2] === 'DELETE')).toHaveLength(1);
 });
-it('ignores a late provider response after resume and keeps the draft', async () => {
-  const {controller, request} = setup();
-  const owner = {enabled:true, searchAvailable:true, favoriteSong:null};
-  let complete!: (value:unknown) => void;
-  request.mockResolvedValue(owner).mockResolvedValueOnce(owner).mockReturnValueOnce(new Promise(resolve => {complete = resolve;}));
-  render(<FavoriteSongEditor controller={controller}/>);
-  fireEvent.click(await screen.findByText('Agregar canción')); type('draft'); click('Buscar');
-  fireEvent(document, new Event('visibilitychange'));
-  expect(request.mock.calls[1]?.[1].aborted).toBe(true);
-  await act(async () => complete({results:[song]}));
-  expect(screen.getByRole('textbox')).toHaveValue('draft');
-  expect(screen.queryByText('Elegir Tema')).toBeNull();
+it('revalidates silently on a healthy tab return, retaining DOM, drafts, selection and enabled controls', async () => {
+  const { controller, request } = setup();
+  const owner = { enabled: true, searchAvailable: true, favoriteSong: song };
+  const resume = deferred<unknown>();
+  request.mockResolvedValueOnce(owner).mockResolvedValueOnce({ results: [song, other] }).mockReturnValueOnce(resume.promise);
+  render(<Harness controller={controller}/>);
+  click((await screen.findByText('Reemplazar canción')).textContent!);
+  type('tema'); click('Buscar');
+  fireEvent.click(await screen.findByRole('button', { name: 'Otro Canal' }));
+  const input = screen.getByRole('textbox'); input.focus();
+  const save = screen.getByRole('button', { name: 'Guardar canción' });
+  visibility('hidden'); visibility('visible');
+  expect(request).toHaveBeenCalledTimes(3);
+  const check = () => {
+    expect(screen.getByRole('textbox')).toBe(input);
+    expect(input).toHaveFocus(); expect(input).toHaveValue('tema'); expect(input).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Guardar canción' })).toBe(save);
+    expect(save).toBeEnabled(); expect(screen.getByText('Quitar canción')).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Otro Canal' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.queryByRole('status')).toBeNull(); expect(screen.queryByText('Cargando perfil…')).toBeNull();
+  };
+  check();
+  visibility('visible');
+  expect(request).toHaveBeenCalledTimes(3);
+  await act(async () => resume.resolve(owner));
+  check();
 });
-
-
+it('retains the snapshot on failed revalidation and blocks writes until a GET succeeds', async () => {
+  const { controller, request } = setup();
+  const owner = { enabled: true, searchAvailable: true, favoriteSong: song };
+  request.mockResolvedValueOnce(owner).mockRejectedValueOnce(new ApiError('network')).mockResolvedValueOnce(owner);
+  render(<Harness controller={controller}/>);
+  await screen.findByText('Tema');
+  visibility('visible');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Se muestra la última versión confirmada');
+  expect(screen.getByText('Tema')).toBeVisible();
+  expect(screen.getByText('Quitar canción')).toBeDisabled();
+  click('Actualizar canción');
+  await waitFor(() => expect(screen.getByText('Quitar canción')).toBeEnabled());
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+it('rejects an older background GET once a removal supersedes it', async () => {
+  const { controller, request } = setup();
+  const background = deferred<unknown>();
+  request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: song })
+    .mockReturnValueOnce(background.promise).mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: null });
+  render(<Harness controller={controller}/>);
+  await screen.findByText('Tema');
+  visibility('visible');
+  click('Quitar canción');
+  expect(request.mock.calls[1]?.[1].aborted).toBe(true);
+  await screen.findByText('Agregar canción');
+  await act(async () => background.resolve({ enabled: true, searchAvailable: true, favoriteSong: song }));
+  expect(screen.queryByText('Tema')).toBeNull();
+});
+it('reads nothing while not foreground and keeps the boundary pending until the first GET settles', async () => {
+  const { controller, request } = setup();
+  const initial = deferred<unknown>();
+  request.mockReturnValueOnce(initial.promise);
+  const view = render(<Harness controller={controller} foreground={false}/>);
+  expect(request).not.toHaveBeenCalled();
+  view.rerender(<Harness controller={controller}/>);
+  expect(screen.getByText('Cargando perfil…')).toBeVisible();
+  expect(screen.queryByText('Canción favorita')).toBeNull();
+  await act(async () => initial.reject(new ApiError('backend', 500)));
+  expect(screen.queryByText('Cargando perfil…')).toBeNull();
+  expect(screen.getByRole('alert')).toHaveTextContent('No pudimos cargar tu canción favorita.');
+  expect(request).toHaveBeenCalledTimes(1);
+});
+it('retires a lookup on surface exit and ignores its late response while keeping the draft', async () => {
+  const { controller, request } = setup();
+  const owner = { enabled: true, searchAvailable: true, favoriteSong: null };
+  const lookup = deferred<unknown>();
+  request.mockResolvedValueOnce(owner).mockReturnValueOnce(lookup.promise).mockResolvedValue(owner);
+  const view = render(<Harness controller={controller}/>);
+  click((await screen.findByText('Agregar canción')).textContent!); type('draft'); click('Buscar');
+  view.rerender(<Harness controller={controller} foreground={false}/>);
+  expect(request.mock.calls[1]?.[1].aborted).toBe(true);
+  await act(async () => lookup.resolve({ results: [song] }));
+  view.rerender(<Harness controller={controller}/>);
+  expect(await screen.findByRole('textbox')).toHaveValue('draft');
+  expect(screen.queryByRole('button', { name: 'Tema Canal' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Buscar' })).toBeEnabled();
+});
 it.each([429, 503])('isolates lookup failure %i and leaves direct lookup available', async status => {
   const { controller, request } = setup();
-  const owner = {enabled:true, searchAvailable:true, favoriteSong:song};
-  request.mockResolvedValueOnce(owner).mockRejectedValueOnce(new ApiError('backend',status))
-    .mockResolvedValueOnce({...owner, searchAvailable:false}).mockResolvedValueOnce(song);
-  render(<FavoriteSongEditor controller={controller}/>);
+  const owner = { enabled: true, searchAvailable: true, favoriteSong: song };
+  request.mockResolvedValueOnce(owner).mockRejectedValueOnce(new ApiError('backend', status))
+    .mockResolvedValueOnce({ ...owner, searchAvailable: false }).mockResolvedValueOnce(song);
+  render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Reemplazar canción'));
   type('búsqueda'); click('Buscar');
   expect(await screen.findByRole('alert')).toHaveTextContent(status === 429 ? 'límite' : 'YouTube no está disponible');
-  expect(screen.getByText('Buscar')).toBeDisabled();
+  await waitFor(() => expect(screen.getByText('Buscar')).toBeDisabled());
   type(song.watchUrl); click('Consultar enlace');
-  expect(await screen.findByText('Elegir Tema')).toBeEnabled();
+  expect(await screen.findByRole('button', { name: 'Tema Canal' })).toBeEnabled();
   expect(request.mock.calls.filter(c => c[0].endsWith('/search'))).toHaveLength(1);
 });
 it('shows an actionable empty result without changing the saved song', async () => {
   const { controller, request } = setup();
-  request.mockResolvedValueOnce({enabled:true, searchAvailable:true, favoriteSong:song}).mockResolvedValueOnce({results:[]});
-  render(<FavoriteSongEditor controller={controller}/>);
+  request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: song }).mockResolvedValueOnce({ results: [] });
+  render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Reemplazar canción'));
   type('otra'); click('Buscar');
   expect(await screen.findByRole('alert')).toHaveTextContent('No encontramos resultados');
   expect(screen.getByText('Tema')).toBeVisible();
   expect(request).toHaveBeenCalledTimes(2);
 });
-
-it.each(['account','profile','generation','inactive'])('retires the editor and its pending write on %s change', async change => {
-  const {controller, request} = setup();
+it.each(['account', 'profile', 'generation', 'inactive'])('retires the owner and its pending write on %s change', async change => {
+  const { controller, request } = setup();
   const original = controller.snapshot;
   const generation = vi.spyOn(controller, 'sessionGeneration', 'get').mockReturnValue(1);
   let notify = () => {};
-  vi.spyOn(controller,'subscribe').mockImplementation(listener => { notify = listener; return () => {}; });
+  vi.spyOn(controller, 'subscribe').mockImplementation(listener => { notify = listener; return () => {}; });
   let resolve!: () => void;
-  request.mockResolvedValueOnce({enabled:true, searchAvailable:true, favoriteSong:song})
-    .mockReturnValueOnce(new Promise<void>(done => {resolve = done;}))
-    .mockResolvedValue({enabled:true, searchAvailable:true, favoriteSong:null});
-  render(<FavoriteSongEditor controller={controller}/>);
+  request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: song })
+    .mockReturnValueOnce(new Promise<void>(done => { resolve = done; }))
+    .mockResolvedValue({ enabled: true, searchAvailable: true, favoriteSong: null });
+  render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Reemplazar canción')); type('borrador privado');
   click('Quitar canción');
   act(() => {
     if (change === 'generation') generation.mockReturnValue(2);
-    controller.snapshot = {...original, account:{id:change === 'account' ? 'other' : 'me', status:'ACTIVE'},
-      profile:{id:change === 'profile' ? 'other' : 'profile', userId:change === 'account' ? 'other' : 'me', status:change === 'inactive' ? 'INACTIVE' : 'ACTIVE'}};
+    controller.snapshot = { ...original, account: { id: change === 'account' ? 'other' : 'me', status: 'ACTIVE' },
+      profile: { id: change === 'profile' ? 'other' : 'profile', userId: change === 'account' ? 'other' : 'me', status: change === 'inactive' ? 'INACTIVE' : 'ACTIVE' } };
     notify();
   });
   expect(request.mock.calls[1]?.[1].aborted).toBe(true);
@@ -134,39 +292,72 @@ it.each(['account','profile','generation','inactive'])('retires the editor and i
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(screen.queryByText('Tema')).toBeNull();
 });
-it.each(['MUSIC_DAILY_LIMIT','UNRECOGNIZED_REASON'])('localizes search availability reason %s', async reason => {
-  const {controller, request} = setup();
-  request.mockResolvedValue({enabled:true, searchAvailable:false, searchUnavailableReason:reason, favoriteSong:null});
-  render(<FavoriteSongEditor controller={controller}/>);
+it.each(['MUSIC_DAILY_LIMIT', 'UNRECOGNIZED_REASON'])('localizes search availability reason %s', async reason => {
+  const { controller, request } = setup();
+  request.mockResolvedValue({ enabled: true, searchAvailable: false, searchUnavailableReason: reason, favoriteSong: null });
+  render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Agregar canción'));
   expect(screen.getByText(reason === 'MUSIC_DAILY_LIMIT' ? /límite diario/ : /no está disponible en este momento/)).toBeVisible();
   expect(document.body).not.toHaveTextContent(reason);
 });
-
-it.each(['hit','miss'])('permits explicit cache-only search on a cache %s', async outcome => {
-  const {controller, request} = setup();
-  const owner = {enabled:true, searchAvailable:true, searchUnavailableReason:'MUSIC_DAILY_LIMIT', favoriteSong:null};
+it.each(['hit', 'miss'])('permits explicit cache-only search on a cache %s', async outcome => {
+  const { controller, request } = setup();
+  const owner = { enabled: true, searchAvailable: true, searchUnavailableReason: 'MUSIC_DAILY_LIMIT', favoriteSong: null };
   request.mockResolvedValueOnce(owner);
-  if (outcome === 'hit') request.mockResolvedValueOnce({results:[song]});
-  else request.mockRejectedValueOnce(new ApiError('backend',429,'MUSIC_DAILY_LIMIT')).mockResolvedValueOnce(owner).mockResolvedValueOnce(song);
-  render(<FavoriteSongEditor controller={controller}/>);
+  if (outcome === 'hit') request.mockResolvedValueOnce({ results: [song] });
+  else request.mockRejectedValueOnce(new ApiError('backend', 429, 'MUSIC_DAILY_LIMIT')).mockResolvedValueOnce(owner).mockResolvedValueOnce(song);
+  render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Agregar canción'));
   expect(screen.getByText('Se alcanzó el límite diario de búsquedas. Es posible que algunos resultados sigan disponibles. También podés pegar un enlace de YouTube.')).toBeVisible();
   type('tema'); expect(request).toHaveBeenCalledTimes(1); click('Buscar');
   if (outcome === 'miss') {
     expect(await screen.findByRole('alert')).toHaveTextContent('límite');
-    expect(screen.getByText('Buscar')).toBeEnabled();
+    await waitFor(() => expect(screen.getByText('Buscar')).toBeEnabled());
     type(song.watchUrl); click('Consultar enlace');
   }
-  expect(await screen.findByText('Elegir Tema')).toBeVisible();
+  expect(await screen.findByRole('button', { name: 'Tema Canal' })).toBeVisible();
   expect(request.mock.calls.filter(call => call[0].endsWith('/search'))).toHaveLength(1);
 });
 it('clears an existing song while disabled and reconciles the empty 204 by GET', async () => {
-  const {controller,request} = setup();
-  const owner = {enabled:false, searchAvailable:false, favoriteSong:song};
-  request.mockResolvedValueOnce(owner).mockResolvedValueOnce(undefined).mockResolvedValueOnce({...owner,favoriteSong:null});
-  render(<FavoriteSongEditor controller={controller}/>);
+  const { controller, request } = setup();
+  const owner = { enabled: false, searchAvailable: false, favoriteSong: song };
+  request.mockResolvedValueOnce(owner).mockResolvedValueOnce(undefined).mockResolvedValueOnce({ ...owner, favoriteSong: null });
+  render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Quitar canción'));
-  await waitFor(()=>expect(screen.queryByText('Tema')).toBeNull());
-  expect(request.mock.calls.map(([url,,method])=>[url,method ?? 'GET'])).toEqual([[path,'GET'],[path,'DELETE'],[path,'GET']]);
+  await waitFor(() => expect(screen.queryByText('Tema')).toBeNull());
+  expect(request.mock.calls.map(([url, , method]) => [url, method ?? 'GET'])).toEqual([[path, 'GET'], [path, 'DELETE'], [path, 'GET']]);
+});
+it('closes the editor deliberately, discarding only the unsaved draft', async () => {
+  const { controller, request } = setup();
+  request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: song }).mockResolvedValueOnce({ results: [other] });
+  render(<Harness controller={controller}/>);
+  fireEvent.click(await screen.findByText('Reemplazar canción'));
+  type('otro'); click('Buscar');
+  fireEvent.click(await screen.findByRole('button', { name: 'Otro Canal' }));
+  click('Cancelar');
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.getByText('Tema')).toBeVisible();
+  fireEvent.click(screen.getByText('Reemplazar canción'));
+  expect(screen.getByRole('textbox')).toHaveValue('');
+  expect(request).toHaveBeenCalledTimes(2);
+});
+it('completes a save reconciliation after the surface is left and shows the result on return', async () => {
+  const { controller, request } = setup();
+  const reconcile = deferred<unknown>();
+  request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: null }).mockResolvedValueOnce({ results: [song] })
+    .mockResolvedValueOnce(undefined).mockReturnValueOnce(reconcile.promise).mockResolvedValue({ enabled: true, searchAvailable: true, favoriteSong: song });
+  const view = render(<Harness controller={controller}/>);
+  fireEvent.click(await screen.findByText('Agregar canción'));
+  type('tema'); click('Buscar');
+  fireEvent.click(await screen.findByRole('button', { name: 'Tema Canal' }));
+  click('Guardar canción');
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+  view.rerender(<Harness controller={controller} foreground={false}/>);
+  expect(request.mock.calls[3]?.[1].aborted).toBe(false);
+  await act(async () => reconcile.resolve({ enabled: true, searchAvailable: true, favoriteSong: song }));
+  view.rerender(<Harness controller={controller}/>);
+  expect(screen.getByText('Tema')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Quitar canción' })).toBeEnabled();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(request.mock.calls.filter(c => c[2] === 'PUT')).toHaveLength(1);
 });
