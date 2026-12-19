@@ -287,6 +287,8 @@ Ordinary safe-update QA passed (developer-confirmed, 2026-12-12); do not infer t
    - Setup: one tab in a chat with a draft, one in Cuenta, one on login with a typed email.
    - Do: release a new build.
    - Expect: «Hay una nueva versión de Reals…» outside chats; no reload until the user returns to the settled Home or an empty login.
+   - Do: in the Cuenta tab, use «Ir a Inicio para actualizar».
+   - Expect: the same navigation as Back to Home, then one reload once the overview settles; no button on Home itself.
 4. *Hidden and non-owning tabs.*
    - Do: keep one tab hidden and one tab not owning the session.
    - Expect: neither reloads while hidden or not owning.
