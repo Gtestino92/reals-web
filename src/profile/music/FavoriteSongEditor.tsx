@@ -1,4 +1,5 @@
-import { useEffect, useId, useLayoutEffect, useRef } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import '../../auth/sign-out.css';
 import { retryMoment } from './retryTime';
 import { PreviewSlot, SongIdentity, YouTubeLink } from './SongRow';
 import type { FavoriteSongModel, MusicOwner } from './useFavoriteSong';
@@ -14,6 +15,18 @@ function availability(owner: MusicOwner) {
   return 'La búsqueda no está disponible en este momento. Podés pegar el enlace de YouTube de la canción.';
 }
 
+/**
+ * A tall desktop viewport can reach the end of the page before a revealed block reaches the top, so the browser
+ * clamps the scroll and the block stays where it was. Size the empty spacer after the editor to the
+ * missing distance; it is cleared when results and Preview are gone or the editor closes.
+ */
+function reserveScrollRoom(target: HTMLElement, room: HTMLElement) {
+  const reserved = room.offsetHeight, margin = parseFloat(getComputedStyle(target).scrollMarginBlockStart) || 0;
+  const reachable = document.documentElement.scrollHeight - reserved - window.innerHeight;
+  const missing = Math.ceil(target.getBoundingClientRect().top + window.scrollY - margin - reachable);
+  room.style.height = missing > 0 ? missing + 'px' : '';
+}
+
 /** Presentation of the retained owner model from `useFavoriteSong`; it owns no requests. */
 export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
   const { state, busy, mode, canLookup, searchBlocked } = model;
@@ -22,7 +35,7 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
   useEffect(() => {
     if (confirmed !== seen.current) { seen.current = confirmed; heading.current?.focus({ preventScroll: true }); }
   }, [confirmed]);
-  const results = useRef<HTMLDivElement>(null), preview = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null), preview = useRef<HTMLDivElement>(null), scrollRoom = useRef<HTMLDivElement>(null);
   const scrollIntent = useRef<'results' | 'candidate' | null>(null);
   useEffect(() => {
     const clear = () => { scrollIntent.current = null; };
@@ -32,25 +45,43 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
     return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', clear); };
   }, []);
   useLayoutEffect(() => {
+    const room = scrollRoom.current;
+    // The reserve lives only while results or Preview can still be revealed.
+    if (room && !state?.rows?.length && !state?.candidate) room.style.height = '';
     const target = scrollIntent.current === 'results' ? results.current : scrollIntent.current === 'candidate' ? preview.current : null;
     if (target && document.visibilityState === 'visible') {
+      if (room) reserveScrollRoom(target, room);
       target.scrollIntoView?.({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     }
     if (target || state?.error) scrollIntent.current = null;
   });
+  // Removal asks first, following the shared Reals confirmation dialog; only Quitar canción there sends DELETE.
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const removeTrigger = useRef<HTMLButtonElement>(null), removeDialog = useRef<HTMLDialogElement>(null), removeCancel = useRef<HTMLButtonElement>(null);
+  const removeTitle = useId(), removeDescription = useId();
+  const removalOpen = confirmRemoval && !!state?.owner?.favoriteSong;
+  useLayoutEffect(() => {
+    if (!removalOpen) return;
+    const node = removeDialog.current, trigger = removeTrigger.current;
+    node?.showModal(); removeCancel.current?.focus();
+    const back = () => setConfirmRemoval(false);
+    window.addEventListener('popstate', back);
+    // Closing for any reason (including the saved song disappearing) retires the request; it never reopens by itself.
+    return () => { window.removeEventListener('popstate', back); node?.close(); setConfirmRemoval(false); if (trigger?.isConnected) trigger.focus({ preventScroll: true }); };
+  }, [removalOpen]);
   if (!state?.settled) return null;
   const { owner, phase, editing, rows, candidate } = state;
   if (!owner?.enabled && !owner?.favoriteSong && !state.readError) return null;
   const saved = owner?.favoriteSong ?? null;
   const writeBlocked = busy || state.needsRead;
-  return <section className="home-card song-editor" aria-labelledby={headingId} aria-busy={phase === 'save' || phase === 'remove'}>
+  return <><section className="home-card profile-question-entry song-editor" aria-labelledby={headingId} aria-busy={phase === 'save' || phase === 'remove'}>
     <h3 id={headingId} ref={heading} tabIndex={-1}>Canción favorita</h3>
     {!editing && !saved && <p className="song-description">Es opcional y pública. Elegí una canción de YouTube para mostrar en tu perfil.</p>}
     {saved && <div className="song-saved">
       <SongIdentity song={saved}/>
       <div className="song-actions">
         {owner?.enabled && !editing && <button type="button" className="login-button login-outlined" disabled={busy} onClick={() => model.edit(true)}>Reemplazar canción</button>}
-        <button type="button" className="login-button login-outlined" disabled={writeBlocked} onClick={model.remove}>{phase === 'remove' ? 'Quitando canción…' : 'Quitar canción'}</button>
+        <button type="button" ref={removeTrigger} className="login-button login-outlined" disabled={writeBlocked} onClick={() => setConfirmRemoval(true)}>{phase === 'remove' ? 'Quitando canción…' : 'Quitar canción'}</button>
         <YouTubeLink song={saved}/>
       </div>
     </div>}
@@ -80,15 +111,22 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
         })}</ul>
       </div>}
       {candidate && <div ref={preview} className="song-candidate" role="group" aria-label="Canción seleccionada">
-        <div className="song-candidate-head">
-          <h4>Preview</h4>
-          <SongIdentity song={candidate}/>
-        </div>
+        {/* The selected row above already shows the title and channel; Preview carries only the player. */}
+        <h4>Preview</h4>
         <PreviewSlot song={candidate}/>
         <button type="button" className="login-button login-primary" disabled={writeBlocked} onClick={model.save}>{phase === 'save' ? 'Guardando canción…' : 'Guardar canción'}</button>
       </div>}
     </form>}
     {state.error && <p role="alert">{state.error}</p>}
     {state.readError && <p role="alert">{state.readError} <button type="button" className="login-button login-outlined" disabled={busy} onClick={model.retry}>{phase === 'read' ? 'Actualizando…' : 'Actualizar canción'}</button></p>}
-  </section>;
+  </section>
+    {editing && <div ref={scrollRoom} className="song-scroll-room" aria-hidden="true"/>}
+    {removalOpen && <dialog ref={removeDialog} className="reals-sign-out-dialog" aria-labelledby={removeTitle} aria-describedby={removeDescription}
+      onCancel={event => { event.preventDefault(); setConfirmRemoval(false); }}>
+      <h2 id={removeTitle}>¿Quitar la canción favorita?</h2>
+      <p id={removeDescription}>La canción dejará de mostrarse en tu perfil.</p>
+      <div className="sign-out-actions"><button type="button" ref={removeCancel} className="login-button login-outlined" onClick={() => setConfirmRemoval(false)}>Cancelar</button>
+        <button type="button" className="login-button login-primary" disabled={writeBlocked} onClick={() => { setConfirmRemoval(false); model.remove(); }}>Quitar canción</button></div>
+    </dialog>}
+  </>;
 }
