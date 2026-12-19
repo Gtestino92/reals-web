@@ -1,5 +1,4 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
 import '../../auth/sign-out.css';
 import { retryMoment } from './retryTime';
 import { PreviewSlot, SongIdentity, YouTubeLink } from './SongRow';
@@ -16,23 +15,6 @@ function availability(owner: MusicOwner) {
   return 'La búsqueda no está disponible en este momento. Podés pegar el enlace de YouTube de la canción.';
 }
 
-/** Desktop pointer convention shared with the global backdrop rules; touch layouts scroll naturally. */
-const desktopPointer = '(hover: hover) and (pointer: fine)';
-
-/**
- * A tall desktop viewport can reach the end of the page before a revealed block reaches the top, so the browser
- * clamps the scroll and the block stays where it was. Size an empty spacer at the end of the document to the
- * missing distance; it is never placed between profile cards, is never used on touch layouts, and is cleared
- * when results and Preview are gone or the editor closes.
- */
-function reserveScrollRoom(target: HTMLElement, room: HTMLElement) {
-  if (window.matchMedia?.(desktopPointer).matches !== true) { room.style.height = ''; return; }
-  const reserved = room.offsetHeight, margin = parseFloat(getComputedStyle(target).scrollMarginBlockStart) || 0;
-  const reachable = document.documentElement.scrollHeight - reserved - window.innerHeight;
-  const missing = Math.ceil(target.getBoundingClientRect().top + window.scrollY - margin - reachable);
-  room.style.height = missing > 0 ? missing + 'px' : '';
-}
-
 /** Presentation of the retained owner model from `useFavoriteSong`; it owns no requests. */
 export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
   const { state, busy, mode, canLookup, searchBlocked } = model;
@@ -41,7 +23,7 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
   useEffect(() => {
     if (confirmed !== seen.current) { seen.current = confirmed; heading.current?.focus({ preventScroll: true }); }
   }, [confirmed]);
-  const results = useRef<HTMLDivElement>(null), preview = useRef<HTMLDivElement>(null), scrollRoom = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null), preview = useRef<HTMLDivElement>(null);
   const scrollIntent = useRef<'results' | 'candidate' | null>(null);
   useEffect(() => {
     const clear = () => { scrollIntent.current = null; };
@@ -51,13 +33,9 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
     return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', clear); };
   }, []);
   useLayoutEffect(() => {
-    const room = scrollRoom.current;
-    // The reserve lives only while results or Preview can still be revealed.
-    if (room && !state?.rows?.length && !state?.candidate) room.style.height = '';
     const target = scrollIntent.current === 'results' ? results.current : scrollIntent.current === 'candidate' ? preview.current : null;
     if (target && document.visibilityState === 'visible') {
-      if (room) reserveScrollRoom(target, room);
-      target.scrollIntoView?.({ block: 'start', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+      target.scrollIntoView?.({ block: 'nearest', behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
     }
     if (target || state?.error) scrollIntent.current = null;
   });
@@ -127,8 +105,6 @@ export function FavoriteSongEditor({ model }: { model: FavoriteSongModel }) {
     {state.error && <p role="alert">{state.error}</p>}
     {state.readError && <p role="alert">{state.readError} <button type="button" className="login-button login-outlined" disabled={busy} onClick={model.retry}>{phase === 'read' ? 'Actualizando…' : 'Actualizar canción'}</button></p>}
   </section>
-    {/* The reserve sits at the end of the scrollable document, after every profile card. */}
-    {editing && createPortal(<div ref={scrollRoom} className="song-scroll-room" aria-hidden="true"/>, document.body)}
     {removalOpen && <dialog ref={removeDialog} className="reals-sign-out-dialog" aria-labelledby={removeTitle} aria-describedby={removeDescription}
       onCancel={event => { event.preventDefault(); setConfirmRemoval(false); }}>
       <h2 id={removeTitle}>¿Quitar la canción favorita?</h2>
