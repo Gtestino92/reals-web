@@ -281,6 +281,8 @@ export class ChatSession {
     const foregroundVerified = epoch === this.disclosureEpoch && document.visibilityState === 'visible';
     // An older or background read may retain an existing range, but cannot grant a new one.
     if (this.history.access === 'RESTRICTED' || (!foregroundVerified && chat.sharedContactRange !== this.state.chat?.sharedContactRange)) delete chat.sharedContactRange;
+    // Likewise for the disclosed song: such a read may keep or withdraw it, never grant or replace it.
+    if (this.history.access === 'RESTRICTED' || (!foregroundVerified && chat.favoriteSong?.videoId !== this.state.chat?.favoriteSong?.videoId)) delete chat.favoriteSong;
     this.install({ foregroundVerified, chat: this.reconcileInactivity(chat), messages: merged, exits, offset, blocked: false,
       reactions: this.settledReactions(merged), deliveries: this.queue.list,
       ...(confirmed.length ? { confirmationVersion: this.state.confirmationVersion + confirmed.length, textConfirmationVersion: this.state.textConfirmationVersion + confirmed.filter(item => item.kind === 'text').length } : {}),

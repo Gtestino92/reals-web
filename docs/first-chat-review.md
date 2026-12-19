@@ -24,6 +24,7 @@ Current ownership, invariants, deliberate limits and the outstanding two-user pr
 | Accepted write / failed follow-up read | A canonical success cannot become an uncertain send | Explicit "action confirmed, update failed" error; refresh reads, never repeats the mutation |
 | Back / draft / navigation | Back keeps the mounted chat, never calls cancellation or adds history entries | `beforeunload` protection for active drafts and pending delivery; a retired or ended session is never questioned. Terminal navigation retires the draft and session immediately |
 | Background / identity | No signed URLs or sensitive payloads in storage or logs | Recording stops on background/unmount/policy lock; late permission tracks stop; timers, listeners and object URLs released |
+| Favorite-song disclosure (CHAT-MUSIC-01B) | Only the chat GET grants `favoriteSong`; a guidance POST acknowledgement or local progression never does. Shown only while the latest snapshot is ordinary (no pending exit, decision-only or expiry), readable and owned by the current account | A background or restricted read may keep or withdraw the song but never grants or replaces it; obsolete reads are rejected by serial. Removal, replacement, access loss or a failed read unmounts it, and it returns collapsed. Only the dismissal marker is stored |
 | Menu / dialogs | Local open state only | Arrow/Home/End navigation, Escape restores focus, Tab/outside dismissal; confirmations use a modal dialog |
 
 Polling runs every five seconds while visible, plus resume/online reconciliation. It alternates the newest-message cursor with Android's two-sender-run reaction cursor; incremental wrappers drain `hasMore`, reject non-advancing cursors and merge by canonical ID. There is no full-history reload per poll. Explicit audio URL renewal reloads the authorized message page; URLs are never rewritten or persisted.
@@ -61,6 +62,10 @@ Deliberate Web difference: Android's pending composer policy permits an audio-bu
 ## Optional shared-contact strip
 
 An initially collapsed strip beneath the header expands the private-identity explanation or dismisses it for this account and chat. Unsupported metadata, zero/unavailable overlap and terminal contexts leave the space empty; only the three approved buckets are mapped. A metadata removal takes effect before delayed or failed history. There is no counterpart participation status, exact count or negative trust signal. Ownership rules: [shared contacts](frontend-architecture.md#shared-contacts).
+
+## Partner favorite-song disclosure
+
+`FavoriteSongDisclosure.tsx` is a compact row directly below the guidance card, outside its `ReplySwipe` and the composer. It reads “Descubrí su canción favorita” and renders only when the latest chat GET carries a valid `favoriteSong` (Backend CHAT-MUSIC-01A). Explicit activation expands the shared `SongIdentity` (original thumbnail, title, channel) and `YouTubeLink`; the thumbnail element exists only while expanded. Collapsing keeps it available. The X stores only the chat ID under `reals.chat.song.dismissed.<account>` (32 most recent), independent of guidance and its dismissal, so reload, resume and song replacement do not re-offer it. The component is keyed by account, chat and video and starts collapsed on every mount, so it never reopens itself after removal, replacement, access loss or a failed read. An ordinary tab return keeps the same-identity node and its expanded state. Taps preserve a focused draft; with no focused draft, dismissal moves focus to the chat heading. There is no iframe, autoplay, background playback, notification, scoring, write or link tracking, and no extra polling. Malformed song data is dropped without affecting the chat.
 
 ## Audio admission policy
 

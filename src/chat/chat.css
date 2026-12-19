@@ -449,3 +449,18 @@
   min-height: 100dvh;
   overflow: visible;
 }
+/* Favorite-song disclosure (CHAT-MUSIC-01B): one compact row below the guidance card, details only on request. */
+.chat-song { padding:0; font-size:.875rem; }
+.chat-song-bar { display:flex; align-items:center; gap:4px; }
+.first-chat .chat-song-toggle { flex:1 1 auto; min-width:0; display:flex; align-items:center; gap:8px; padding:4px 4px 4px 12px; border:0; background:transparent; color:var(--color-primary); font-weight:500; text-align:start; }
+.chat-song-label { min-width:0; overflow-wrap:anywhere; }
+.chat-song-chevron { display:grid; margin-inline-start:auto; transition:transform 150ms ease; }
+.chat-song-chevron svg { width:20px; height:20px; }
+.chat-song-toggle[aria-expanded="true"] .chat-song-chevron { transform:rotate(90deg); }
+.first-chat .chat-song-dismiss svg { width:16px; height:16px; }
+.chat-song-details { display:grid; gap:8px; justify-items:start; padding:0 12px 10px; }
+.first-chat[data-compact-viewport] .chat-song-toggle, .first-chat[data-compact-viewport] .chat-song-dismiss { min-height:36px; height:36px; padding-block:2px; }
+.first-chat[data-compact-viewport] .chat-song-details { gap:4px; padding-bottom:6px; }
+.first-chat[data-compact-viewport] .chat-song .song-identity img { height:32px; }
+.first-chat[data-compact-viewport] .chat-song .song-icon { width:32px; height:32px; }
+@media (prefers-reduced-motion:reduce) { .chat-song-chevron { transition:none; } }
