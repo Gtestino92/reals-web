@@ -2,18 +2,51 @@ import { useEffect, useState } from 'react';
 import type { Song } from './api';
 import './music.css';
 
-export function SongRow({ song, playable = true }: { song: Song; playable?: boolean }) {
+/** Plain song metadata: unmodified thumbnail (or a neutral icon), original title and channel. Never plays. */
+export function SongIdentity({ song }: { song: Song }) {
+  // Phrasing content only: the identity also labels result buttons.
+  return <span className="song-identity">
+    {song.thumbnailUrl ? <img alt="" src={song.thumbnailUrl}/> : <span className="song-icon" aria-hidden="true">♫</span>}
+    <span className="song-text"><strong>{song.title}</strong>{' '}<span>{song.channelTitle}</span></span>
+  </span>;
+}
+
+export function YouTubeLink({ song }: { song: Song }) {
+  return <a className="song-link" href={song.watchUrl} target="_blank" rel="noopener noreferrer">Abrir en YouTube</a>;
+}
+
+/**
+ * Optional official YouTube preview for one song. The visible embed opens only on request, keeps the
+ * native player UI and closes on page hide or unmount (selection, access or surface change). `end=30` asks
+ * the player to stop after the opening segment; seeking, replay and ads can change that experience.
+ */
+export function SongPlayer({ song }: { song: Song }) {
   const [open, setOpen] = useState(false);
   useEffect(() => {
+    if (!open) return;
     const hide = () => { if (document.visibilityState !== 'visible') setOpen(false); };
+    const leave = () => setOpen(false);
     document.addEventListener('visibilitychange', hide);
-    return () => document.removeEventListener('visibilitychange', hide);
-  }, []);
+    window.addEventListener('pagehide', leave);
+    return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', leave); };
+  }, [open]);
+  return <div className="song-player">
+    {song.embeddable
+      ? <button type="button" className="login-button login-outlined" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Cerrar vista previa' : 'Ver vista previa'}</button>
+      : <p className="song-note">La vista previa no está disponible para este video. Podés escucharlo en YouTube.</p>}
+    {open && song.embeddable && <>
+      <iframe title={'Vista previa de YouTube: ' + song.title} referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen" allowFullScreen
+        src={'https://www.youtube.com/embed/' + song.videoId + '?end=30&playsinline=1'}/>
+      <p className="song-note">Reproductor de YouTube. Muestra el comienzo del video, no un clip de audio; adelantar, repetir o los anuncios pueden cambiar la duración. Si no se reproduce, abrilo en YouTube.</p>
+    </>}
+    <YouTubeLink song={song}/>
+  </div>;
+}
+
+/** Public profile song: identity plus, only where playback is authorized, the optional preview. */
+export function SongRow({ song, playable }: { song: Song; playable: boolean }) {
   return <div className="song-row">
-    <div>{song.thumbnailUrl ? <img alt="" height="44" src={song.thumbnailUrl}/> : <span aria-hidden="true">♫</span>}
-      <span><strong>{song.title}</strong><br/>{song.channelTitle}</span></div>
-    <a href={song.watchUrl} target="_blank" rel="noopener noreferrer">Abrir en YouTube</a>
-    {playable && song.embeddable && <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Cerrar reproductor' : 'Ver reproductor'}</button>}
-    {open && playable && song.embeddable && <iframe title={'YouTube · ' + song.title} referrerPolicy="strict-origin-when-cross-origin" src={'https://www.youtube.com/embed/' + song.videoId + '?end=30'}/>}
+    <SongIdentity song={song}/>
+    {playable ? <SongPlayer song={song}/> : <YouTubeLink song={song}/>}
   </div>;
 }

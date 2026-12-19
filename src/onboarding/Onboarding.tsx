@@ -21,6 +21,7 @@ import { AccountSection } from '../home/AccountSection';
 import { useHomeNavigation } from '../home/useHomeNavigation';
 import type { HomeNavigation } from '../home/useHomeNavigation';
 import { FavoriteSongEditor } from '../profile/music/FavoriteSongEditor';
+import { useFavoriteSong } from '../profile/music/useFavoriteSong';
 import { ProfileQuestions, isProfileQuestions } from '../profile/questions/ProfileQuestions';
 import { useProfileQuestions } from '../profile/questions/useProfileQuestions';
 
@@ -74,7 +75,6 @@ export function Onboarding({ Home, active = true, controller, management, naviga
     if (model) previousProfile.current = id ?? null;
   }, [model, management]);
   const [busy, setBusy] = useState(!management), [blocked,setBlocked] = useState(true);
-  const starting = useStartupDestination(!management && active && !busy && !model?.interactions);
   const [loadingCountries, setLoadingCountries] = useState(true);
   const [blockingRead, setBlockingRead] = useState(!!management);
   const [navigationLocked, setNavigationLocked] = useState(!management);
@@ -137,6 +137,16 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   }, [previewActive]);
   const questionsActive = isProfileQuestions(navigation.destination);
   const questions = useProfileQuestions(controller, active && questionsActive);
+  // The favorite song is retained here across preview/questions/Preferences returns. It reads only for an owned
+  // DRAFT/ACTIVE profile while its section is the visible destination; its first read joins this screen's boundary.
+  const songEligible = !model || (!!model.profile && ['DRAFT', 'ACTIVE'].includes(model.profile.status) && model.profile.id === controller.snapshot.profile?.id);
+  const songForeground = active && management !== 'filters' && !previewActive && !questionsActive && !setupEditing && !nestedManagement;
+  const song = useFavoriteSong(controller, { enabled: songEligible, foreground: songForeground });
+  // Setup joins only its first presentation; a profile created later reveals the section when its read settles.
+  const songSetupReleased = useRef(false);
+  const setupLoading = !management && ((!model && busy) || (song.initialPending && !songSetupReleased.current));
+  if (!management && model && !setupLoading) songSetupReleased.current = true;
+  const starting = useStartupDestination(!management && active && !busy && !setupLoading && !model?.interactions);
   useLayoutEffect(() => {
     if (questionsActive) setMessage('');
     if (questionsActive && !questions.identity) navigation.backTo(management ? 'profile' : 'home');
@@ -477,7 +487,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
   const [settledOwner, setSettledOwner] = useState<string | null>(null);
   const preferenceSettled = useCallback(() => setSettledOwner(preferenceOwner), [preferenceOwner]);
   const managementSkeleton = !!management && (blockingRead || (!model && !error) ||
-    (management === 'filters' && settledOwner !== preferenceOwner));
+    (management === 'filters' && settledOwner !== preferenceOwner) || (management === 'details' && song.initialPending));
   const retryManagementPhotos = () => {
     const resource = owner.current;
     const profile = model?.profile;
@@ -485,7 +495,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       void loadManagementPhotos(profile, resource.abort.signal);
     }
   };
-  if (!model && busy && !management) return starting ? null : <SessionLoading />;
+  if (setupLoading) return starting ? null : <SessionLoading />;
   return <><div className="onboarding" hidden={questionsActive || previewActive} aria-busy={!management && busy}>
     {management && <header className="home-heading"><h2>{management === 'details' ? 'Tu perfil' : 'Preferencias'}</h2><button type="button" className="login-button login-outlined" disabled={navigationLocked || !!crop || accountBusy || nestedHomeBlocked} onClick={onBack}>Volver a Inicio</button></header>}
     <div>
@@ -547,9 +557,7 @@ export function Onboarding({ Home, active = true, controller, management, naviga
       </PhotoSection>}
 
       {!management && questionsSection}
-      {active && !managementSkeleton && !previewActive && !questionsActive && !setupEditing && !nestedManagement && (!management || management === 'details') &&
-        controller.snapshot.phase === 'ready' && model.profile.id === controller.snapshot.profile?.id && model.profile.userId === controller.snapshot.account?.id &&
-        ['DRAFT', 'ACTIVE'].includes(controller.snapshot.profile.status) && <FavoriteSongEditor key={`${controller.sessionGeneration}/${model.profile.userId}/${model.profile.id}`} controller={controller}/>}
+      {songForeground && !managementSkeleton && song.state && <FavoriteSongEditor key={song.state.identity} model={song}/>}
 
       {!management && <section className="setup-activation" aria-label="Activación del perfil">
         <h3>Tu perfil está casi listo</h3>

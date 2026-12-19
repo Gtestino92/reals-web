@@ -2714,3 +2714,64 @@ it('aborts favorite-song lookup when the retained management screen closes', asy
   expect(reads()).toBe(before);
   expect(screen.queryByLabelText('Canción, artista o enlace de YouTube')).toBeNull();
 });
+
+function holdFavoriteSong() {
+  const base = fetcher.getMockImplementation()!;
+  const held: Array<(response: Response) => void> = [];
+  fetcher.mockImplementation((input, options) => String(input) === '/api/me/profile/favorite-song' && (options?.method ?? 'GET') === 'GET'
+    ? new Promise<Response>(finish => held.push(finish)) : base(input, options));
+  return held;
+}
+const songReads = () => fetcher.mock.calls.filter(([p, o]) => String(p) === '/api/me/profile/favorite-song' && (o?.method ?? 'GET') === 'GET').length;
+
+it.each([
+  ['DRAFT', 'error'], ['DRAFT', 'missing'], ['ACTIVE', 'disabled'], ['ACTIVE', 'error'],
+] as const)('joins a delayed favorite-song read to the %s initial boundary and settles on %s', async (status, outcome) => {
+  const held = holdFavoriteSong();
+  if (status === 'DRAFT') { profile = { ...initialProfile }; mount(); }
+  else await openManagement('Tu perfil');
+  await waitFor(() => expect(held).toHaveLength(1));
+  await act(async () => { await new Promise(r => setTimeout(r, 30)); });
+  if (status === 'DRAFT') {
+    expect(screen.getByText('Preparando Reals…')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Completá tu perfil' })).toBeNull();
+  } else {
+    expect(screen.getByText('Cargando perfil…')).toBeVisible();
+    expect(screen.queryByRole('form', { name: 'Datos del perfil' })).toBeNull();
+  }
+  await act(async () => held[0]!(outcome === 'error' ? json({ code: 'SERVICE_UNAVAILABLE' }, 503)
+    : outcome === 'missing' ? json({ code: 'NOT_FOUND' }, 404) : json({ enabled: false, searchAvailable: false, favoriteSong: null })));
+  if (status === 'DRAFT') expect(await screen.findByRole('heading', { name: 'Completá tu perfil' })).toBeVisible();
+  else await waitFor(() => expect(screen.getByRole('form', { name: 'Datos del perfil' })).toBeVisible());
+  expect(screen.queryByText('Cargando perfil…')).toBeNull();
+  if (outcome === 'error') expect(screen.getByText(/No pudimos cargar tu canción favorita/)).toBeVisible();
+  else expect(screen.queryByRole('heading', { name: 'Canción favorita' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Vista previa de mi perfil' })).toBeEnabled();
+  expect(songReads()).toBe(1);
+});
+
+it('returns from the own preview with the retained song draft and selection, without a song loader', async () => {
+  const base = fetcher.getMockImplementation()!;
+  const song = { videoId: 'abcdefghijk', title: 'Tema', channelTitle: 'Canal', watchUrl: 'https://www.youtube.com/watch?v=abcdefghijk', thumbnailUrl: null, embeddable: true };
+  fetcher.mockImplementation((input, options) => String(input).endsWith('/favorite-song/search') ? Promise.resolve(json({ results: [song] }))
+    : String(input).endsWith('/favorite-song') ? Promise.resolve(json({ enabled: true, searchAvailable: true, favoriteSong: null })) : base(input, options));
+  await openManagement('Tu perfil');
+  fireEvent.click(await screen.findByText('Agregar canción'));
+  fireEvent.change(screen.getByLabelText('Canción, artista o enlace de YouTube'), { target: { value: 'Tema' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Buscar' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Tema Canal' }));
+  const before = songReads();
+  fireEvent.click(screen.getByRole('button', { name: 'Vista previa de mi perfil' }));
+  await screen.findByRole('heading', { name: 'Vista previa de mi perfil' });
+  expect(window.document.querySelector('iframe')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Volver' }));
+  // The song editor reappears together with the parent surface, already holding the retained draft.
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Vista previa de mi perfil' })).toBeVisible());
+  expect(screen.getByLabelText('Canción, artista o enlace de YouTube')).toHaveValue('Tema');
+  expect(screen.getByRole('button', { name: 'Tema Canal' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('button', { name: 'Guardar canción' })).toBeEnabled();
+  expect(screen.queryByText('Cargando perfil…')).toBeNull();
+  await waitFor(() => expect(songReads()).toBeGreaterThan(before));
+  expect(screen.getByRole('button', { name: 'Tema Canal' })).toHaveAttribute('aria-pressed', 'true');
+  expect(writes('PUT').filter(([p]) => String(p).endsWith('/favorite-song'))).toHaveLength(0);
+});

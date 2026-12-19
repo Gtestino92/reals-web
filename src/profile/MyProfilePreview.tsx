@@ -78,7 +78,7 @@ export function MyProfilePreview({ controller, onBack }: { controller: SessionCo
     {visible && <>
       {visible.status !== 'ACTIVE' && <p className="home-description">Tu perfil está en borrador. Esta vista previa no lo activa.</p>}
       <h3>{visible.profile.displayName}, {visible.profile.age}<PhoneVerificationBadge key={identity} owner phoneVerified={visible.profile.phoneVerified}/></h3>
-      <PublicProfileView key={`${generation}/${identity}`} profile={visible.profile} selected={selected} onSelect={setSelected} retryEpoch={visible.epoch} onRetry={() => setEpoch(e => e+1)}/>
+      <PublicProfileView key={`${generation}/${identity}`} audience="owner" profile={visible.profile} selected={selected} onSelect={setSelected} retryEpoch={visible.epoch} onRetry={() => setEpoch(e => e+1)}/>
       {visible.musicUnavailable && <p role="status">No pudimos actualizar la canción. <button type="button" onClick={() => setEpoch(e => e + 1)}>Actualizar canción</button></p>}
     </>}
   </section>;
