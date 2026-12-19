@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import type { Song } from './api';
 import './music.css';
 
+const embedUrl = (song: Song) => 'https://www.youtube.com/embed/' + song.videoId + '?end=30&playsinline=1';
+const previewNote = 'Reproductor de YouTube. Muestra el comienzo del video, no un clip de audio; adelantar, repetir o los anuncios pueden cambiar la duración.';
+
 /** Plain song metadata: unmodified thumbnail (or a neutral icon), original title and channel. Never plays. */
 export function SongIdentity({ song }: { song: Song }) {
   // Phrasing content only: the identity also labels result buttons.
@@ -36,9 +39,37 @@ export function SongPlayer({ song }: { song: Song }) {
       : <p className="song-note">La vista previa no está disponible para este video. Podés escucharlo en YouTube.</p>}
     {open && song.embeddable && <>
       <iframe title={'Vista previa de YouTube: ' + song.title} referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen" allowFullScreen
-        src={'https://www.youtube.com/embed/' + song.videoId + '?end=30&playsinline=1'}/>
-      <p className="song-note">Reproductor de YouTube. Muestra el comienzo del video, no un clip de audio; adelantar, repetir o los anuncios pueden cambiar la duración. Si no se reproduce, abrilo en YouTube.</p>
+        src={embedUrl(song)}/>
+      <p className="song-note">{previewNote} Si no se reproduce, abrilo en YouTube.</p>
     </>}
+    <YouTubeLink song={song}/>
+  </div>;
+}
+
+/**
+ * Stable preview slot for the owner's selected candidate. Selecting a song is the explicit request: the embed
+ * loads (never autoplays) in the same fixed frame, and choosing another song only swaps the video. Hide or
+ * pagehide disposes the embed; it stays closed for that song until asked again, and unmount disposes it.
+ */
+export function PreviewSlot({ song }: { song: Song }) {
+  const [closed, setClosed] = useState<string | null>(null);
+  const open = song.embeddable && closed !== song.videoId;
+  useEffect(() => {
+    if (!open) return;
+    const hide = () => { if (document.visibilityState !== 'visible') setClosed(song.videoId); };
+    const leave = () => setClosed(song.videoId);
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('pagehide', leave);
+    return () => { document.removeEventListener('visibilitychange', hide); window.removeEventListener('pagehide', leave); };
+  }, [open, song.videoId]);
+  return <div className="song-slot">
+    <div className="song-frame">
+      {open ? <iframe title={'Vista previa de YouTube: ' + song.title} referrerPolicy="strict-origin-when-cross-origin" allow="encrypted-media; fullscreen" allowFullScreen src={embedUrl(song)}/>
+        : <div className="song-frame-empty">{song.embeddable
+          ? <button type="button" className="login-button login-outlined" onClick={() => setClosed(null)}>Ver vista previa</button>
+          : <p>La vista previa no está disponible para este video.</p>}</div>}
+    </div>
+    <p className="song-note">{song.embeddable ? previewNote + ' Si no se reproduce, abrilo en YouTube.' : 'Podés escucharlo en YouTube.'}</p>
     <YouTubeLink song={song}/>
   </div>;
 }

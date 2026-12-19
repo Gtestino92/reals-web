@@ -7,7 +7,9 @@ import { visualProfile } from '../../visual/fixtures';
 import { parseVisualProfile } from '../../visual/contracts';
 import { FavoriteSongEditor } from './FavoriteSongEditor';
 import { lookupMode, parseSong, type Song } from './api';
-import { SongPlayer, SongRow } from './SongRow';
+import { PreviewSlot, SongPlayer, SongRow } from './SongRow';
+import { retryAfter, retryMoment } from './retryTime';
+import { musicMessage } from './useFavoriteSong';
 import { useFavoriteSong } from './useFavoriteSong';
 
 const song: Song = { videoId: 'abcdefghijk', title: 'Tema', channelTitle: 'Canal', watchUrl: 'https://www.youtube.com/watch?v=abcdefghijk', thumbnailUrl: null, embeddable: true };
@@ -83,18 +85,23 @@ it.each(['search', 'resolve'])('requires explicit %s, row selection and a separa
   expect(request.mock.calls[1]?.slice(2)).toEqual(['POST', mode === 'search' ? { query: input } : { url: input }]);
   const candidate = screen.getByRole('group', { name: 'Canción seleccionada' });
   expect(candidate).toHaveTextContent('Tema');
-  click('Ver vista previa');
+  // Selecting is the explicit preview request: the one slot shows the embed without autoplay.
+  const frame = screen.getByTitle('Vista previa de YouTube: Tema');
+  expect(frame).toHaveAttribute('src', 'https://www.youtube.com/embed/abcdefghijk?end=30&playsinline=1');
   expect(document.querySelectorAll('iframe')).toHaveLength(1);
   expect(screen.getByRole('list').querySelector('iframe')).toBeNull();
   if (mode === 'search') {
     fireEvent.click(screen.getByRole('button', { name: 'Otro Canal' }));
-    expect(document.querySelector('iframe')).toBeNull();
-    expect(screen.getAllByRole('group', { name: 'Canción seleccionada' })).toHaveLength(1);
+    expect(screen.getByRole('group', { name: 'Canción seleccionada' })).toBe(candidate);
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
+    expect(document.querySelector('iframe')).toBe(frame);
+    expect(frame).toHaveAttribute('src', 'https://www.youtube.com/embed/bcdefghijkl?end=30&playsinline=1');
     fireEvent.click(row);
   }
   click('Guardar canción');
-  expect(await screen.findByRole('status')).toHaveTextContent('Canción guardada.');
-  expect(screen.getByRole('heading', { name: 'Canción favorita' })).toHaveFocus();
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Canción favorita' })).toHaveFocus());
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.queryByText(/Canción guardada/)).toBeNull();
   expect(request.mock.calls[2]?.slice(2)).toEqual(['PUT', { videoId: song.videoId }]);
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(document.querySelector('iframe')).toBeNull();
@@ -123,7 +130,8 @@ it('keeps one stable removal phase until the reconciling GET installs the empty 
   await act(async () => read.resolve({ enabled: true, searchAvailable: true, favoriteSong: null }));
   expect(screen.queryByText('Tema')).toBeNull();
   expect(screen.getByText('Agregar canción')).toBeEnabled();
-  expect(screen.getByRole('status')).toHaveTextContent('Canción quitada.');
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.queryByText(/Canción quitada/)).toBeNull();
   expect(request.mock.calls.filter(c => c[2] === 'DELETE')).toHaveLength(1);
 });
 it('keeps the confirmed song and draft when a save fails definitively', async () => {
@@ -251,7 +259,7 @@ it.each([429, 503])('isolates lookup failure %i and leaves direct lookup availab
   render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Reemplazar canción'));
   type('búsqueda'); click('Buscar');
-  expect(await screen.findByRole('alert')).toHaveTextContent(status === 429 ? 'límite' : 'YouTube no está disponible');
+  expect(await screen.findByRole('alert')).toHaveTextContent(status === 429 ? 'muchas solicitudes seguidas' : 'YouTube no está disponible');
   await waitFor(() => expect(screen.getByText('Buscar')).toBeDisabled());
   type(song.watchUrl); click('Consultar enlace');
   expect(await screen.findByRole('button', { name: 'Tema Canal' })).toBeEnabled();
@@ -308,10 +316,10 @@ it.each(['hit', 'miss'])('permits explicit cache-only search on a cache %s', asy
   else request.mockRejectedValueOnce(new ApiError('backend', 429, 'MUSIC_DAILY_LIMIT')).mockResolvedValueOnce(owner).mockResolvedValueOnce(song);
   render(<Harness controller={controller}/>);
   fireEvent.click(await screen.findByText('Agregar canción'));
-  expect(screen.getByText('Se alcanzó el límite diario de búsquedas. Es posible que algunos resultados sigan disponibles. También podés pegar un enlace de YouTube.')).toBeVisible();
+  expect(screen.getByText(/límite diario de búsquedas nuevas\. Las búsquedas recientes pueden seguir disponibles/)).toBeVisible();
   type('tema'); expect(request).toHaveBeenCalledTimes(1); click('Buscar');
   if (outcome === 'miss') {
-    expect(await screen.findByRole('alert')).toHaveTextContent('límite');
+    expect(await screen.findByRole('alert')).toHaveTextContent('pegá el enlace de YouTube');
     await waitFor(() => expect(screen.getByText('Buscar')).toBeEnabled());
     type(song.watchUrl); click('Consultar enlace');
   }
@@ -360,4 +368,58 @@ it('completes a save reconciliation after the surface is left and shows the resu
   expect(screen.getByRole('button', { name: 'Quitar canción' })).toBeEnabled();
   expect(screen.queryByRole('textbox')).toBeNull();
   expect(request.mock.calls.filter(c => c[2] === 'PUT')).toHaveLength(1);
+});
+it('keeps results and selection while typing and replaces them only with a new lookup', async () => {
+  const { controller, request } = setup();
+  request.mockResolvedValueOnce({ enabled: true, searchAvailable: true, favoriteSong: null })
+    .mockResolvedValueOnce({ results: [song] }).mockResolvedValueOnce({ results: [other] });
+  render(<Harness controller={controller}/>);
+  fireEvent.click(await screen.findByText('Agregar canción'));
+  type('tema'); click('Buscar');
+  fireEvent.click(await screen.findByRole('button', { name: 'Tema Canal' }));
+  type('otro');
+  expect(screen.getByRole('button', { name: 'Tema Canal' })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('group', { name: 'Canción seleccionada' })).toHaveTextContent('Tema');
+  click('Buscar');
+  expect(screen.getByRole('button', { name: 'Tema Canal' })).toBeDisabled();
+  expect(await screen.findByRole('button', { name: 'Otro Canal' })).toHaveAttribute('aria-pressed', 'false');
+  expect(screen.queryByRole('button', { name: 'Tema Canal' })).toBeNull();
+  expect(screen.getByRole('group', { name: 'Canción seleccionada' })).toHaveTextContent('Tema');
+  expect(request).toHaveBeenCalledTimes(3);
+});
+it('disposes the slot embed on hide and pagehide without restarting it, keeping the frame', () => {
+  const view = render(<PreviewSlot song={song}/>);
+  expect(document.querySelector('iframe')).not.toBeNull();
+  visibility('hidden'); visibility('visible');
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(document.querySelector('.song-frame')).not.toBeNull();
+  click('Ver vista previa');
+  fireEvent(window, new Event('pagehide'));
+  expect(document.querySelector('iframe')).toBeNull();
+  view.rerender(<PreviewSlot song={other}/>);
+  expect(screen.getByTitle('Vista previa de YouTube: Otro')).toBeInTheDocument();
+  view.rerender(<PreviewSlot song={{ ...other, embeddable: false }}/>);
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(screen.getByText(/vista previa no está disponible/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Abrir en YouTube' })).toHaveAttribute('href', other.watchUrl);
+});
+it('shows long waits as a local time and short ones in seconds', () => {
+  const now = new Date(2026, 11, 18, 21, 40, 10).getTime();
+  expect(retryAfter(20, now)).toBe('en 20 segundos');
+  expect(retryAfter(undefined, now)).toBe('más tarde');
+  expect(retryMoment(new Date(2026, 11, 18, 23, 5, 1).getTime(), now)).toBe('a partir de las 23:06');
+  expect(retryMoment(new Date(2026, 11, 19, 5, 0, 0).getTime(), now)).toBe('mañana a partir de las 05:00');
+  expect(retryMoment(new Date(2026, 11, 21, 5, 0, 0).getTime(), now)).toBe('a partir del 21/12 a las 05:00');
+  const daily = musicMessage(new ApiError('backend', 429, 'MUSIC_DAILY_LIMIT', {}, 26436), 'search');
+  expect(daily).toMatch(/^Se alcanzó el límite diario de búsquedas .* Podés volver a buscar (mañana )?a partir de las \d\d:\d\d\. Mientras tanto, pegá el enlace de YouTube de la canción\.$/);
+  expect(daily).not.toContain('26436');
+  expect(musicMessage(new ApiError('backend', 429, 'MUSIC_DAILY_LIMIT', {}, 26436), 'resolve')).not.toContain('pegá el enlace');
+});
+it('shows the reset time from GET when search is unavailable', async () => {
+  const { controller, request } = setup();
+  request.mockResolvedValue({ enabled: true, searchAvailable: false, searchUnavailableReason: 'MUSIC_DAILY_LIMIT', retryAt: '2099-01-02T08:00:00Z', favoriteSong: null });
+  render(<Harness controller={controller}/>);
+  fireEvent.click(await screen.findByText('Agregar canción'));
+  expect(screen.getByText(/Podés volver a buscar a partir del 2\/1 a las \d\d:\d\d\. Mientras tanto, pegá el enlace/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Buscar' })).toBeDisabled();
 });
