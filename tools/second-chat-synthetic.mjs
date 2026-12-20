@@ -37,8 +37,8 @@ export async function fixtureServer() {
       const gate=s.historyGate;s.historyGate=null;
       await gate.promise;
     }
-    if(req.method!=='GET')s.writes.push({me,path,body:data,raw});
-    if(s.gate?.path===path&&req.method==='POST'){const gate=s.gate;s.gate=null;gate.started=true;await new Promise(r=>gate.release=r);}
+    if(req.method!=='GET')s.writes.push({me,path,body:data,raw,binary:Buffer.concat(bytes).toString('latin1')});
+    if(s.gate?.path===path&&req.method==='POST'){const gate=s.gate;s.gate=null;gate.started=true;await (gate.promise ?? new Promise(r=>gate.release=r));}
     const sendHome = home => json(path === '/me/home' ? home : { home, profile: { id:'profile', userId:me, status:'ACTIVE', displayName:me==='a'?'Ana':'Bruno' },
       statusBefore:{version:s.writes.length+1,dirty:true,nextRefreshAt:null,serverTime:iso(s.now)},nextRefreshAt:null,reconciled:true });
     if(path==='/me/home/status')return json({version:s.writes.length+1,dirty:true,nextRefreshAt:null,serverTime:iso(s.now)});
@@ -70,7 +70,18 @@ export async function fixtureServer() {
       if(s.failSend||s.failUpload&&path.endsWith('/audio-messages'))return json({code:'TEMPORARILY_UNAVAILABLE'},503);
       const m={id:String(s.messages.length+1),chatSessionId:'c',senderId:me,clientMessageId:path.endsWith('/audio-messages')?raw.match(/name="clientMessageId"\r\n\r\n([^\r\n]+)/)?.[1]:data.clientMessageId,messageType:path.endsWith('/audio-messages')?'AUDIO':'TEXT',content:path.endsWith('/audio-messages')?null:data.content,sentAt:iso(s.now),replyTo:null,reactionType:null,audio:path.endsWith('/audio-messages')?{url:`${origin}/${group}/${me}/audio-valid`,durationMillis:1000,sizeBytes:2000,contentType:'audio/mp4'}:null};s.messages.push(m);if(s.audioCommitAmbiguous&&path.endsWith('/audio-messages')){s.status='ABANDONED';s.endedReason='SECOND_CHAT_NO_CONVERSATION_STARTED';return json({code:'TEMPORARILY_UNAVAILABLE'},503);}if(s.resolution?.type==='MUTUAL_COMPLETION')s.cooldown=s.now+60000;s.resolution=null;return json(m);
     }
-    if(path==='/chats/c'){if(s.failChatReadOnce){s.failChatReadOnce=false;return json({code:'TEMPORARILY_UNAVAILABLE'},503);}return json(chat());}
+    if(path==='/chats/c'){if(s.failChatReadFor===me)return json({code:'TEMPORARILY_UNAVAILABLE'},503);return json(chat());}
+    const audioUrl=path.match(/^\/chats\/c\/messages\/([^/]+)\/audio-url$/);
+    if(audioUrl){
+      const message=s.messages.find(m=>m.id===decodeURIComponent(audioUrl[1])&&m.audio);
+      if(!message)return json({},404);
+      res.setHeader('X-Reals-Counterpart-Audio-Access',s.audioAccess ?? 'ALLOWED');
+      res.setHeader('Access-Control-Expose-Headers','X-Reals-Counterpart-Audio-Access');
+      res.setHeader('Cache-Control','no-store');
+      if(s.audioAccess==='RESTRICTED'&&message.senderId!==me)return json({code:'USER_PAIR_BLOCKED'},409);
+      s.audioRenewals=(s.audioRenewals??0)+1;
+      return json({chatId:'c',messageId:message.id,url:`${origin}/${group}/${me}/audio-valid`});
+    }
     if(path.includes('/messages?')) {
       res.setHeader('X-Reals-Counterpart-Audio-Access',s.audioAccess ?? 'ALLOWED');
       res.setHeader('Access-Control-Expose-Headers','X-Reals-Counterpart-Audio-Access');

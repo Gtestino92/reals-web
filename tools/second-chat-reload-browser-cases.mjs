@@ -49,8 +49,19 @@ export async function runReloadCases(width,{run,open,click,assert,refresh,histor
  });
  for(const kind of ['success','terminal','recoverable','committed'])await run(`audio-reconciliation-${kind}`,width,{writableAudio:true,audioVersion:2,audioTerminal:kind==='terminal',audioRecoverable:kind==='recoverable',audioCommitAmbiguous:kind==='committed'},async({a,s})=>{
   await open(a);await click(a,'Grabar audio');await assert(a,'window.activeTracks===1');await click(a,'Detener');await assert(a,"!!document.querySelector('.chat-audio-draft')");await click(a,'Enviar audio');
+  const uploads=()=>s.writes.filter(w=>w.path.endsWith('/audio-messages'));
   if(kind==='recoverable'){
-   await assert(a,"document.querySelector('.second-chat').innerText.includes('Falló el envío') && !!document.querySelector('.chat-audio-draft')");
+   // Admission moves the recording into the delivery queue and clears the composer (frontend-architecture.md, Chat delivery queue).
+   await assert(a,"document.querySelector('.second-chat').innerText.includes('Falló el envío') && !document.querySelector('.chat-audio-draft') && !!document.querySelector('#second-draft:not(:disabled)') && !!document.querySelector('button[aria-label=\"Reintentar envío\"]') && [...document.querySelectorAll('button')].some(b=>b.textContent==='Descartar envío fallido')");
+   // Neither reconnection nor revalidation resends a failed intent.
+   await a.evaluate("dispatchEvent(new Event('online'))");await refresh(a);await new Promise(r=>setTimeout(r,1500));
+   await assert(a,"document.querySelector('.second-chat').innerText.includes('Falló el envío')");
+   if(uploads().length!==1)throw Error('Failed audio was resent without an explicit retry');
+   s.audioRecoverable=false;await click(a,'Reintentar envío');
+   await assert(a,"!document.querySelector('.second-chat').innerText.match(/Falló el envío|Audio pendiente/) && !!document.querySelector('.chat-timeline [aria-label=\"Reproducir audio\"]') && !document.querySelector('.chat-audio-draft')");
+   // Explicit retry keeps the intent's identity and immutable payload; only the multipart boundary differs.
+   const [first,retried]=uploads(),id=w=>w.raw.match(/name="clientMessageId"\r\n\r\n([^\r\n]+)/)?.[1],payload=w=>w.binary.split(w.binary.slice(0,w.binary.indexOf('\r\n'))).join('');
+   if(uploads().length!==2||!id(first)||id(first)!==id(retried)||payload(first)!==payload(retried))throw Error('Explicit retry changed the audio identity or payload');
   }else if(kind==='success'){
    await assert(a,"!document.querySelector('.chat-audio-draft') && !document.querySelector('.second-chat').innerText.includes('Audio pendiente')");
   }else{
@@ -59,6 +70,6 @@ export async function runReloadCases(width,{run,open,click,assert,refresh,histor
    await assert(a,"window.activeTracks===0 && window.activeObjectUrls.size===0 && !document.querySelector('[aria-label=\"Vista previa del audio\"]')");
    if(kind==='committed')await assert(a,"!!document.querySelector('.chat-timeline [aria-label=\"Reproducir audio\"]')");
   }
-  if(s.writes.filter(w=>w.path.endsWith('/audio-messages')).length!==1)throw Error('Audio was replayed');
+  if(uploads().length!==(kind==='recoverable'?2:1))throw Error('Audio was replayed');
  });
 }

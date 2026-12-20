@@ -265,6 +265,14 @@ it('shows finite available quota and allows dismissal without hiding a changed c
   expect(send).not.toHaveBeenCalled();
   expect(reserve).not.toHaveBeenCalled();
 });
+it('marks only the positive quota notice as optional for the compact chat viewport', () => {
+  const props = { disabled: false, onSend: send, reserve, onDirtyChange: () => {} };
+  const policy = { ...chatFixture().audioPolicy, remainingMessages: 1 };
+  const view = render(<AudioComposer {...props} policy={policy}/>);
+  expect(screen.getByText('Te queda 1 audio disponible.').closest('.chat-composer-support')).toHaveAttribute('data-optional-notice');
+  view.rerender(<AudioComposer {...props} policy={{ ...policy, remainingMessages: 0 }}/>);
+  expect(screen.getByText('Alcanzaste el límite de audios.', { selector: 'p' }).closest('.chat-composer-support')).not.toHaveAttribute('data-optional-notice');
+});
 
 it('does not invent available quota during admission, recovery or policy restrictions', () => {
   const props = { disabled: false, onSend: send, reserve, onDirtyChange: () => {} };
