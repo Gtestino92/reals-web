@@ -12,8 +12,19 @@ export async function runReloadCases(width,{run,open,click,assert,refresh,histor
  await run('reload-explicit-history',width,{joined:new Set(),status:'AVAILABLE'},async({a,s})=>{
   await open(a);await assert(a,chat);const length=await a.evaluate('history.length');
   await reload(a);await assert(a,chat);
-  await a.evaluate('history.back()');await assert(a,chat);await assert(a,"history.state.trail.at(-1)==='second-chat'");
-  await a.evaluate('history.forward()');await assert(a,chat);
+  // A traversal can reuse this document or restore another fixture document.
+  // Require evidence of the move before accepting the chat DOM and trail.
+  for(const direction of ['back','forward']){
+   const documentId=await a.evaluate(`(()=>{
+    const id=window.fixture.documentId;
+    window.secondChatTraversalObserved=false;
+    addEventListener('popstate',()=>{window.secondChatTraversalObserved=true;},{once:true});
+    history.${direction}();
+    return id;
+   })()`);
+   await assert(a,`!!window.fixture && (window.fixture.documentId!==${JSON.stringify(documentId)} || window.secondChatTraversalObserved)
+    && history.state?.trail?.at(-1)==='second-chat' && (${chat})`);
+  }
   if(await a.evaluate('history.length')!==length)throw Error('Reload/Back/Forward grew History');
   if(s.writes.filter(w=>w.path.endsWith('/join')).length!==1)throw Error('History replayed explicit entry');
  });
