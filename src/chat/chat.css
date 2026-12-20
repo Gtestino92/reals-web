@@ -368,6 +368,8 @@
 .first-chat[data-compact-viewport] .chat-reply-preview { padding-block:0; line-height:1.3; }
 .first-chat[data-compact-viewport] .chat-reply-preview .chat-quote-content > span { -webkit-line-clamp:1; }
 .first-chat[data-compact-viewport] .chat-audio-composer .chat-character-count { min-height:16px; line-height:16px; }
+/* The optional positive audio quota row would push the timeline below its minimum; unavailable/limit notices stay. */
+.first-chat[data-compact-viewport] .chat-composer-support[data-optional-notice] { display:none; }
 .first-chat[data-compact-viewport] .chat-composer textarea { max-height:calc(3em + 18px); }
 .first-chat[data-compact-viewport] .chat-composer:has(> .chat-reply-preview) textarea { max-height:44px; }
 

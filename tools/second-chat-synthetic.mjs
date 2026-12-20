@@ -37,7 +37,7 @@ export async function fixtureServer() {
       const gate=s.historyGate;s.historyGate=null;
       await gate.promise;
     }
-    if(req.method!=='GET')s.writes.push({me,path,body:data,raw});
+    if(req.method!=='GET')s.writes.push({me,path,body:data,raw,binary:Buffer.concat(bytes).toString('latin1')});
     if(s.gate?.path===path&&req.method==='POST'){const gate=s.gate;s.gate=null;gate.started=true;await new Promise(r=>gate.release=r);}
     const sendHome = home => json(path === '/me/home' ? home : { home, profile: { id:'profile', userId:me, status:'ACTIVE', displayName:me==='a'?'Ana':'Bruno' },
       statusBefore:{version:s.writes.length+1,dirty:true,nextRefreshAt:null,serverTime:iso(s.now)},nextRefreshAt:null,reconciled:true });

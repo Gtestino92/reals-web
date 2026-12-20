@@ -533,7 +533,8 @@ export function AudioComposer({ policy, disabled, writeUnverified = false, capac
     {policy && noticeKey &&
       policy.unavailableReason !== 'FEATURE_DISABLED' &&
       !dismissed.includes(noticeKey) &&
-      <div className="chat-composer-support">
+      // The positive count is an optional Web extension: the chat's compact (short/keyboard) viewport omits it.
+      <div className="chat-composer-support" data-optional-notice={noticeKey.startsWith('QUOTA_AVAILABLE:') || undefined}>
         <p>{unavailable || capability ? explanation : quotaNotice}</p>
         <button
           type="button"
